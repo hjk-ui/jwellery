@@ -1,0 +1,283 @@
+﻿-- [LEGACY - COMMENTED OUT FOR PHASE 1 ADMIN PANEL]
+-- Active schema is in supabase/phase1_admin_schema.sql
+-- -- =====================================================================
+-- -- Asli Bill â€“ Subhash Jewellers (SCF 32, Sector 8, Chandigarh)
+-- -- Supabase / PostgreSQL Schema (No AI required)
+-- -- Run this in Supabase SQL Editor when connecting a live backend.
+-- -- =====================================================================
+--
+-- create extension if not exists "pgcrypto";
+--
+-- create table if not exists businesses (
+--   id uuid primary key default gen_random_uuid(),
+--   name text not null default 'Subhash Jewellers',
+--   address text not null default 'SCF 32, Sector 8',
+--   city_state text not null default 'Chandigarh',
+--   phone text,
+--   gstin text,
+--   invoice_prefix text not null default 'INV',
+--   next_invoice_seq int not null default 1,
+--   next_lead_seq int not null default 1,
+--   default_gst_rate numeric(5,2) not null default 3.00,
+--   tax_mode text not null default 'exclusive' check (tax_mode in ('exclusive','inclusive')),
+--   split_cgst_sgst boolean not null default true,
+--   low_stock_threshold int not null default 6,
+--   reverse_incentive_on_cancel boolean not null default true,
+--   created_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists roles (
+--   id text primary key,
+--   label text not null
+-- );
+--
+-- create table if not exists role_permissions (
+--   role_id text references roles(id) on delete cascade,
+--   permission_key text not null,
+--   primary key (role_id, permission_key)
+-- );
+--
+-- create table if not exists teams (
+--   id uuid primary key default gen_random_uuid(),
+--   business_id uuid references businesses(id) on delete cascade,
+--   name text not null,
+--   leader_id uuid,
+--   default_incharge_id uuid,
+--   default_consultant_id uuid,
+--   default_salesman_id uuid,
+--   default_helper_id uuid,
+--   default_assembler_id uuid,
+--   active boolean not null default true,
+--   created_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists employees (
+--   id uuid primary key default gen_random_uuid(),
+--   business_id uuid references businesses(id) on delete cascade,
+--   auth_user_id uuid,
+--   code text not null,
+--   name text not null,
+--   phone text,
+--   role_id text references roles(id),
+--   team_id uuid references teams(id) on delete set null,
+--   active boolean not null default true,
+--   joined_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists team_members (
+--   team_id uuid references teams(id) on delete cascade,
+--   employee_id uuid references employees(id) on delete cascade,
+--   primary key (team_id, employee_id)
+-- );
+--
+-- create table if not exists customers (
+--   id uuid primary key default gen_random_uuid(),
+--   business_id uuid references businesses(id) on delete cascade,
+--   name text not null,
+--   phone text,
+--   address text,
+--   created_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists leads (
+--   id uuid primary key default gen_random_uuid(),
+--   business_id uuid references businesses(id) on delete cascade,
+--   lead_no text not null unique,
+--   customer_id uuid references customers(id),
+--   status text not null default 'assigned',
+--   follow_up_date timestamptz,
+--   created_at timestamptz not null default now(),
+--   updated_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists lead_requirements (
+--   id uuid primary key default gen_random_uuid(),
+--   lead_id uuid references leads(id) on delete cascade,
+--   requirement_text text not null
+-- );
+--
+-- -- Historical role assignment snapshot preserved per lead/bill
+-- create table if not exists lead_assignments (
+--   id uuid primary key default gen_random_uuid(),
+--   lead_id uuid references leads(id) on delete cascade unique,
+--   team_id uuid references teams(id),
+--   team_name text,
+--   receptionist_id uuid references employees(id),
+--   incharge_id uuid references employees(id),
+--   consultant_id uuid references employees(id),
+--   salesman_id uuid references employees(id),
+--   helper_id uuid references employees(id),
+--   assembler_id uuid references employees(id)
+-- );
+--
+-- create table if not exists lead_notes (
+--   id uuid primary key default gen_random_uuid(),
+--   lead_id uuid references leads(id) on delete cascade,
+--   note text not null,
+--   added_by text not null,
+--   created_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists categories (
+--   id uuid primary key default gen_random_uuid(),
+--   business_id uuid references businesses(id) on delete cascade,
+--   name text not null,
+--   hsn_code text not null default '7113',
+--   gst_rate numeric(5,2) not null default 3.00,
+--   active boolean not null default true
+-- );
+--
+-- create table if not exists items (
+--   id uuid primary key default gen_random_uuid(),
+--   category_id uuid references categories(id) on delete restrict,
+--   name text not null,
+--   subcategory text default '',
+--   hsn_code text not null default '7113',
+--   gst_rate numeric(5,2) not null default 3.00,
+--   unit text not null default 'PC',
+--   active boolean not null default true
+-- );
+--
+-- create table if not exists item_variants (
+--   id uuid primary key default gen_random_uuid(),
+--   item_id uuid references items(id) on delete cascade,
+--   name text not null,
+--   sku text default '',
+--   purchase_price numeric(12,2) not null default 0,
+--   selling_price numeric(12,2) not null,
+--   weight_grams numeric(10,3) not null default 0,
+--   making_charge numeric(12,2) not null default 0,
+--   default_discount_percent numeric(5,2) not null default 0,
+--   incentive_per_piece numeric(10,2) not null default 0,
+--   stock_qty int not null default 0,
+--   active boolean not null default true
+-- );
+--
+-- create table if not exists stock_movements (
+--   id uuid primary key default gen_random_uuid(),
+--   variant_id uuid references item_variants(id) on delete cascade,
+--   delta_qty int not null,
+--   reason text not null,
+--   actor_name text not null,
+--   created_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists bills (
+--   id uuid primary key default gen_random_uuid(),
+--   business_id uuid references businesses(id) on delete cascade,
+--   invoice_no text not null unique,
+--   lead_id uuid references leads(id) on delete set null,
+--   customer_id uuid references customers(id),
+--   subtotal numeric(12,2) not null,
+--   bill_discount numeric(12,2) not null default 0,
+--   taxable_total numeric(12,2) not null,
+--   gst_total numeric(12,2) not null,
+--   grand_total numeric(12,2) not null,
+--   tax_mode text not null default 'exclusive',
+--   status text not null default 'confirmed' check (status in ('confirmed','cancelled','returned')),
+--   team_id uuid references teams(id),
+--   team_name text,
+--   incharge_id uuid references employees(id),
+--   consultant_id uuid references employees(id),
+--   salesman_id uuid references employees(id),
+--   helper_id uuid references employees(id),
+--   assembler_id uuid references employees(id),
+--   biller_id uuid references employees(id),
+--   cashier_id uuid references employees(id),
+--   notes text default '',
+--   cancel_reason text,
+--   created_at timestamptz not null default now(),
+--   cancelled_at timestamptz
+-- );
+--
+-- create table if not exists bill_items (
+--   id uuid primary key default gen_random_uuid(),
+--   bill_id uuid references bills(id) on delete cascade,
+--   category_id uuid references categories(id),
+--   item_id uuid references items(id),
+--   variant_id uuid references item_variants(id),
+--   item_name text not null,
+--   variant_name text not null,
+--   hsn_code text not null,
+--   unit text not null default 'PC',
+--   qty int not null,
+--   weight_grams numeric(10,3) not null default 0,
+--   unit_price numeric(12,2) not null,
+--   making_charge_per_unit numeric(12,2) not null default 0,
+--   discount_amount numeric(12,2) not null default 0,
+--   gst_rate numeric(5,2) not null,
+--   taxable_value numeric(12,2) not null,
+--   gst_amount numeric(12,2) not null,
+--   line_total numeric(12,2) not null
+-- );
+--
+-- create table if not exists bill_payments (
+--   id uuid primary key default gen_random_uuid(),
+--   bill_id uuid references bills(id) on delete cascade,
+--   mode text not null check (mode in ('cash','upi','card','bank')),
+--   amount numeric(12,2) not null,
+--   reference text default '',
+--   paid_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists incentive_rules (
+--   id uuid primary key default gen_random_uuid(),
+--   business_id uuid references businesses(id) on delete cascade,
+--   role_id text references roles(id),
+--   category_id uuid references categories(id) on delete cascade,
+--   item_id uuid references items(id) on delete cascade,
+--   calc_type text not null check (calc_type in ('percentage','fixed_per_piece','fixed_per_bill')),
+--   value numeric(10,2) not null,
+--   active boolean not null default true
+-- );
+--
+-- -- Separate immutable ledger for incentives (supports reversals cleanly)
+-- create table if not exists incentive_transactions (
+--   id uuid primary key default gen_random_uuid(),
+--   bill_id uuid references bills(id) on delete cascade,
+--   invoice_no text not null,
+--   item_id uuid references items(id) on delete set null,
+--   category_id uuid references categories(id) on delete set null,
+--   team_id uuid references teams(id) on delete set null,
+--   employee_id uuid references employees(id) on delete restrict,
+--   role_id text references roles(id),
+--   qty int not null default 0,
+--   sales_amount numeric(12,2) not null default 0,
+--   calc_type text not null,
+--   rate_applied numeric(10,2) not null default 0,
+--   amount numeric(12,2) not null,
+--   is_reversal boolean not null default false,
+--   created_at timestamptz not null default now()
+-- );
+--
+-- create table if not exists audit_logs (
+--   id uuid primary key default gen_random_uuid(),
+--   action text not null,
+--   details text not null,
+--   actor_name text not null,
+--   created_at timestamptz not null default now()
+-- );
+--
+-- -- Useful Indexes for all 10 reports
+-- create index if not exists idx_incentive_tx_created_at on incentive_transactions (created_at);
+-- create index if not exists idx_incentive_tx_emp_role on incentive_transactions (employee_id, role_id);
+-- create index if not exists idx_incentive_tx_team on incentive_transactions (team_id);
+-- create index if not exists idx_incentive_tx_item on incentive_transactions (item_id);
+-- create index if not exists idx_incentive_tx_category on incentive_transactions (category_id);
+-- create index if not exists idx_bills_created_at on bills (created_at);
+-- create index if not exists idx_leads_status on leads (status);
+--
+-- -- Seed core roles
+-- insert into roles (id, label) values
+--   ('admin', 'Admin'),
+--   ('rm', 'RM'),
+--   ('receptionist', 'Receptionist'),
+--   ('incharge', 'Incharge'),
+--   ('team_leader', 'Team Leader'),
+--   ('consultant', 'Consultant'),
+--   ('salesman', 'Salesman'),
+--   ('helper', 'Helper'),
+--   ('assembler', 'Assembler'),
+--   ('biller', 'Biller'),
+--   ('cashier', 'Cashier')
+-- on conflict (id) do nothing;
