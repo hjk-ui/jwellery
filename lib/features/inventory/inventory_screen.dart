@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/data/admin_static_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -12,67 +11,43 @@ class InventoryRepository {
   const InventoryRepository();
 
   Future<List<Map<String, dynamic>>> fetchInventory() async {
-    final store = AdminStaticStore.instance;
-    return store.inventory.map((inv) {
-      final v = store.findById(store.variants, inv['variant_id'] as String?);
-      final item = store.findById(store.items, v?['item_id'] as String?);
-      final cat = store.findById(store.categories, v?['category_id'] as String?);
-      return {
-        ...inv,
-        'item_variants': v == null
-            ? null
-            : {
-                'id': v['id'],
-                'variant_name': v['variant_name'],
-                'rate': v['rate'],
-                'unit': v['unit'],
-                'items': item == null ? null : {'name': item['name']},
-                'categories': cat == null ? null : {'name': cat['name']},
-              },
-      };
-    }).toList();
+    final rows = await SupabaseService.client
+        .from('inventory')
+        .select('*, item_variants(id, variant_name, rate, unit, items(name), categories(name))')
+        .order('quantity');
+    return List<Map<String, dynamic>>.from(rows as List);
   }
 
   Future<List<Map<String, dynamic>>> fetchTransactions() async {
-    final store = AdminStaticStore.instance;
-    return store.inventoryTransactions.map((tx) {
-      final v = store.findById(store.variants, tx['variant_id'] as String?);
-      final item = store.findById(store.items, v?['item_id'] as String?);
-      return {
-        ...tx,
-        'item_variants': v == null
-            ? null
-            : {
-                'variant_name': v['variant_name'],
-                'items': item == null ? null : {'name': item['name']},
-              },
-      };
-    }).toList();
+    final rows = await SupabaseService.client
+        .from('inventory_transactions')
+        .select('*, item_variants(variant_name, items(name))')
+        .order('created_at', ascending: false)
+        .limit(100);
+    return List<Map<String, dynamic>>.from(rows as List);
   }
 
   Future<void> adjustStock({
     required String variantId,
-    required String txType,
+    required String txType, // 'stock_in' | 'stock_out' | 'adjustment'
     required double deltaQty,
     required double currentQty,
     String notes = '',
   }) async {
-    final store = AdminStaticStore.instance;
+    final c = SupabaseService.client;
     final nextQty = (currentQty + deltaQty).clamp(0.0, 9999999.0);
-    final v = store.findById(store.variants, variantId);
-    if (v != null) v['available_qty'] = nextQty;
-    final inv =
-        store.inventory.where((x) => x['variant_id'] == variantId).firstOrNull;
-    if (inv != null) inv['quantity'] = nextQty;
-    store.inventoryTransactions.insert(0, {
-      'id': store.nextId(),
+    await c.from('item_variants').update({'available_qty': nextQty}).eq('id', variantId);
+    await c.from('inventory').upsert({
+      'variant_id': variantId,
+      'quantity': nextQty,
+    }, onConflict: 'variant_id');
+    await c.from('inventory_transactions').insert({
       'variant_id': variantId,
       'tx_type': txType,
       'quantity_change': deltaQty,
       'balance_after': nextQty,
       'reference_type': 'manual',
       'notes': notes.trim(),
-      'created_at': DateTime.now().toIso8601String(),
     });
   }
 }

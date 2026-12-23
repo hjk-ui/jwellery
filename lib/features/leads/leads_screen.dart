@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/data/admin_static_store.dart';
+import '../../core/services/supabase_service.dart';
+import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
 import 'lead_editor_screen.dart';
@@ -18,11 +19,17 @@ class LeadModel {
   final String? teamLeaderId;
   final String? teamLeaderName;
   final String? rmId;
+  final String? rmName;
   final String? receptionistId;
+  final String? receptionistName;
   final String? consultantId;
+  final String? consultantName;
   final String? salesmanId;
+  final String? salesmanName;
   final String? helperId;
   final String? assemblerId;
+  final String? billerId;
+  final String? cashierId;
   final String notes;
   final String status; // 'new' | 'in_progress' | 'won' | 'lost'
   final List<Map<String, dynamic>> history;
@@ -39,11 +46,17 @@ class LeadModel {
     this.teamLeaderId,
     this.teamLeaderName,
     this.rmId,
+    this.rmName,
     this.receptionistId,
+    this.receptionistName,
     this.consultantId,
+    this.consultantName,
     this.salesmanId,
+    this.salesmanName,
     this.helperId,
     this.assemblerId,
+    this.billerId,
+    this.cashierId,
     this.notes = '',
     this.status = 'new',
     this.history = const [],
@@ -52,6 +65,10 @@ class LeadModel {
   factory LeadModel.fromJson(Map<String, dynamic> json) {
     final team = json['teams'] as Map<String, dynamic>?;
     final leader = json['leader'] as Map<String, dynamic>?;
+    final rm = json['rm'] as Map<String, dynamic>?;
+    final receptionist = json['receptionist'] as Map<String, dynamic>?;
+    final consultant = json['consultant'] as Map<String, dynamic>?;
+    final salesman = json['salesman'] as Map<String, dynamic>?;
     final assignList = json['lead_assignments'];
     final assign = assignList is List && assignList.isNotEmpty
         ? assignList.first as Map<String, dynamic>
@@ -70,11 +87,17 @@ class LeadModel {
       teamLeaderId: json['team_leader_id'] as String?,
       teamLeaderName: leader?['full_name'] as String?,
       rmId: assign?['rm_id'] as String?,
+      rmName: rm?['full_name'] as String?,
       receptionistId: assign?['receptionist_id'] as String?,
+      receptionistName: receptionist?['full_name'] as String?,
       consultantId: assign?['consultant_id'] as String?,
+      consultantName: consultant?['full_name'] as String?,
       salesmanId: assign?['salesman_id'] as String?,
+      salesmanName: salesman?['full_name'] as String?,
       helperId: assign?['helper_id'] as String?,
       assemblerId: assign?['assembler_id'] as String?,
+      billerId: assign?['biller_id'] as String?,
+      cashierId: assign?['cashier_id'] as String?,
       notes: json['notes'] as String? ?? '',
       status: json['status'] as String? ?? 'new',
       history: List<Map<String, dynamic>>.from(json['history'] as List? ?? []),
@@ -86,24 +109,45 @@ class LeadsRepository {
   const LeadsRepository();
 
   Future<List<LeadModel>> fetchAll() async {
-    final store = AdminStaticStore.instance;
-    return store.leads.map((l) {
-      final team = store.findById(store.teams, l['team_id'] as String?);
-      final leader =
-          store.findById(store.employees, l['team_leader_id'] as String?);
-      return LeadModel.fromJson({
-        ...l,
-        'teams': team == null ? null : {'name': team['name']},
-        'leader': leader == null ? null : {'full_name': leader['full_name']},
-        'lead_assignments': {
-          'rm_id': l['rm_id'],
-          'receptionist_id': l['receptionist_id'],
-          'consultant_id': l['consultant_id'],
-          'salesman_id': l['salesman_id'],
-          'helper_id': l['helper_id'],
-          'assembler_id': l['assembler_id'],
-        },
-      });
+    final c = SupabaseService.client;
+    final rows = await c
+        .from('leads')
+        .select(
+          '*, teams(name), leader:employees!leads_team_leader_id_fkey(full_name), lead_assignments(*)',
+        )
+        .order('lead_date', ascending: false);
+
+    final empRows = await c.from('employees').select('id, full_name');
+    final empNames = {
+      for (final e in (empRows as List))
+        e['id'] as String: e['full_name'] as String,
+    };
+
+    return (rows as List).map((raw) {
+      final map = Map<String, dynamic>.from(raw as Map<String, dynamic>);
+      final assignList = map['lead_assignments'];
+      final assign = assignList is List && assignList.isNotEmpty
+          ? assignList.first as Map<String, dynamic>
+          : (assignList is Map<String, dynamic> ? assignList : null);
+      if (assign != null) {
+        final rmId = assign['rm_id'] as String?;
+        final recId = assign['receptionist_id'] as String?;
+        final consId = assign['consultant_id'] as String?;
+        final salesId = assign['salesman_id'] as String?;
+        if (rmId != null && empNames.containsKey(rmId)) {
+          map['rm'] = {'full_name': empNames[rmId]};
+        }
+        if (recId != null && empNames.containsKey(recId)) {
+          map['receptionist'] = {'full_name': empNames[recId]};
+        }
+        if (consId != null && empNames.containsKey(consId)) {
+          map['consultant'] = {'full_name': empNames[consId]};
+        }
+        if (salesId != null && empNames.containsKey(salesId)) {
+          map['salesman'] = {'full_name': empNames[salesId]};
+        }
+      }
+      return LeadModel.fromJson(map);
     }).toList();
   }
 
@@ -120,11 +164,13 @@ class LeadsRepository {
     String? salesmanId,
     String? helperId,
     String? assemblerId,
+    String? billerId,
+    String? cashierId,
     required String notes,
     required String status,
     List<Map<String, dynamic>> existingHistory = const [],
   }) async {
-    final store = AdminStaticStore.instance;
+    final c = SupabaseService.client;
     final event = {
       'status': status,
       'note': id == null ? 'Lead created' : 'Lead updated ($status)',
@@ -132,34 +178,72 @@ class LeadsRepository {
     };
     final history = [event, ...existingHistory];
 
-    final payload = {
-      'customer_name': customerName.trim(),
-      'customer_phone': customerPhone.trim(),
-      'requirement': requirement.trim(),
-      'team_id': teamId,
-      'team_leader_id': teamLeaderId,
+    String leadId;
+    if (id == null) {
+      String? custId;
+      final phone = customerPhone.trim();
+      if (phone.isNotEmpty) {
+        final existingCust = await c
+            .from('customers')
+            .select('id')
+            .eq('phone', phone)
+            .maybeSingle();
+        if (existingCust != null) {
+          custId = existingCust['id'] as String;
+        } else {
+          final createdCust = await c
+              .from('customers')
+              .insert({
+                'name': customerName.trim().isEmpty
+                    ? requirement.trim()
+                    : customerName.trim(),
+                'phone': phone,
+              })
+              .select('id')
+              .single();
+          custId = createdCust['id'] as String;
+        }
+      }
+
+      final inserted = await c
+          .from('leads')
+          .insert({
+            if (custId != null) 'customer_id': custId,
+            'customer_name': customerName.trim(),
+            'customer_phone': phone,
+            'requirement': requirement.trim(),
+            'team_id': teamId,
+            'team_leader_id': teamLeaderId,
+            'notes': notes.trim(),
+            'status': status,
+            'history': history,
+          })
+          .select('id')
+          .single();
+      leadId = inserted['id'] as String;
+    } else {
+      await c.from('leads').update({
+        'customer_name': customerName.trim(),
+        'customer_phone': customerPhone.trim(),
+        'requirement': requirement.trim(),
+        'team_id': teamId,
+        'team_leader_id': teamLeaderId,
+        'notes': notes.trim(),
+        'status': status,
+        'history': history,
+      }).eq('id', id);
+      leadId = id;
+    }
+
+    await c.from('lead_assignments').upsert({
+      'lead_id': leadId,
       'rm_id': rmId,
       'receptionist_id': receptionistId,
       'consultant_id': consultantId,
       'salesman_id': salesmanId,
       'helper_id': helperId,
       'assembler_id': assemblerId,
-      'notes': notes.trim(),
-      'status': status,
-      'history': history,
-    };
-
-    if (id == null) {
-      store.leads.insert(0, {
-        'id': store.nextId(),
-        'lead_number': store.nextLeadNumber(),
-        'lead_date': DateTime.now().toIso8601String(),
-        ...payload,
-      });
-    } else {
-      final row = store.findById(store.leads, id);
-      if (row != null) row.addAll(payload);
-    }
+    }, onConflict: 'lead_id');
   }
 }
 
@@ -286,32 +370,192 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (_, idx) {
                       final l = filtered[idx];
+                      final reqs = l.requirement
+                          .split(',')
+                          .map((s) => s.trim())
+                          .where((s) => s.isNotEmpty)
+                          .toList();
                       return Card(
-                        child: ListTile(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
                           onTap: () => _openLeadForm(context, existing: l),
-                          title: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '${l.leadNumber} • ${l.customerName}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                // Row 1: Lead Number + Status + Chevron
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AdminColors.goldSoft,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(
+                                          color: AdminColors.gold
+                                              .withValues(alpha: 0.55),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        l.leadNumber,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.goldDark,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              l.customerName,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 14,
+                                                color: AdminColors.charcoal,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            l.customerPhone,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: AdminColors.muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    AdminStatusBadge.lead(l.status),
+                                    const SizedBox(width: 2),
+                                    const Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 20,
+                                      color: AdminColors.muted,
+                                    ),
+                                  ],
                                 ),
-                              ),
-                              AdminStatusBadge.lead(l.status),
-                            ],
-                          ),
-                          subtitle: Text(
-                            '${l.requirement}  •  ${l.customerPhone}\nTeam: ${l.teamName ?? "-"}  •  ${AppFormat.dateShort(l.leadDate)}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          isThreeLine: true,
-                          trailing: IconButton(
-                            icon: const Icon(Icons.chevron_right_rounded),
-                            onPressed: () =>
-                                _openLeadForm(context, existing: l),
+
+                                // Row 2: Multiple Requirements chips
+                                if (reqs.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: reqs.map((req) {
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AdminColors.surfaceAlt,
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                          border: Border.all(
+                                            color: AdminColors.border,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          req,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: AdminColors.charcoal,
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                ],
+
+                                // Row 3: RM, Receptionist, Team -> Incharge, Consultant, Salesman
+                                const SizedBox(height: 8),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AdminColors.background,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: AdminColors.border,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Row(
+                                        children: [
+                                          _RoleInfoChip(
+                                            label: 'RM',
+                                            value: l.rmName ?? '-',
+                                          ),
+                                          _RoleInfoChip(
+                                            label: 'Receptionist',
+                                            value: l.receptionistName ?? '-',
+                                          ),
+                                          _RoleInfoChip(
+                                            label: 'Team',
+                                            value: l.teamName ?? '-',
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        children: [
+                                          _RoleInfoChip(
+                                            label: 'Incharge',
+                                            value: l.teamLeaderName ?? '-',
+                                          ),
+                                          _RoleInfoChip(
+                                            label: 'Consultant',
+                                            value: l.consultantName ?? '-',
+                                          ),
+                                          _RoleInfoChip(
+                                            label: 'Salesman',
+                                            value: l.salesmanName ?? '-',
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                // Footer: Date & Time
+                                const SizedBox(height: 6),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    const Icon(
+                                      Icons.schedule_rounded,
+                                      size: 13,
+                                      color: AdminColors.muted,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '${AppFormat.dateShort(l.leadDate)}, ${AppFormat.time(l.leadDate)}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: AdminColors.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       );
@@ -330,6 +574,48 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => LeadEditorScreen(existing: existing),
+      ),
+    );
+  }
+}
+
+class _RoleInfoChip extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _RoleInfoChip({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: AdminColors.muted,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 1),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AdminColors.charcoal,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
       ),
     );
   }

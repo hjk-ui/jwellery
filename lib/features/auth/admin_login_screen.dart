@@ -5,6 +5,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/validators.dart';
+import '../users/employee_form_screen.dart';
 import 'auth_provider.dart';
 
 class AdminLoginScreen extends ConsumerStatefulWidget {
@@ -16,8 +17,8 @@ class AdminLoginScreen extends ConsumerStatefulWidget {
 
 class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailCtrl = TextEditingController(text: 'admin@subhashjewellers.com');
-  final _passwordCtrl = TextEditingController(text: 'admin123');
+  final _emailCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
   bool _obscure = true;
 
   @override
@@ -279,7 +280,7 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             const Text(
-                              'Admin Sign In',
+                              'Sign In',
                               style: TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.w800,
@@ -288,7 +289,7 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                             ),
                             const SizedBox(height: 4),
                             const Text(
-                              'Use your authorised admin email and password.',
+                              'Staff: use your 10-digit phone number & password.\nAdmin: use your authorised email & password.',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: AdminColors.muted,
@@ -300,10 +301,20 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                               keyboardType: TextInputType.emailAddress,
                               enabled: !needsConfig && !auth.loading,
                               decoration: const InputDecoration(
-                                labelText: 'Admin Email',
+                                labelText: 'Phone Number or Admin Email',
+                                hintText: '10-digit phone or admin@email.com',
                                 prefixIcon: Icon(Icons.person_outline_rounded),
                               ),
-                              validator: AppValidators.email,
+                              validator: (v) {
+                                final s = (v ?? '').trim();
+                                if (s.isEmpty) {
+                                  return 'Enter phone number or email';
+                                }
+                                if (s.contains('@')) {
+                                  return AppValidators.email(s);
+                                }
+                                return AppValidators.phone(s);
+                              },
                             ),
                             const SizedBox(height: 12),
                             TextFormField(
@@ -372,17 +383,36 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                                     )
                                   : const Text('Sign In to Admin Panel'),
                             ),
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const EmployeeFormScreen(),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.person_add_alt_1_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('Create Account'),
+                            ),
                           ],
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(height: 12),
-                  const Text(
-                    'Static Preview Mode  •  admin@subhashjewellers.com / admin123',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 11.5, color: AdminColors.muted),
-                  ),
+                  if (!needsConfig)
+                    TextButton.icon(
+                      onPressed: _showSupabaseSetupDialog,
+                      icon: const Icon(Icons.cloud_done_outlined, size: 16),
+                      label: const Text(
+                        'Change Supabase Project',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
                 ],
               ),
             ),

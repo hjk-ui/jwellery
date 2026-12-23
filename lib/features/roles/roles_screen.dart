@@ -6,6 +6,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import 'role_editor_screen.dart';
 import 'role_model.dart';
 import 'roles_repository.dart';
 
@@ -60,8 +61,10 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
       final pts = _activePointers.values.toList();
       final currentDistance = (pts[0] - pts[1]).distance;
       final nextScale =
-          (_pinchStartScale * (currentDistance / _pinchStartDistance!))
-              .clamp(_minScale, _maxScale);
+          (_pinchStartScale * (currentDistance / _pinchStartDistance!)).clamp(
+            _minScale,
+            _maxScale,
+          );
       if ((nextScale - _scale).abs() > 0.005) {
         setState(() => _scale = nextScale);
       }
@@ -84,9 +87,62 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
     final isZoomed = (_scale - 1.0).abs() > 0.03;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Role Management')),
+      appBar: AppBar(
+        title: const Text('Role Management'),
+        actions: [
+          IconButton(
+            tooltip: 'Delete All Roles',
+            icon: const Icon(
+              Icons.delete_sweep_outlined,
+              color: AdminColors.danger,
+            ),
+            onPressed: () async {
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Delete All Roles?'),
+                  content: const Text(
+                    'This will remove all existing roles from Supabase so you can create fresh ones.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AdminColors.danger,
+                      ),
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: const Text('Delete All'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirmed != true) return;
+              try {
+                await ref.read(rolesRepositoryProvider).deleteAllRoles();
+                ref.invalidate(rolesListProvider);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('All roles deleted.')),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(SupabaseService.readableError(e))),
+                  );
+                }
+              }
+            },
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showRoleDialog(context, ref),
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const RoleEditorScreen()),
+        ),
         icon: const Icon(Icons.add),
         label: const Text('Add Role'),
       ),
@@ -103,7 +159,9 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
               title: 'No roles configured',
               subtitle: 'Add roles like Salesman, Consultant, Helper, Cashier.',
               actionLabel: 'Add Role',
-              onAction: () => _showRoleDialog(context, ref),
+              onAction: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RoleEditorScreen()),
+              ),
             );
           }
 
@@ -157,12 +215,7 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                         physics: _isPinching
                             ? const NeverScrollableScrollPhysics()
                             : null,
-                        padding: EdgeInsets.fromLTRB(
-                          14,
-                          8,
-                          14,
-                          90,
-                        ),
+                        padding: EdgeInsets.fromLTRB(14, 8, 14, 90),
                         buildDefaultDragHandles: false,
                         itemCount: roles.length,
                         onReorderStart: (_) => HapticFeedback.mediumImpact(),
@@ -176,16 +229,19 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                           return AnimatedBuilder(
                             animation: animation,
                             builder: (context, child) {
-                              final liftScale = 1.0 +
+                              final liftScale =
+                                  1.0 +
                                   (0.03 *
-                                      Curves.easeOut
-                                          .transform(animation.value));
+                                      Curves.easeOut.transform(
+                                        animation.value,
+                                      ));
                               return Transform.scale(
                                 scale: liftScale,
                                 child: Material(
                                   elevation: 10,
-                                  shadowColor: AdminColors.charcoal
-                                      .withValues(alpha: 0.25),
+                                  shadowColor: AdminColors.charcoal.withValues(
+                                    alpha: 0.25,
+                                  ),
                                   borderRadius: BorderRadius.circular(16),
                                   color: Colors.transparent,
                                   child: Container(
@@ -237,7 +293,9 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                         color: AdminColors.muted,
                                         size: iconSize,
                                       ),
-                                      SizedBox(width: (6 * _scale).clamp(3, 12)),
+                                      SizedBox(
+                                        width: (6 * _scale).clamp(3, 12),
+                                      ),
                                       CircleAvatar(
                                         radius: avatarRadius,
                                         backgroundColor: r.isActive
@@ -254,7 +312,9 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                           ),
                                         ),
                                       ),
-                                      SizedBox(width: (10 * _scale).clamp(6, 18)),
+                                      SizedBox(
+                                        width: (10 * _scale).clamp(6, 18),
+                                      ),
                                       Expanded(
                                         child: Column(
                                           crossAxisAlignment:
@@ -286,8 +346,10 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                               ],
                                             ),
                                             SizedBox(
-                                              height:
-                                                  (3 * _scale).clamp(1.5, 6.0),
+                                              height: (3 * _scale).clamp(
+                                                1.5,
+                                                6.0,
+                                              ),
                                             ),
                                             Text(
                                               'Access: ${r.accessType}  •  Code: ${r.code}',
@@ -300,8 +362,10 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                             ),
                                             if (showDescription) ...[
                                               SizedBox(
-                                                height: (2 * _scale)
-                                                    .clamp(1.0, 5.0),
+                                                height: (2 * _scale).clamp(
+                                                  1.0,
+                                                  5.0,
+                                                ),
                                               ),
                                               Text(
                                                 r.description,
@@ -319,17 +383,14 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                       PopupMenuButton<String>(
                                         iconSize: iconSize,
                                         onSelected: (act) async {
-                                          if (act == 'edit') {
-                                            _showRoleDialog(
-                                              context,
-                                              ref,
-                                              existing: r,
-                                            );
-                                          } else if (act == 'perms') {
-                                            _showPermissionsSheet(
-                                              context,
-                                              ref,
-                                              r,
+                                          if (act == 'edit' || act == 'perms') {
+                                            Navigator.of(context).push(
+                                              MaterialPageRoute(
+                                                builder: (_) =>
+                                                    RoleEditorScreen(
+                                                  existing: r,
+                                                ),
+                                              ),
                                             );
                                           } else if (act == 'toggle') {
                                             await ref
@@ -339,18 +400,31 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                                   !r.isActive,
                                                 );
                                             ref.invalidate(rolesListProvider);
+                                          } else if (act == 'delete') {
+                                            try {
+                                              await ref
+                                                  .read(rolesRepositoryProvider)
+                                                  .deleteRole(r.id);
+                                              ref.invalidate(rolesListProvider);
+                                            } catch (e) {
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      SupabaseService
+                                                          .readableError(e),
+                                                    ),
+                                                  ),
+                                                );
+                                              }
+                                            }
                                           }
                                         },
                                         itemBuilder: (_) => [
                                           const PopupMenuItem(
                                             value: 'edit',
-                                            child: Text('Edit'),
-                                          ),
-                                          const PopupMenuItem(
-                                            value: 'perms',
-                                            child: Text(
-                                              'Permissions (Phase 2 ready)',
-                                            ),
+                                            child: Text('Edit & Permissions'),
                                           ),
                                           PopupMenuItem(
                                             value: 'toggle',
@@ -358,6 +432,15 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                               r.isActive
                                                   ? 'Deactivate'
                                                   : 'Activate',
+                                            ),
+                                          ),
+                                          const PopupMenuItem(
+                                            value: 'delete',
+                                            child: Text(
+                                              'Delete',
+                                              style: TextStyle(
+                                                color: AdminColors.danger,
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -461,8 +544,9 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
-                    initialValue:
-                        accessTypes.contains(access) ? access : 'staff',
+                    initialValue: accessTypes.contains(access)
+                        ? access
+                        : 'staff',
                     decoration: const InputDecoration(labelText: 'Access Type'),
                     items: accessTypes
                         .map((a) => DropdownMenuItem(value: a, child: Text(a)))
@@ -495,7 +579,9 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
               onPressed: () async {
                 if (!formKey.currentState!.validate()) return;
                 try {
-                  await ref.read(rolesRepositoryProvider).saveRole(
+                  await ref
+                      .read(rolesRepositoryProvider)
+                      .saveRole(
                         id: existing?.id,
                         role: RoleModel(
                           id: existing?.id ?? '',
@@ -511,9 +597,7 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                 } catch (e) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(SupabaseService.readableError(e)),
-                      ),
+                      SnackBar(content: Text(SupabaseService.readableError(e))),
                     );
                   }
                 }

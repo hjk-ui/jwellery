@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/data/admin_static_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/validators.dart';
@@ -54,21 +53,13 @@ class TeamsRepository {
   const TeamsRepository();
 
   Future<List<TeamModel>> fetchAll() async {
-    final store = AdminStaticStore.instance;
-    return store.teams.map((t) {
-      final leader = store.findById(store.employees, t['leader_id'] as String?);
-      final memberIds = List<String>.from(t['member_ids'] as List? ?? []);
-      final memberObjs = memberIds
-          .map((mid) => store.findById(store.employees, mid))
-          .whereType<Map<String, dynamic>>()
-          .map((emp) => {'employees': {'id': emp['id'], 'full_name': emp['full_name']}})
-          .toList();
-      return TeamModel.fromJson({
-        ...t,
-        'leader': leader == null ? null : {'full_name': leader['full_name']},
-        'team_members': memberObjs,
-      });
-    }).toList();
+    final rows = await SupabaseService.client
+        .from('teams')
+        .select('*, leader:employees!teams_leader_id_fkey(full_name), team_members(employees(id, full_name))')
+        .order('name');
+    return (rows as List)
+        .map((r) => TeamModel.fromJson(r as Map<String, dynamic>))
+        .toList();
   }
 
   Future<void> saveTeam({
@@ -79,19 +70,38 @@ class TeamsRepository {
     bool isActive = true,
     required List<String> memberIds,
   }) async {
-    final store = AdminStaticStore.instance;
-    final payload = {
-      'name': name.trim(),
-      'leader_id': leaderId,
-      'description': description.trim(),
-      'is_active': isActive,
-      'member_ids': memberIds.toSet().toList(),
-    };
+    final c = SupabaseService.client;
+    String teamId;
     if (id == null) {
-      store.teams.add({'id': store.nextId(), ...payload});
+      final inserted = await c
+          .from('teams')
+          .insert({
+            'name': name.trim(),
+            'leader_id': leaderId,
+            'description': description.trim(),
+            'is_active': isActive,
+          })
+          .select('id')
+          .single();
+      teamId = inserted['id'] as String;
     } else {
-      final row = store.findById(store.teams, id);
-      if (row != null) row.addAll(payload);
+      await c.from('teams').update({
+        'name': name.trim(),
+        'leader_id': leaderId,
+        'description': description.trim(),
+        'is_active': isActive,
+      }).eq('id', id);
+      teamId = id;
+    }
+
+    await c.from('team_members').delete().eq('team_id', teamId);
+    if (memberIds.isNotEmpty) {
+      await c.from('team_members').insert(
+            memberIds
+                .toSet()
+                .map((eid) => {'team_id': teamId, 'employee_id': eid})
+                .toList(),
+          );
     }
   }
 }

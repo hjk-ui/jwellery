@@ -6,8 +6,14 @@ class SupabaseConfig {
   static const String _prefUrlKey = 'sj_supabase_url';
   static const String _prefAnonKey = 'sj_supabase_anon_key';
 
-  static const String _envUrl = String.fromEnvironment('SUPABASE_URL');
-  static const String _envAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+  static const String _envUrl = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://lmmoixfdjwpgumdfcebe.supabase.co',
+  );
+  static const String _envAnonKey = String.fromEnvironment(
+    'SUPABASE_ANON_KEY',
+    defaultValue: 'sb_publishable_JNnOggKMteJuKYgmZTG02A_DxJ_7nG_',
+  );
 
   final String url;
   final String anonKey;

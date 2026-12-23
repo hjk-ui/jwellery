@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/data/admin_static_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -12,20 +11,19 @@ class IncentivesRepository {
   const IncentivesRepository();
 
   Future<List<Map<String, dynamic>>> fetchSettings() async {
-    final store = AdminStaticStore.instance;
-    return store.incentiveSettings.map((r) {
-      final item = store.findById(store.items, r['item_id'] as String?);
-      return {
-        ...r,
-        'items': item == null ? null : {'name': item['name']},
-      };
-    }).toList();
+    final rows = await SupabaseService.client
+        .from('incentive_settings')
+        .select('*, items(name)')
+        .order('role_name');
+    return List<Map<String, dynamic>>.from(rows as List);
   }
 
   Future<List<Map<String, dynamic>>> fetchTransactions() async {
-    return List<Map<String, dynamic>>.from(
-      AdminStaticStore.instance.incentiveTransactions,
-    );
+    final rows = await SupabaseService.client
+        .from('incentive_transactions')
+        .select()
+        .order('created_at', ascending: false);
+    return List<Map<String, dynamic>>.from(rows as List);
   }
 
   Future<void> saveSetting({
@@ -38,7 +36,6 @@ class IncentivesRepository {
     required String incentiveBase,
     required bool isActive,
   }) async {
-    final store = AdminStaticStore.instance;
     final payload = {
       'role_code': roleCode,
       'role_name': roleName,
@@ -49,20 +46,20 @@ class IncentivesRepository {
       'is_active': isActive,
     };
     if (id == null) {
-      store.incentiveSettings.add({'id': store.nextId(), ...payload});
+      await SupabaseService.client.from('incentive_settings').insert(payload);
     } else {
-      final row = store.findById(store.incentiveSettings, id);
-      if (row != null) row.addAll(payload);
+      await SupabaseService.client
+          .from('incentive_settings')
+          .update(payload)
+          .eq('id', id);
     }
   }
 
   Future<void> markPaid(String txId) async {
-    final row = AdminStaticStore.instance
-        .findById(AdminStaticStore.instance.incentiveTransactions, txId);
-    if (row != null) {
-      row['status'] = 'paid';
-      row['paid_at'] = DateTime.now().toIso8601String();
-    }
+    await SupabaseService.client.from('incentive_transactions').update({
+      'status': 'paid',
+      'paid_at': DateTime.now().toIso8601String(),
+    }).eq('id', txId);
   }
 }
 

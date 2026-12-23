@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -6,11 +9,16 @@ import '../../core/constants/app_constants.dart';
 import '../../core/services/storage_upload_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
-import '../../core/utils/validators.dart';
 import '../roles/roles_screen.dart';
 import 'employee_model.dart';
 import 'employees_repository.dart';
 
+/// Create / Edit Employee Account form with all optional fields:
+/// Name, Phone, Gender, Access Type, Role, Password & Re-enter Password,
+/// Present Address + State, Permanent Address + State ("Same as above"),
+/// Aadhaar & PAN numbers + Front/Back image uploads, Photo upload,
+/// Gender-based Wife/Husband phone, Father/Mother/Brother/Sister phones,
+/// Left side & Right side phone numbers.
 class EmployeeFormScreen extends ConsumerStatefulWidget {
   final EmployeeModel? existing;
   const EmployeeFormScreen({super.key, this.existing});
@@ -20,28 +28,67 @@ class EmployeeFormScreen extends ConsumerStatefulWidget {
 }
 
 class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
+  static const List<String> _genders = ['Male', 'Female', 'Other'];
+  static const List<String> _accessTypes = [
+    'admin',
+    'management',
+    'front_desk',
+    'sales',
+    'support',
+    'billing',
+    'staff',
+  ];
+
   final _formKey = GlobalKey<FormState>();
   final _picker = ImagePicker();
   final _uploader = const StorageUploadService();
 
+  // Basic & Account
   late final TextEditingController _nameCtrl;
   late final TextEditingController _codeCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _futureUserCtrl;
-  late final TextEditingController _futurePassCtrl;
+  late final TextEditingController _passwordCtrl;
+  late final TextEditingController _rePasswordCtrl;
+
+  // Address
   late final TextEditingController _presentAddrCtrl;
   late final TextEditingController _permAddrCtrl;
+
+  // KYC
   late final TextEditingController _aadhaarCtrl;
   late final TextEditingController _panCtrl;
-  late final TextEditingController _emergNameCtrl;
-  late final TextEditingController _emergPhoneCtrl;
-  late final TextEditingController _emergRelCtrl;
+
+  // Family & Neighbour Phones
+  late final TextEditingController _wifePhoneCtrl;
+  late final TextEditingController _husbandPhoneCtrl;
+  late final TextEditingController _fatherPhoneCtrl;
+  late final TextEditingController _motherPhoneCtrl;
+  late final TextEditingController _brotherPhoneCtrl;
+  late final TextEditingController _sisterPhoneCtrl;
+  late final TextEditingController _leftPhoneCtrl;
+  late final TextEditingController _rightPhoneCtrl;
+  late final TextEditingController _villageLeftPhoneCtrl;
+  late final TextEditingController _villageRightPhoneCtrl;
 
   String? _roleId;
+  String _accessType = 'staff';
+  String _gender = 'Male';
   String _presentState = 'Chandigarh';
+  String _presentCity = 'Chandigarh';
+  String _permState = 'Chandigarh';
+  String _permCity = 'Chandigarh';
+  bool _sameAsPresent = false;
+  bool _obscurePass = true;
+  bool _obscureRePass = true;
+
+  // Uploads
   String? _photoPath;
-  String? _aadhaarDocPath;
-  String? _panDocPath;
+  String? _aadhaarFrontPath;
+  String? _aadhaarBackPath;
+  String? _panFrontPath;
+  String? _panBackPath;
+
   bool _isActive = true;
   bool _saving = false;
   String? _uploadingLabel;
@@ -50,26 +97,94 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
   void initState() {
     super.initState();
     final e = widget.existing;
+    final extra = _decodeExtra(e?.emergencyContactRelation);
+
     _nameCtrl = TextEditingController(text: e?.fullName ?? '');
     _codeCtrl = TextEditingController(text: e?.employeeCode ?? '');
     _phoneCtrl = TextEditingController(text: e?.phone ?? '');
     _futureUserCtrl = TextEditingController(text: e?.futureUsername ?? '');
-    _futurePassCtrl = TextEditingController(text: e?.futurePasswordNote ?? '');
+    _passwordCtrl = TextEditingController(text: e?.futurePasswordNote ?? '');
+    _rePasswordCtrl = TextEditingController(text: e?.futurePasswordNote ?? '');
+
     _presentAddrCtrl = TextEditingController(text: e?.presentAddress ?? '');
     _permAddrCtrl = TextEditingController(text: e?.permanentAddress ?? '');
+
     _aadhaarCtrl = TextEditingController(text: e?.aadhaarNumber ?? '');
     _panCtrl = TextEditingController(text: e?.panNumber ?? '');
-    _emergNameCtrl = TextEditingController(text: e?.emergencyContactName ?? '');
-    _emergPhoneCtrl =
-        TextEditingController(text: e?.emergencyContactPhone ?? '');
-    _emergRelCtrl =
-        TextEditingController(text: e?.emergencyContactRelation ?? '');
+
+    _wifePhoneCtrl = TextEditingController(
+      text: extra['wife_phone'] as String? ?? '',
+    );
+    _husbandPhoneCtrl = TextEditingController(
+      text: extra['husband_phone'] as String? ?? '',
+    );
+    _fatherPhoneCtrl = TextEditingController(
+      text: extra['father_phone'] as String? ?? '',
+    );
+    _motherPhoneCtrl = TextEditingController(
+      text: extra['mother_phone'] as String? ?? '',
+    );
+    _brotherPhoneCtrl = TextEditingController(
+      text: extra['brother_phone'] as String? ?? '',
+    );
+    _sisterPhoneCtrl = TextEditingController(
+      text: extra['sister_phone'] as String? ?? '',
+    );
+    _leftPhoneCtrl = TextEditingController(
+      text: extra['left_phone'] as String? ?? '',
+    );
+    _rightPhoneCtrl = TextEditingController(
+      text: extra['right_phone'] as String? ?? '',
+    );
+    _villageLeftPhoneCtrl = TextEditingController(
+      text: extra['village_left_phone'] as String? ?? '',
+    );
+    _villageRightPhoneCtrl = TextEditingController(
+      text: extra['village_right_phone'] as String? ?? '',
+    );
+
     _roleId = e?.roleId;
-    _presentState = e?.presentState ?? 'Chandigarh';
+    _accessType = (extra['access_type'] as String?) ?? 'staff';
+    _gender = (extra['gender'] as String?) ?? 'Male';
+    _presentState = AppConstants.indianStates.contains(e?.presentState)
+        ? e!.presentState
+        : 'Chandigarh';
+    final savedPresentCity = extra['present_city'] as String?;
+    final presentCities = AppConstants.citiesForState(_presentState);
+    _presentCity =
+        (savedPresentCity != null && presentCities.contains(savedPresentCity))
+        ? savedPresentCity
+        : presentCities.first;
+
+    final savedPermState = extra['perm_state'] as String?;
+    _permState =
+        (savedPermState != null &&
+            AppConstants.indianStates.contains(savedPermState))
+        ? savedPermState
+        : _presentState;
+    final savedPermCity = extra['perm_city'] as String?;
+    final permCities = AppConstants.citiesForState(_permState);
+    _permCity = (savedPermCity != null && permCities.contains(savedPermCity))
+        ? savedPermCity
+        : permCities.first;
+
+    _sameAsPresent = extra['same_as_present'] as bool? ?? false;
+
     _photoPath = e?.photoUrl;
-    _aadhaarDocPath = e?.aadhaarDocUrl;
-    _panDocPath = e?.panDocUrl;
+    _aadhaarFrontPath = e?.aadhaarDocUrl;
+    _aadhaarBackPath = extra['aadhaar_back'] as String?;
+    _panFrontPath = e?.panDocUrl;
+    _panBackPath = extra['pan_back'] as String?;
     _isActive = e?.isActive ?? true;
+  }
+
+  Map<String, dynamic> _decodeExtra(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return {};
   }
 
   @override
@@ -79,54 +194,108 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
       _codeCtrl,
       _phoneCtrl,
       _futureUserCtrl,
-      _futurePassCtrl,
+      _passwordCtrl,
+      _rePasswordCtrl,
       _presentAddrCtrl,
       _permAddrCtrl,
       _aadhaarCtrl,
       _panCtrl,
-      _emergNameCtrl,
-      _emergPhoneCtrl,
-      _emergRelCtrl,
+      _wifePhoneCtrl,
+      _husbandPhoneCtrl,
+      _fatherPhoneCtrl,
+      _motherPhoneCtrl,
+      _brotherPhoneCtrl,
+      _sisterPhoneCtrl,
+      _leftPhoneCtrl,
+      _rightPhoneCtrl,
+      _villageLeftPhoneCtrl,
+      _villageRightPhoneCtrl,
     ]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  Future<void> _pickAndUpload(String folder, String label) async {
-    final file = await _picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 78,
+  Future<void> _pickAndUpload({
+    required String folder,
+    required String target,
+    required String label,
+  }) async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: AdminColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.camera_alt_outlined,
+                  color: AdminColors.goldDark,
+                ),
+                title: const Text('Camera'),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.photo_library_outlined,
+                  color: AdminColors.goldDark,
+                ),
+                title: const Text('Gallery'),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
+    if (source == null) return;
+    final file = await _picker.pickImage(source: source, imageQuality: 78);
     if (file == null) return;
     setState(() => _uploadingLabel = label);
     try {
-      String path;
-      if (SupabaseService.isReady) {
-        final bytes = await file.readAsBytes();
-        path = await _uploader.uploadEmployeeFile(
-          folder: folder,
-          fileName: file.name,
-          bytes: bytes,
-        );
-      } else {
-        // Static preview mode: retain selected local filename/path
-        path = '$folder/${file.name}';
-      }
+      final bytes = await file.readAsBytes();
+      final path = await _uploader.uploadEmployeeFile(
+        folder: folder,
+        fileName: file.name,
+        bytes: bytes,
+      );
       setState(() {
-        if (folder == 'photos') _photoPath = path;
-        if (folder == 'aadhaar') _aadhaarDocPath = path;
-        if (folder == 'pan') _panDocPath = path;
+        switch (target) {
+          case 'photo':
+            _photoPath = path;
+          case 'aadhaar_front':
+            _aadhaarFrontPath = path;
+          case 'aadhaar_back':
+            _aadhaarBackPath = path;
+          case 'pan_front':
+            _panFrontPath = path;
+          case 'pan_back':
+            _panBackPath = path;
+        }
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              SupabaseService.isReady
-                  ? '$label uploaded to Supabase Storage.'
-                  : '$label attached (static preview mode).',
-            ),
-          ),
+          SnackBar(content: Text('$label uploaded to Supabase Storage.')),
         );
       }
     } catch (e) {
@@ -142,32 +311,98 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+
+    // Only validate password mismatch if user typed passwords
+    if (_passwordCtrl.text.isNotEmpty || _rePasswordCtrl.text.isNotEmpty) {
+      if (_passwordCtrl.text != _rePasswordCtrl.text) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Password and Re-enter Password do not match.'),
+          ),
+        );
+        return;
+      }
+    }
+
+    if (_sameAsPresent) {
+      _permAddrCtrl.text = _presentAddrCtrl.text;
+      _permState = _presentState;
+      _permCity = _presentCity;
+    }
+
+    // Store extended optional fields cleanly as JSON without altering DB schema
+    final extraJson = jsonEncode({
+      'access_type': _accessType,
+      'gender': _gender,
+      'present_city': _presentCity,
+      'perm_state': _permState,
+      'perm_city': _permCity,
+      'same_as_present': _sameAsPresent,
+      'wife_phone': _gender == 'Male' ? _wifePhoneCtrl.text.trim() : '',
+      'husband_phone': _gender == 'Female' ? _husbandPhoneCtrl.text.trim() : '',
+      'father_phone': _fatherPhoneCtrl.text.trim(),
+      'mother_phone': _motherPhoneCtrl.text.trim(),
+      'brother_phone': _brotherPhoneCtrl.text.trim(),
+      'sister_phone': _sisterPhoneCtrl.text.trim(),
+      'left_phone': _leftPhoneCtrl.text.trim(),
+      'right_phone': _rightPhoneCtrl.text.trim(),
+      'village_left_phone': _villageLeftPhoneCtrl.text.trim(),
+      'village_right_phone': _villageRightPhoneCtrl.text.trim(),
+      'aadhaar_back': _aadhaarBackPath,
+      'pan_back': _panBackPath,
+    });
+
+    final fallbackEmergPhone = _fatherPhoneCtrl.text.trim().isNotEmpty
+        ? _fatherPhoneCtrl.text.trim()
+        : (_wifePhoneCtrl.text.trim().isNotEmpty
+              ? _wifePhoneCtrl.text.trim()
+              : _husbandPhoneCtrl.text.trim());
+
     setState(() => _saving = true);
     try {
-      await ref.read(employeesRepositoryProvider).save(
+      final savedId = await ref
+          .read(employeesRepositoryProvider)
+          .save(
             id: widget.existing?.id,
             employee: EmployeeModel(
               id: widget.existing?.id ?? '',
               employeeCode: _codeCtrl.text,
-              fullName: _nameCtrl.text,
+              fullName: _nameCtrl.text.trim().isEmpty
+                  ? 'Unnamed Staff'
+                  : _nameCtrl.text.trim(),
               photoUrl: _photoPath,
               futureUsername: _futureUserCtrl.text,
-              futurePasswordNote: _futurePassCtrl.text,
+              futurePasswordNote: _passwordCtrl.text,
               roleId: _roleId,
-              phone: _phoneCtrl.text,
+              phone: _phoneCtrl.text.trim(),
               presentAddress: _presentAddrCtrl.text,
               presentState: _presentState,
               permanentAddress: _permAddrCtrl.text,
               aadhaarNumber: _aadhaarCtrl.text,
-              aadhaarDocUrl: _aadhaarDocPath,
+              aadhaarDocUrl: _aadhaarFrontPath,
               panNumber: _panCtrl.text,
-              panDocUrl: _panDocPath,
-              emergencyContactName: _emergNameCtrl.text,
-              emergencyContactPhone: _emergPhoneCtrl.text,
-              emergencyContactRelation: _emergRelCtrl.text,
+              panDocUrl: _panFrontPath,
+              emergencyContactName: widget.existing?.emergencyContactName ?? '',
+              emergencyContactPhone: fallbackEmergPhone,
+              emergencyContactRelation: extraJson,
               isActive: _isActive,
             ),
           );
+
+      // Provision Staff login (Phone + Password) when Admin enters 10-digit phone & >=6 char password
+      final cleanPhone = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+      final pass = _passwordCtrl.text.trim();
+      if (cleanPhone.length == 10 && pass.length >= 6) {
+        await SupabaseService.client.rpc(
+          'sync_staff_auth_login',
+          params: {
+            'p_employee_id': savedId,
+            'p_phone': cleanPhone,
+            'p_password': pass,
+          },
+        );
+      }
+
       ref.invalidate(employeesListProvider);
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
@@ -181,14 +416,65 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
     }
   }
 
+  Widget _phoneField(TextEditingController ctrl, String label) {
+    return TextFormField(
+      controller: ctrl,
+      keyboardType: TextInputType.phone,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(10),
+      ],
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: '10-digit (Optional)',
+      ),
+      validator: (value) {
+        final digits = (value ?? '').trim();
+        if (digits.isEmpty) return null; // Optional
+        if (digits.length != 10) {
+          return 'Enter exactly 10 digits';
+        }
+        return null;
+      },
+    );
+  }
+
+  Widget _uploadButton({
+    required String label,
+    required String? path,
+    required String folder,
+    required String target,
+    IconData icon = Icons.upload_file_outlined,
+  }) {
+    final uploaded = path != null && path.isNotEmpty;
+    return OutlinedButton.icon(
+      onPressed: () =>
+          _pickAndUpload(folder: folder, target: target, label: label),
+      icon: Icon(
+        uploaded ? Icons.check_circle_outline_rounded : icon,
+        size: 18,
+        color: uploaded ? AdminColors.success : AdminColors.charcoal,
+      ),
+      label: Text(
+        uploaded ? '$label ✓' : label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12.5,
+          color: uploaded ? AdminColors.success : AdminColors.charcoal,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final roles = ref.watch(rolesListProvider).value ?? [];
-
+    final adminRoles = ref.watch(rolesListProvider).value ?? [];
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.existing == null ? 'Add Employee' : 'Edit Employee',
+          widget.existing == null ? 'Create Account' : 'Edit Account',
         ),
       ),
       body: Form(
@@ -197,13 +483,15 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
           padding: const EdgeInsets.all(14),
           children: [
             if (_uploadingLabel != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 10),
                 child: LinearProgressIndicator(
                   color: AdminColors.goldDark,
                   backgroundColor: AdminColors.goldSoft,
                 ),
               ),
+
+            // 1. Account & Basic Details
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -211,68 +499,151 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Basic Details',
+                      'Access Name (All Optional)',
                       style: TextStyle(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _nameCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Employee Name *',
-                      ),
-                      validator: (v) => AppValidators.requiredField(v, 'Name'),
+                      decoration: const InputDecoration(labelText: 'Name'),
                     ),
                     const SizedBox(height: 10),
                     Row(
                       children: [
                         Expanded(
-                          child: TextFormField(
-                            controller: _codeCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Code (Optional)',
-                            ),
-                          ),
+                          child: _phoneField(_phoneCtrl, 'Phone Number'),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: TextFormField(
-                            controller: _phoneCtrl,
-                            keyboardType: TextInputType.phone,
-                            decoration:
-                                const InputDecoration(labelText: 'Phone *'),
-                            validator: AppValidators.phone,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _genders.contains(_gender)
+                                ? _gender
+                                : 'Male',
+                            decoration: const InputDecoration(
+                              labelText: 'Gender',
+                            ),
+                            items: _genders
+                                .map(
+                                  (g) => DropdownMenuItem(
+                                    value: g,
+                                    child: Text(g),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) setState(() => _gender = v);
+                            },
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 10),
-                    DropdownButtonFormField<String?>(
-                      initialValue:
-                          roles.any((r) => r.id == _roleId) ? _roleId : null,
-                      decoration: const InputDecoration(labelText: 'Role'),
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('Select Role'),
+                    if (adminRoles.isNotEmpty)
+                      DropdownButtonFormField<String?>(
+                        initialValue: adminRoles.any((r) => r.id == _roleId)
+                            ? _roleId
+                            : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Access Type',
+                          helperText:
+                              'Permissions are assigned by Admin per Access Type',
                         ),
-                        ...roles.map(
-                          (r) => DropdownMenuItem<String?>(
-                            value: r.id,
-                            child: Text(r.name),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Select Access Type'),
                           ),
+                          ...adminRoles.map(
+                            (r) => DropdownMenuItem<String?>(
+                              value: r.id,
+                              child: Text(
+                                r.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          final picked =
+                              adminRoles.where((r) => r.id == v).firstOrNull;
+                          setState(() {
+                            _roleId = v;
+                            if (picked != null) _accessType = picked.accessType;
+                          });
+                        },
+                      )
+                    else
+                      DropdownButtonFormField<String>(
+                        initialValue: _accessTypes.contains(_accessType)
+                            ? _accessType
+                            : 'staff',
+                        decoration: const InputDecoration(
+                          labelText: 'Access Type',
+                          helperText:
+                              'Permissions are assigned by Admin per Access Type',
                         ),
-                      ],
-                      onChanged: (v) => setState(() => _roleId = v),
+                        items: _accessTypes
+                            .map(
+                              (t) => DropdownMenuItem(
+                                value: t,
+                                child: Text(
+                                  t.replaceAll('_', ' ').toUpperCase(),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _accessType = v);
+                        },
+                      ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: _passwordCtrl,
+                      obscureText: _obscurePass,
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscurePass
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                          ),
+                          onPressed: () =>
+                              setState(() => _obscurePass = !_obscurePass),
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: () =>
-                          _pickAndUpload('photos', 'Employee Photo'),
-                      icon: const Icon(Icons.photo_camera_outlined),
-                      label: Text(
-                        _photoPath == null
-                            ? 'Upload Employee Photo'
-                            : 'Photo Uploaded ✓ (Tap to replace)',
+                    TextFormField(
+                      controller: _rePasswordCtrl,
+                      obscureText: _obscureRePass,
+                      decoration: InputDecoration(
+                        labelText: 'Re-enter Password',
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscureRePass
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                          ),
+                          onPressed: () =>
+                              setState(() => _obscureRePass = !_obscureRePass),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: _uploadButton(
+                        label: 'Upload Photo',
+                        path: _photoPath,
+                        folder: 'photos',
+                        target: 'photo',
+                        icon: Icons.photo_camera_outlined,
                       ),
                     ),
                     SwitchListTile(
@@ -286,6 +657,8 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
+
+            // 2. Present & Permanent Address
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -293,78 +666,191 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Future Staff Login Credentials (Phase 2)',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Stored by Admin only. Staff login is disabled in Phase 1.',
-                      style: TextStyle(fontSize: 11.5, color: AdminColors.muted),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _futureUserCtrl,
-                      decoration:
-                          const InputDecoration(labelText: 'Planned Username'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _futurePassCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Password / Credential Reference',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Address Details',
+                      'Present Address',
                       style: TextStyle(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: _presentAddrCtrl,
                       maxLines: 2,
-                      decoration:
-                          const InputDecoration(labelText: 'Present Address'),
+                      decoration: const InputDecoration(
+                        labelText: 'Overall Address',
+                      ),
+                      onChanged: (val) {
+                        if (_sameAsPresent) _permAddrCtrl.text = val;
+                      },
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
                       initialValue:
                           AppConstants.indianStates.contains(_presentState)
-                              ? _presentState
-                              : 'Chandigarh',
-                      decoration:
-                          const InputDecoration(labelText: 'Present State'),
+                          ? _presentState
+                          : 'Chandigarh',
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'State'),
                       items: AppConstants.indianStates
-                          .map((s) =>
-                              DropdownMenuItem(value: s, child: Text(s)))
+                          .map(
+                            (s) => DropdownMenuItem(
+                              value: s,
+                              child: Text(s, overflow: TextOverflow.ellipsis),
+                            ),
+                          )
                           .toList(),
                       onChanged: (v) {
-                        if (v != null) setState(() => _presentState = v);
+                        if (v != null) {
+                          final cities = AppConstants.citiesForState(v);
+                          setState(() {
+                            _presentState = v;
+                            _presentCity = cities.first;
+                            if (_sameAsPresent) {
+                              _permState = v;
+                              _permCity = _presentCity;
+                            }
+                          });
+                        }
                       },
                     ),
                     const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('present_city_$_presentState'),
+                      initialValue:
+                          AppConstants.citiesForState(
+                            _presentState,
+                          ).contains(_presentCity)
+                          ? _presentCity
+                          : AppConstants.citiesForState(_presentState).first,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'City'),
+                      items: AppConstants.citiesForState(_presentState)
+                          .map(
+                            (c) => DropdownMenuItem(
+                              value: c,
+                              child: Text(c, overflow: TextOverflow.ellipsis),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) {
+                          setState(() {
+                            _presentCity = v;
+                            if (_sameAsPresent) _permCity = v;
+                          });
+                        }
+                      },
+                    ),
+                    const Divider(height: 22),
+                    Row(
+                      children: [
+                        const Text(
+                          'Permanent Address',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        const Spacer(),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Checkbox(
+                              value: _sameAsPresent,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: VisualDensity.compact,
+                              onChanged: (v) {
+                                final same = v ?? false;
+                                setState(() {
+                                  _sameAsPresent = same;
+                                  if (same) {
+                                    _permAddrCtrl.text = _presentAddrCtrl.text;
+                                    _permState = _presentState;
+                                    _permCity = _presentCity;
+                                  }
+                                });
+                              },
+                            ),
+                            const Text(
+                              'Same as above',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     TextFormField(
                       controller: _permAddrCtrl,
+                      enabled: !_sameAsPresent,
                       maxLines: 2,
-                      decoration:
-                          const InputDecoration(labelText: 'Permanent Address'),
+                      decoration: const InputDecoration(
+                        labelText: 'Permanent Address',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue:
+                          AppConstants.indianStates.contains(_permState)
+                          ? _permState
+                          : 'Chandigarh',
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Permanent State',
+                      ),
+                      items: AppConstants.indianStates
+                          .map(
+                            (s) => DropdownMenuItem(
+                              value: s,
+                              child: Text(s, overflow: TextOverflow.ellipsis),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _sameAsPresent
+                          ? null
+                          : (v) {
+                              if (v != null) {
+                                setState(() {
+                                  _permState = v;
+                                  _permCity = AppConstants.citiesForState(
+                                    v,
+                                  ).first;
+                                });
+                              }
+                            },
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('perm_city_$_permState$_sameAsPresent'),
+                      initialValue:
+                          AppConstants.citiesForState(
+                            _permState,
+                          ).contains(_permCity)
+                          ? _permCity
+                          : AppConstants.citiesForState(_permState).first,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Permanent City',
+                      ),
+                      items: AppConstants.citiesForState(_permState)
+                          .map(
+                            (c) => DropdownMenuItem(
+                              value: c,
+                              child: Text(c, overflow: TextOverflow.ellipsis),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _sameAsPresent
+                          ? null
+                          : (v) {
+                              if (v != null) setState(() => _permCity = v);
+                            },
                     ),
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 12),
+
+            // 3. KYC Documents (Aadhaar & PAN — Front & Back)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -379,74 +865,63 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
                     TextFormField(
                       controller: _aadhaarCtrl,
                       keyboardType: TextInputType.number,
-                      decoration:
-                          const InputDecoration(labelText: 'Aadhaar Number'),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(12),
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: 'Aadhaar Card Number',
+                      ),
                     ),
                     const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () =>
-                          _pickAndUpload('aadhaar', 'Aadhaar Document'),
-                      icon: const Icon(Icons.upload_file_outlined),
-                      label: Text(
-                        _aadhaarDocPath == null
-                            ? 'Upload Aadhaar Document'
-                            : 'Aadhaar Uploaded ✓ (Replace)',
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _uploadButton(
+                            label: 'Aadhaar Front',
+                            path: _aadhaarFrontPath,
+                            folder: 'aadhaar',
+                            target: 'aadhaar_front',
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _uploadButton(
+                            label: 'Aadhaar Back',
+                            path: _aadhaarBackPath,
+                            folder: 'aadhaar',
+                            target: 'aadhaar_back',
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _panCtrl,
                       textCapitalization: TextCapitalization.characters,
-                      decoration: const InputDecoration(labelText: 'PAN Number'),
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () => _pickAndUpload('pan', 'PAN Document'),
-                      icon: const Icon(Icons.upload_file_outlined),
-                      label: Text(
-                        _panDocPath == null
-                            ? 'Upload PAN Document'
-                            : 'PAN Uploaded ✓ (Replace)',
+                      inputFormatters: [LengthLimitingTextInputFormatter(10)],
+                      decoration: const InputDecoration(
+                        labelText: 'PAN Card Number',
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Emergency Contact',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _emergNameCtrl,
-                      decoration:
-                          const InputDecoration(labelText: 'Contact Name'),
-                    ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
-                          child: TextFormField(
-                            controller: _emergPhoneCtrl,
-                            keyboardType: TextInputType.phone,
-                            decoration:
-                                const InputDecoration(labelText: 'Phone'),
+                          child: _uploadButton(
+                            label: 'PAN Front',
+                            path: _panFrontPath,
+                            folder: 'pan',
+                            target: 'pan_front',
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Expanded(
-                          child: TextFormField(
-                            controller: _emergRelCtrl,
-                            decoration:
-                                const InputDecoration(labelText: 'Relation'),
+                          child: _uploadButton(
+                            label: 'PAN Back',
+                            path: _panBackPath,
+                            folder: 'pan',
+                            target: 'pan_back',
                           ),
                         ),
                       ],
@@ -455,11 +930,66 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
                 ),
               ),
             ),
+            const SizedBox(height: 12),
+
+            // 4. Family & Neighbour Phone Numbers (gender-based Wife/Husband)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Family & Neighbour Phone Numbers',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Gender-based Spouse field
+                    if (_gender == 'Male') ...[
+                      _phoneField(_wifePhoneCtrl, 'Wife Phone Number'),
+                      const SizedBox(height: 10),
+                    ] else if (_gender == 'Female') ...[
+                      _phoneField(_husbandPhoneCtrl, 'Husband Phone Number'),
+                      const SizedBox(height: 10),
+                    ],
+
+                    _phoneField(_fatherPhoneCtrl, 'Father Phone No.'),
+                    const SizedBox(height: 10),
+                    _phoneField(_motherPhoneCtrl, 'Mother Phone No.'),
+                    const SizedBox(height: 10),
+                    _phoneField(_brotherPhoneCtrl, 'Brother Phone No.'),
+                    const SizedBox(height: 10),
+                    _phoneField(_sisterPhoneCtrl, 'Sister Phone No.'),
+                    const SizedBox(height: 10),
+                    _phoneField(_leftPhoneCtrl, 'Left Side Current Neighbour'),
+                    const SizedBox(height: 10),
+                    _phoneField(
+                      _rightPhoneCtrl,
+                      'Right Side Current Neighbour',
+                    ),
+                    const SizedBox(height: 10),
+                    _phoneField(
+                      _villageLeftPhoneCtrl,
+                      "Left Side Permanent Neighbour's Phone .no",
+                    ),
+                    const SizedBox(height: 10),
+                    _phoneField(
+                      _villageRightPhoneCtrl,
+                      "Right Side Permanent Neighbour's Phone .no",
+                    ),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: 18),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: const Icon(Icons.save_outlined),
-              label: Text(_saving ? 'Saving...' : 'Save Employee'),
+            SizedBox(
+              height: 52,
+              child: FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.save_outlined),
+                label: Text(_saving ? 'Saving...' : 'Save Account'),
+              ),
             ),
             const SizedBox(height: 24),
           ],

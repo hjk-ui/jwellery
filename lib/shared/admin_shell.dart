@@ -28,31 +28,48 @@ class _AdminShellState extends ConsumerState<AdminShell> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   int _moduleIndex = 0;
 
-  static const _menuItems = <({String label, IconData icon})>[
-    (label: 'Dashboard', icon: Icons.dashboard_outlined), // 0
-    (label: 'Employees', icon: Icons.badge_outlined), // 1
-    (label: 'Roles', icon: Icons.admin_panel_settings_outlined), // 2
-    (label: 'Teams', icon: Icons.groups_outlined), // 3
-    (label: 'Leads', icon: Icons.people_outline_rounded), // 5 -> 4
-    (label: 'Categories', icon: Icons.category_outlined), // 5
-    (label: 'Items & Variants', icon: Icons.diamond_outlined), // 6
-    (label: 'Inventory', icon: Icons.inventory_2_outlined), // 7
-    (label: 'Quick Billing', icon: Icons.receipt_long_outlined), // 8
-    (label: 'Payments', icon: Icons.payments_outlined), // 9
-    (label: 'Incentives', icon: Icons.workspace_premium_outlined), // 10
-    (label: 'Reports', icon: Icons.bar_chart_outlined), // 11
+  static const _menuItems = <({String label, IconData icon, String? permKey})>[
+    (label: 'Dashboard', icon: Icons.dashboard_outlined, permKey: null), // 0
+    (label: 'Leads', icon: Icons.people_outline_rounded, permKey: 'leads'), // 1
+    (label: 'Billing', icon: Icons.receipt_long_outlined, permKey: 'billing'), // 2
+    (label: 'Reports', icon: Icons.bar_chart_outlined, permKey: 'reports'), // 3
+    (label: 'Inventory', icon: Icons.inventory_2_outlined, permKey: 'inventory'), // 4
+    (label: 'Staff', icon: Icons.badge_outlined, permKey: 'users'), // 5
+    (label: 'Roles', icon: Icons.admin_panel_settings_outlined, permKey: 'roles'), // 6
+    (label: 'Teams', icon: Icons.groups_outlined, permKey: 'users'), // 7
+    (label: 'Categories', icon: Icons.category_outlined, permKey: 'inventory'), // 8
+    (label: 'Items & Variants', icon: Icons.diamond_outlined, permKey: 'inventory'), // 9
+    (label: 'Payments', icon: Icons.payments_outlined, permKey: 'billing'), // 10
+    (label: 'Incentives', icon: Icons.workspace_premium_outlined, permKey: 'incentive'), // 11
   ];
 
-  // Maps dashboard shortcut IDs cleanly to drawer indices
+  bool _canAccess(dynamic perms, String? permKey) {
+    if (permKey == null) return true;
+    if (permKey == 'reports') return perms.canViewReports as bool;
+    return perms.canView(permKey) as bool;
+  }
+
+  // Maps dashboard shortcut IDs cleanly to drawer indices (respecting role permissions)
   void _navigate(int target) {
     final mapped = switch (target) {
-      5 => 4, // Leads
-      8 => 7, // Inventory
-      9 => 8, // Billing
-      11 => 10, // Incentives
-      12 => 11, // Reports
+      5 => 1, // Leads
+      8 => 4, // Inventory
+      9 => 2, // Billing
+      11 => 11, // Incentives
+      12 => 3, // Reports
       _ => target.clamp(0, _menuItems.length - 1),
     };
+    final admin = ref.read(adminAuthProvider).admin;
+    if (admin != null &&
+        !admin.isAdmin &&
+        !_canAccess(admin.permissions, _menuItems[mapped].permKey)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You do not have permission to open this module.'),
+        ),
+      );
+      return;
+    }
     setState(() => _moduleIndex = mapped);
   }
 
@@ -62,17 +79,17 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           onNavigateModule: _navigate,
           onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
         ),
-      1 => const EmployeesScreen(),
-      2 => const RolesScreen(),
-      3 => const TeamsAdminScreen(),
-      4 => const LeadsAdminScreen(),
-      5 => const CategoriesAdminScreen(),
-      6 => const ItemsAdminScreen(),
-      7 => const InventoryAdminScreen(),
-      8 => const BillingAdminScreen(),
-      9 => const PaymentsAdminScreen(),
-      10 => const IncentivesAdminScreen(),
-      _ => const ReportsAdminScreen(),
+      1 => const LeadsAdminScreen(),
+      2 => const BillingAdminScreen(),
+      3 => const ReportsAdminScreen(),
+      4 => const InventoryAdminScreen(),
+      5 => const EmployeesScreen(),
+      6 => const RolesScreen(),
+      7 => const TeamsAdminScreen(),
+      8 => const CategoriesAdminScreen(),
+      9 => const ItemsAdminScreen(),
+      10 => const PaymentsAdminScreen(),
+      _ => const IncentivesAdminScreen(),
     };
   }
 
@@ -82,11 +99,11 @@ class _AdminShellState extends ConsumerState<AdminShell> {
 
     // Quick bottom nav maps to top 5 daily admin screens
     final bottomIndex = switch (_moduleIndex) {
-      0 => 0,
-      4 => 1,
-      8 => 2,
-      11 => 3,
-      _ => 4,
+      0 => 0, // Home / Dashboard
+      1 => 1, // Leads
+      2 => 2, // Billing
+      3 => 3, // Reports
+      _ => 4, // Menu
     };
 
     return Scaffold(
@@ -123,7 +140,11 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                       ),
                     ),
                     Text(
-                      admin?.email ?? AppConstants.phaseLabel,
+                      admin == null
+                          ? AppConstants.phaseLabel
+                          : (admin.isAdmin
+                              ? admin.email
+                              : '${admin.fullName} (${admin.roleName ?? "Staff"})'),
                       style: const TextStyle(
                         color: AdminColors.goldLight,
                         fontSize: 12,
@@ -134,36 +155,38 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                 ),
               ),
               Expanded(
-                child: ListView.builder(
-                  itemCount: _menuItems.length,
-                  itemBuilder: (_, idx) {
-                    final item = _menuItems[idx];
-                    final selected = idx == _moduleIndex;
-                    return ListTile(
-                      selected: selected,
-                      selectedTileColor: AdminColors.goldSoft,
-                      leading: Icon(
-                        item.icon,
-                        color: selected
-                            ? AdminColors.goldDark
-                            : AdminColors.charcoalSoft,
-                      ),
-                      title: Text(
-                        item.label,
-                        style: TextStyle(
-                          fontWeight:
-                              selected ? FontWeight.w800 : FontWeight.w600,
-                          color: selected
-                              ? AdminColors.goldDark
-                              : AdminColors.charcoal,
+                child: ListView(
+                  children: [
+                    for (var idx = 0; idx < _menuItems.length; idx++)
+                      if (admin == null ||
+                          admin.isAdmin ||
+                          _canAccess(admin.permissions, _menuItems[idx].permKey))
+                        ListTile(
+                          selected: idx == _moduleIndex,
+                          selectedTileColor: AdminColors.goldSoft,
+                          leading: Icon(
+                            _menuItems[idx].icon,
+                            color: idx == _moduleIndex
+                                ? AdminColors.goldDark
+                                : AdminColors.charcoalSoft,
+                          ),
+                          title: Text(
+                            _menuItems[idx].label,
+                            style: TextStyle(
+                              fontWeight: idx == _moduleIndex
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: idx == _moduleIndex
+                                  ? AdminColors.goldDark
+                                  : AdminColors.charcoal,
+                            ),
+                          ),
+                          onTap: () {
+                            setState(() => _moduleIndex = idx);
+                            Navigator.of(context).pop();
+                          },
                         ),
-                      ),
-                      onTap: () {
-                        setState(() => _moduleIndex = idx);
-                        Navigator.of(context).pop();
-                      },
-                    );
-                  },
+                  ],
                 ),
               ),
               const Divider(height: 1),
@@ -189,13 +212,13 @@ class _AdminShellState extends ConsumerState<AdminShell> {
         onDestinationSelected: (idx) {
           switch (idx) {
             case 0:
-              setState(() => _moduleIndex = 0);
+              _navigate(0); // Dashboard
             case 1:
-              setState(() => _moduleIndex = 4);
+              _navigate(5); // Leads
             case 2:
-              setState(() => _moduleIndex = 8);
+              _navigate(9); // Billing
             case 3:
-              setState(() => _moduleIndex = 11);
+              _navigate(12); // Reports
             case 4:
               _scaffoldKey.currentState?.openDrawer();
           }

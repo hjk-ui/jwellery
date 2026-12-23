@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/supabase_service.dart';
@@ -6,6 +7,7 @@ import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../billing/billing_admin_screen.dart';
 import '../items/items_repository.dart';
 import '../teams/teams_screen.dart';
 import '../users/employees_repository.dart';
@@ -47,6 +49,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
   late final TextEditingController _noteCtrl;
 
   bool _showReqDropdown = false;
+  late final List<String> _selectedReqs;
 
   String _status = 'new';
   String? _teamId;
@@ -57,6 +60,8 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
   String? _salesId;
   String? _helpId;
   String? _asmId;
+  String? _billerId;
+  String? _cashierId;
   bool _saving = false;
 
   bool get _isEdit => widget.existing != null;
@@ -67,7 +72,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     final e = widget.existing;
     _nameCtrl = TextEditingController(text: e?.customerName ?? '');
     _phoneCtrl = TextEditingController(text: e?.customerPhone ?? '');
-    _reqCtrl = TextEditingController(text: e?.requirement ?? '');
+    _reqCtrl = TextEditingController();
+    _selectedReqs = (e?.requirement ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
     _noteCtrl = TextEditingController(text: e?.notes ?? '');
     _status = e?.status ?? 'new';
     _teamId = e?.teamId;
@@ -78,6 +88,8 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     _salesId = e?.salesmanId;
     _helpId = e?.helperId;
     _asmId = e?.assemblerId;
+    _billerId = e?.billerId;
+    _cashierId = e?.cashierId;
     _reqFocus.addListener(() {
       if (mounted) {
         setState(() => _showReqDropdown = _reqFocus.hasFocus);
@@ -95,45 +107,46 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     super.dispose();
   }
 
-  List<String> _selectedRequirements() {
-    return _reqCtrl.text
-        .split(',')
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
+  void _toggleRequirement(
+    String item, {
+    bool clearSearch = false,
+    bool openDropdown = true,
+  }) {
+    final trimmed = item.trim();
+    if (trimmed.isEmpty) return;
+    setState(() {
+      final existingIndex = _selectedReqs.indexWhere(
+        (s) => s.toLowerCase() == trimmed.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        _selectedReqs.removeAt(existingIndex);
+      } else {
+        _selectedReqs.add(trimmed);
+      }
+      if (clearSearch) {
+        _reqCtrl.clear();
+      }
+      if (openDropdown) {
+        _showReqDropdown = true;
+      }
+    });
   }
 
-  void _selectFromDropdown(String suggestion) {
-    final parts = _reqCtrl.text.split(',').map((s) => s.trim()).toList();
-    // Replace trailing partial search query with the picked suggestion
-    if (parts.isNotEmpty) {
-      parts.removeLast();
+  String _finalRequirementString() {
+    final combined = List<String>.from(_selectedReqs);
+    final pending = _reqCtrl.text.trim();
+    if (pending.isNotEmpty &&
+        !combined.any((s) => s.toLowerCase() == pending.toLowerCase())) {
+      combined.add(pending);
     }
-    final cleaned = parts.where((s) => s.isNotEmpty).toList();
-    final alreadyExists = cleaned.any(
-      (s) => s.toLowerCase() == suggestion.toLowerCase(),
-    );
-    if (!alreadyExists) {
-      cleaned.add(suggestion);
-    }
-    setState(() {
-      _reqCtrl.text = cleaned.join(', ');
-      _reqCtrl.selection = TextSelection.fromPosition(
-        TextPosition(offset: _reqCtrl.text.length),
-      );
-      _showReqDropdown = false;
-    });
-    _reqFocus.unfocus();
+    return combined.join(', ');
   }
 
   List<String> _allSuggestions() {
     final catalogItems = ref.watch(itemsListProvider).value ?? [];
     final seen = <String>{};
     final out = <String>[];
-    for (final s in [
-      ..._baseSuggestions,
-      ...catalogItems.map((i) => i.name),
-    ]) {
+    for (final s in [..._baseSuggestions, ...catalogItems.map((i) => i.name)]) {
       final key = s.trim().toLowerCase();
       if (key.isNotEmpty && seen.add(key)) {
         out.add(s.trim());
@@ -146,11 +159,13 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
-      await ref.read(leadsRepositoryProvider).saveLead(
+      await ref
+          .read(leadsRepositoryProvider)
+          .saveLead(
             id: widget.existing?.id,
             customerName: _nameCtrl.text,
             customerPhone: _phoneCtrl.text,
-            requirement: _reqCtrl.text,
+            requirement: _finalRequirementString(),
             teamId: _teamId,
             teamLeaderId: _leaderId,
             rmId: _rmId,
@@ -159,6 +174,8 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
             salesmanId: _salesId,
             helperId: _helpId,
             assemblerId: _asmId,
+            billerId: _billerId,
+            cashierId: _cashierId,
             notes: _noteCtrl.text,
             status: _status,
             existingHistory: widget.existing?.history ?? const [],
@@ -192,26 +209,111 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     final employees = ref.watch(employeesListProvider).value ?? [];
     final teams = ref.watch(teamsListProvider).value ?? [];
     final suggestions = _allSuggestions();
-    final selectedReqs = _selectedRequirements()
-        .map((s) => s.toLowerCase())
-        .toSet();
+    final selectedReqs = _selectedReqs.map((s) => s.toLowerCase()).toSet();
 
-    final lastToken = _reqCtrl.text.split(',').last.trim().toLowerCase();
+    final searchQuery = _reqCtrl.text.trim();
+    final lastToken = searchQuery.toLowerCase();
 
-    Widget empSelect(String label, String? val, ValueChanged<String?> onCh) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 10),
+    Widget stepContainer({
+      required int step,
+      required String label,
+      required IconData icon,
+      required Widget child,
+    }) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: AdminColors.background,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AdminColors.border),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 128,
+              child: Row(
+                children: [
+                  Container(
+                    width: 22,
+                    height: 22,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AdminColors.goldSoft,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: AdminColors.gold.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Text(
+                      '$step',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: AdminColors.goldDark,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(icon, size: 15, color: AdminColors.goldDark),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AdminColors.charcoal,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: child),
+          ],
+        ),
+      );
+    }
+
+    Widget empSelect(
+      int step,
+      String label,
+      IconData icon,
+      String? val,
+      ValueChanged<String?> onCh,
+    ) {
+      return stepContainer(
+        step: step,
+        label: label,
+        icon: icon,
         child: DropdownButtonFormField<String?>(
           initialValue: employees.any((e) => e.id == val) ? val : null,
           isExpanded: true,
-          decoration: InputDecoration(labelText: label),
+          style: const TextStyle(fontSize: 12.5, color: AdminColors.charcoal),
+          decoration: InputDecoration(
+            hintText: 'Select',
+            hintStyle: const TextStyle(fontSize: 12),
+            filled: true,
+            fillColor: AdminColors.surface,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: 8,
+            ),
+          ),
           items: [
-            const DropdownMenuItem<String?>(value: null, child: Text('None')),
+            const DropdownMenuItem<String?>(
+              value: null,
+              child: Text('None', overflow: TextOverflow.ellipsis),
+            ),
             ...employees.map(
               (e) => DropdownMenuItem<String?>(
                 value: e.id,
                 child: Text(
-                  '${e.fullName} (${e.roleName ?? "Staff"})',
+                  e.fullName,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -281,15 +383,15 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Row(
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.diamond_outlined,
                           size: 18,
                           color: AdminColors.goldDark,
                         ),
-                        SizedBox(width: 6),
-                        Text(
+                        const SizedBox(width: 6),
+                        const Text(
                           'Customer Requirement',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
@@ -297,26 +399,72 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             color: AdminColors.charcoal,
                           ),
                         ),
+                        if (_selectedReqs.isNotEmpty) ...[
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AdminColors.goldSoft,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              '${_selectedReqs.length} selected',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AdminColors.goldDark,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: _reqCtrl,
                       focusNode: _reqFocus,
+                      textInputAction: TextInputAction.done,
                       onTap: () => setState(() => _showReqDropdown = true),
                       onChanged: (_) => setState(() => _showReqDropdown = true),
+                      onFieldSubmitted: (value) {
+                        if (value.trim().isNotEmpty) {
+                          _toggleRequirement(value, clearSearch: true);
+                        }
+                      },
                       decoration: InputDecoration(
                         labelText: 'Search or Select Requirement *',
-                        hintText: 'Type e.g. Payal, Ring, Earrings...',
+                        floatingLabelBehavior: _selectedReqs.isNotEmpty
+                            ? FloatingLabelBehavior.always
+                            : FloatingLabelBehavior.auto,
+                        hintText: _selectedReqs.isNotEmpty
+                            ? _selectedReqs.join(', ')
+                            : 'Type e.g. Payal, Ring, Earrings...',
+                        hintStyle: _selectedReqs.isNotEmpty
+                            ? const TextStyle(
+                                color: AdminColors.charcoal,
+                                fontWeight: FontWeight.w600,
+                              )
+                            : null,
                         prefixIcon: const Icon(Icons.search_rounded),
                         suffixIcon: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (_reqCtrl.text.isNotEmpty)
+                            if (_reqCtrl.text.isNotEmpty ||
+                                _selectedReqs.isNotEmpty)
                               IconButton(
+                                tooltip: _reqCtrl.text.isNotEmpty
+                                    ? 'Clear search'
+                                    : 'Clear all selected',
                                 icon: const Icon(Icons.clear, size: 18),
                                 onPressed: () => setState(() {
-                                  _reqCtrl.clear();
+                                  if (_reqCtrl.text.isNotEmpty) {
+                                    _reqCtrl.clear();
+                                  } else {
+                                    _selectedReqs.clear();
+                                  }
                                   _showReqDropdown = true;
                                 }),
                               ),
@@ -336,9 +484,103 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                           ],
                         ),
                       ),
-                      validator: (v) =>
-                          AppValidators.requiredField(v, 'Requirement'),
+                      validator: (_) {
+                        if (_selectedReqs.isEmpty &&
+                            _reqCtrl.text.trim().isEmpty) {
+                          return 'Requirement is required';
+                        }
+                        return null;
+                      },
                     ),
+
+                    // Quick-select 10 requirements (2 rows of 5) on new lead only
+                    if (!_isEdit) ...[
+                      const SizedBox(height: 10),
+                      Builder(
+                        builder: (_) {
+                          final quickItems = suggestions.take(10).toList();
+                          final rows = <List<String>>[];
+                          for (var i = 0; i < quickItems.length; i += 5) {
+                            rows.add(
+                              quickItems.sublist(
+                                i,
+                                (i + 5 > quickItems.length)
+                                    ? quickItems.length
+                                    : i + 5,
+                              ),
+                            );
+                          }
+                          return Column(
+                            children: rows.map((rowItems) {
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(
+                                  children: List.generate(5, (idx) {
+                                    if (idx >= rowItems.length) {
+                                      return const Expanded(child: SizedBox());
+                                    }
+                                    final item = rowItems[idx];
+                                    final picked = selectedReqs.contains(
+                                      item.toLowerCase(),
+                                    );
+                                    return Expanded(
+                                      child: Padding(
+                                        padding: EdgeInsets.only(
+                                          right: idx == 4 ? 0 : 6,
+                                        ),
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: () => _toggleRequirement(
+                                            item,
+                                            openDropdown: false,
+                                          ),
+                                          child: Container(
+                                            height: 30,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                            ),
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: picked
+                                                  ? AdminColors.goldSoft
+                                                  : AdminColors.surface,
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: picked
+                                                    ? AdminColors.goldDark
+                                                    : AdminColors.border,
+                                                width: picked ? 1.2 : 1,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              item,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: picked
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w600,
+                                                color: picked
+                                                    ? AdminColors.goldDark
+                                                    : AdminColors.charcoal,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                ),
+                              );
+                            }).toList(),
+                          );
+                        },
+                      ),
+                    ],
 
                     // Searchable dropdown menu
                     if (_showReqDropdown) ...[
@@ -353,8 +595,9 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color:
-                                  AdminColors.charcoal.withValues(alpha: 0.08),
+                              color: AdminColors.charcoal.withValues(
+                                alpha: 0.08,
+                              ),
                               blurRadius: 10,
                               offset: const Offset(0, 4),
                             ),
@@ -371,22 +614,26 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                               );
                               final matches =
                                   (lastToken.isEmpty || isExactExisting)
-                                      ? suggestions
-                                      : suggestions
-                                          .where((s) => s
-                                              .toLowerCase()
-                                              .contains(lastToken))
-                                          .toList();
+                                  ? suggestions
+                                  : suggestions
+                                        .where(
+                                          (s) => s.toLowerCase().contains(
+                                            lastToken,
+                                          ),
+                                        )
+                                        .toList();
                               final exactMatch = isExactExisting;
 
                               return ListView(
                                 shrinkWrap: true,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 4),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                ),
                                 children: [
                                   ...matches.map((item) {
-                                    final picked = selectedReqs
-                                        .contains(item.toLowerCase());
+                                    final picked = selectedReqs.contains(
+                                      item.toLowerCase(),
+                                    );
                                     final isPayal =
                                         item.toLowerCase() == 'payal';
                                     return ListTile(
@@ -419,7 +666,11 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                               ),
                                             )
                                           : null,
-                                      onTap: () => _selectFromDropdown(item),
+                                      onTap: () => _toggleRequirement(
+                                        item,
+                                        clearSearch: lastToken.isNotEmpty &&
+                                            !picked,
+                                      ),
                                     );
                                   }),
                                   if (lastToken.isNotEmpty && !exactMatch)
@@ -431,14 +682,15 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                         color: AdminColors.goldDark,
                                       ),
                                       title: Text(
-                                        'Add "${_reqCtrl.text.split(',').last.trim()}"',
+                                        'Add "$searchQuery"',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w700,
                                           color: AdminColors.goldDark,
                                         ),
                                       ),
-                                      onTap: () => _selectFromDropdown(
-                                        _reqCtrl.text.split(',').last.trim(),
+                                      onTap: () => _toggleRequirement(
+                                        searchQuery,
+                                        clearSearch: true,
                                       ),
                                     ),
                                 ],
@@ -483,8 +735,13 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     TextFormField(
                       controller: _phoneCtrl,
                       keyboardType: TextInputType.phone,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(10),
+                      ],
                       decoration: const InputDecoration(
                         labelText: 'Customer Phone *',
+                        hintText: '10-digit mobile number',
                         prefixIcon: Icon(Icons.phone_outlined),
                       ),
                       validator: AppValidators.phone,
@@ -510,67 +767,121 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         color: AdminColors.charcoal,
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final s in [
-                          ('new', 'New'),
-                          ('in_progress', 'In Progress'),
-                          ('won', 'Won'),
-                          ('lost', 'Lost'),
-                        ])
-                          ChoiceChip(
-                            label: Text(s.$2),
-                            selected: _status == s.$1,
-                            selectedColor: AdminColors.goldSoft,
-                            onSelected: (_) => setState(() => _status = s.$1),
-                          ),
-                      ],
-                    ),
+
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<String?>(
-                      initialValue:
-                          teams.any((t) => t.id == _teamId) ? _teamId : null,
-                      decoration: const InputDecoration(
-                        labelText: 'Team',
-                        prefixIcon: Icon(Icons.groups_outlined),
-                      ),
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('None'),
+                    empSelect(
+                      1,
+                      'RM',
+                      Icons.badge_outlined,
+                      _rmId,
+                      (v) => setState(() => _rmId = v),
+                    ),
+                    empSelect(
+                      2,
+                      'Receptionist',
+                      Icons.support_agent_outlined,
+                      _recId,
+                      (v) => setState(() => _recId = v),
+                    ),
+                    stepContainer(
+                      step: 3,
+                      label: 'Team',
+                      icon: Icons.groups_outlined,
+                      child: DropdownButtonFormField<String?>(
+                        initialValue: teams.any((t) => t.id == _teamId)
+                            ? _teamId
+                            : null,
+                        isExpanded: true,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AdminColors.charcoal,
                         ),
-                        ...teams.map(
-                          (t) => DropdownMenuItem<String?>(
-                            value: t.id,
-                            child: Text(t.name),
+                        decoration: const InputDecoration(
+                          hintText: 'Select',
+                          hintStyle: TextStyle(fontSize: 12),
+                          filled: true,
+                          fillColor: AdminColors.surface,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 8,
                           ),
                         ),
-                      ],
-                      onChanged: (v) {
-                        final t = teams.where((x) => x.id == v).firstOrNull;
-                        setState(() {
-                          _teamId = v;
-                          _leaderId = t?.leaderId;
-                        });
-                      },
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text(
+                              'None',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          ...teams.map(
+                            (t) => DropdownMenuItem<String?>(
+                              value: t.id,
+                              child: Text(
+                                t.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          final t = teams.where((x) => x.id == v).firstOrNull;
+                          setState(() {
+                            _teamId = v;
+                            _leaderId = t?.leaderId;
+                          });
+                        },
+                      ),
                     ),
-                    const SizedBox(height: 10),
-                    empSelect('Team Leader', _leaderId,
-                        (v) => setState(() => _leaderId = v)),
-                    empSelect('RM', _rmId, (v) => setState(() => _rmId = v)),
-                    empSelect('Receptionist', _recId,
-                        (v) => setState(() => _recId = v)),
-                    empSelect('Consultant', _consId,
-                        (v) => setState(() => _consId = v)),
-                    empSelect('Salesman', _salesId,
-                        (v) => setState(() => _salesId = v)),
-                    empSelect('Helper', _helpId,
-                        (v) => setState(() => _helpId = v)),
-                    empSelect('Assembler', _asmId,
-                        (v) => setState(() => _asmId = v)),
+                    empSelect(
+                      4,
+                      'Incharge',
+                      Icons.star_outline_rounded,
+                      _leaderId,
+                      (v) => setState(() => _leaderId = v),
+                    ),
+                    empSelect(
+                      5,
+                      'Consultant',
+                      Icons.record_voice_over_outlined,
+                      _consId,
+                      (v) => setState(() => _consId = v),
+                    ),
+                    empSelect(
+                      6,
+                      'Salesman',
+                      Icons.person_outline_rounded,
+                      _salesId,
+                      (v) => setState(() => _salesId = v),
+                    ),
+                    empSelect(
+                      7,
+                      'Helper',
+                      Icons.handshake_outlined,
+                      _helpId,
+                      (v) => setState(() => _helpId = v),
+                    ),
+                    empSelect(
+                      8,
+                      'Assembler',
+                      Icons.build_outlined,
+                      _asmId,
+                      (v) => setState(() => _asmId = v),
+                    ),
+                    empSelect(
+                      9,
+                      'Biller',
+                      Icons.receipt_long_outlined,
+                      _billerId,
+                      (v) => setState(() => _billerId = v),
+                    ),
+                    empSelect(
+                      10,
+                      'Cashier',
+                      Icons.point_of_sale_outlined,
+                      _cashierId,
+                      (v) => setState(() => _cashierId = v),
+                    ),
                   ],
                 ),
               ),
@@ -597,7 +908,8 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       controller: _noteCtrl,
                       maxLines: 3,
                       decoration: const InputDecoration(
-                        hintText: 'Follow-up details, design preference, budget...',
+                        hintText:
+                            'Follow-up details, design preference, budget...',
                       ),
                     ),
                   ],
@@ -605,8 +917,8 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               ),
             ),
 
-            // 5. History Timeline (existing leads)
-            if (_isEdit && widget.existing!.history.isNotEmpty) ...[
+            // 5. History Timeline & Bill/Payment History (existing leads)
+            if (_isEdit) ...[
               const SizedBox(height: 12),
               Card(
                 child: Padding(
@@ -615,43 +927,308 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Lead History',
+                        'Lead & Bill History',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
                           color: AdminColors.charcoal,
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      ...widget.existing!.history.map(
-                        (h) => Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Row(
-                            children: [
-                              AdminStatusBadge.lead(
-                                h['status'] as String? ?? 'new',
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  h['note'] as String? ?? '',
-                                  style: const TextStyle(fontSize: 12.5),
-                                ),
-                              ),
-                              Text(
-                                AppFormat.dateShort(
-                                  DateTime.tryParse(h['at'] as String? ?? '') ??
-                                      DateTime.now(),
-                                ),
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AdminColors.muted,
-                                ),
-                              ),
-                            ],
+                      const SizedBox(height: 10),
+
+                      // Linked Bills & Payments
+                      Consumer(
+                        builder: (context, ref, _) {
+                          final billsAsync = ref.watch(billsListProvider);
+                          return billsAsync.when(
+                            loading: () => const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 8),
+                              child: LinearProgressIndicator(minHeight: 2),
+                            ),
+                            error: (_, _) => const SizedBox.shrink(),
+                            data: (allBills) {
+                              final leadBills = allBills
+                                  .where(
+                                    (b) => b['lead_id'] == widget.existing!.id,
+                                  )
+                                  .toList();
+                              if (leadBills.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Bills & Payments',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AdminColors.goldDark,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  ...leadBills.map((b) {
+                                    final finalAmt =
+                                        (b['final_amount'] as num?)
+                                                ?.toDouble() ??
+                                            0;
+                                    final paidAmt =
+                                        (b['paid_amount'] as num?)
+                                                ?.toDouble() ??
+                                            0;
+                                    final dueAmt = (finalAmt - paidAmt)
+                                        .clamp(0.0, double.infinity);
+                                    final lessAmt =
+                                        (b['total_discount'] as num?)
+                                                ?.toDouble() ??
+                                            0;
+                                    final vaAmt =
+                                        (b['total_value_addition'] as num?)
+                                                ?.toDouble() ??
+                                            0;
+                                    final gstAmt =
+                                        (b['gst_amount'] as num?)?.toDouble() ??
+                                            0;
+                                    final payments =
+                                        List<Map<String, dynamic>>.from(
+                                      b['payments'] as List? ?? const [],
+                                    );
+                                    final billDate = DateTime.tryParse(
+                                      b['bill_date'] as String? ?? '',
+                                    );
+
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 8),
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: AdminColors.background,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: AdminColors.gold
+                                              .withValues(alpha: 0.45),
+                                        ),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  '${b['bill_number'] ?? 'Bill'}',
+                                                  style: const TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: AdminColors.charcoal,
+                                                  ),
+                                                ),
+                                              ),
+                                              AdminStatusBadge.payment(
+                                                b['payment_status']
+                                                        as String? ??
+                                                    'unpaid',
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Print PDF',
+                                                constraints:
+                                                    const BoxConstraints(),
+                                                padding: const EdgeInsets.only(
+                                                  left: 6,
+                                                ),
+                                                icon: const Icon(
+                                                  Icons.picture_as_pdf_outlined,
+                                                  size: 18,
+                                                ),
+                                                onPressed: () => ref
+                                                    .read(
+                                                      billingRepositoryProvider,
+                                                    )
+                                                    .printBillPdf(b),
+                                              ),
+                                            ],
+                                          ),
+                                          if (billDate != null)
+                                            Text(
+                                              AppFormat.dateTime(billDate),
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                color: AdminColors.muted,
+                                              ),
+                                            ),
+                                          const SizedBox(height: 6),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            children: [
+                                              _historyPill(
+                                                'Total ${AppFormat.inrExact(finalAmt)}',
+                                                AdminColors.charcoal,
+                                                AdminColors.surfaceAlt,
+                                              ),
+                                              _historyPill(
+                                                'Paid ${AppFormat.inrExact(paidAmt)}',
+                                                AdminColors.success,
+                                                AdminColors.successSoft,
+                                              ),
+                                              if (dueAmt > 0.01)
+                                                _historyPill(
+                                                  'Due ${AppFormat.inrExact(dueAmt)}',
+                                                  AdminColors.danger,
+                                                  AdminColors.dangerSoft,
+                                                ),
+                                              if (lessAmt > 0)
+                                                _historyPill(
+                                                  'Less -${AppFormat.inrExact(lessAmt)}',
+                                                  AdminColors.danger,
+                                                  AdminColors.dangerSoft,
+                                                ),
+                                              if (vaAmt > 0)
+                                                _historyPill(
+                                                  'VA +${AppFormat.inrExact(vaAmt)}',
+                                                  AdminColors.success,
+                                                  AdminColors.successSoft,
+                                                ),
+                                              if (gstAmt > 0)
+                                                _historyPill(
+                                                  'GST +${AppFormat.inrExact(gstAmt)}',
+                                                  AdminColors.info,
+                                                  AdminColors.infoSoft,
+                                                ),
+                                            ],
+                                          ),
+                                          if (payments.isNotEmpty) ...[
+                                            const Divider(height: 12),
+                                            ...payments.map((p) {
+                                              final method =
+                                                  (p['method'] as String? ??
+                                                          'cash')
+                                                      .toUpperCase();
+                                              final amt =
+                                                  (p['amount'] as num?)
+                                                          ?.toDouble() ??
+                                                      0;
+                                              final refNo =
+                                                  (p['reference_no']
+                                                              as String? ??
+                                                          '')
+                                                      .trim();
+                                              final paidAt = DateTime.tryParse(
+                                                p['payment_date'] as String? ??
+                                                    p['created_at']
+                                                        as String? ??
+                                                    '',
+                                              );
+                                              return Padding(
+                                                padding: const EdgeInsets.only(
+                                                  bottom: 3,
+                                                ),
+                                                child: Row(
+                                                  children: [
+                                                    const Icon(
+                                                      Icons.payments_outlined,
+                                                      size: 13,
+                                                      color:
+                                                          AdminColors.success,
+                                                    ),
+                                                    const SizedBox(width: 5),
+                                                    Expanded(
+                                                      child: Text(
+                                                        '$method${refNo.isNotEmpty ? " · $refNo" : ""}',
+                                                        style: const TextStyle(
+                                                          fontSize: 11.5,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                          color: AdminColors
+                                                              .charcoal,
+                                                        ),
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
+                                                    ),
+                                                    if (paidAt != null) ...[
+                                                      Text(
+                                                        AppFormat.dateShort(
+                                                          paidAt,
+                                                        ),
+                                                        style: const TextStyle(
+                                                          fontSize: 10.5,
+                                                          color:
+                                                              AdminColors.muted,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 6),
+                                                    ],
+                                                    Text(
+                                                      AppFormat.inrExact(amt),
+                                                      style: const TextStyle(
+                                                        fontSize: 11.5,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color:
+                                                            AdminColors.success,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              );
+                                            }),
+                                          ],
+                                        ],
+                                      ),
+                                    );
+                                  }),
+                                  if (widget.existing!.history.isNotEmpty)
+                                    const Divider(height: 16),
+                                ],
+                              );
+                            },
+                          );
+                        },
+                      ),
+
+                      if (widget.existing!.history.isNotEmpty) ...[
+                        const Text(
+                          'Lead Updates',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: AdminColors.muted,
                           ),
                         ),
-                      ),
+                        const SizedBox(height: 6),
+                        ...widget.existing!.history.map(
+                          (h) => Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              children: [
+                                AdminStatusBadge.lead(
+                                  h['status'] as String? ?? 'new',
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    h['note'] as String? ?? '',
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
+                                ),
+                                Text(
+                                  AppFormat.dateTime(
+                                    DateTime.tryParse(
+                                          h['at'] as String? ?? '',
+                                        ) ??
+                                        DateTime.now(),
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    color: AdminColors.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -659,21 +1236,73 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
             ],
 
             const SizedBox(height: 18),
-            SizedBox(
-              height: 52,
-              child: FilledButton.icon(
-                onPressed: _saving ? null : _save,
-                icon: const Icon(Icons.check_circle_outline_rounded),
-                label: Text(
-                  _saving
-                      ? 'Saving...'
-                      : (_isEdit ? 'Save Lead Changes' : 'Create Lead'),
+            if (_isEdit)
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 52,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => BillingAdminScreen(
+                                initialLead: widget.existing,
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.receipt_long_outlined),
+                        label: const Text('Create Bill'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SizedBox(
+                      height: 52,
+                      child: FilledButton.icon(
+                        onPressed: _saving ? null : _save,
+                        icon: const Icon(Icons.check_circle_outline_rounded),
+                        label: Text(
+                          _saving ? 'Saving...' : 'Save Lead Changes',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            else
+              SizedBox(
+                height: 52,
+                child: FilledButton.icon(
+                  onPressed: _saving ? null : _save,
+                  icon: const Icon(Icons.check_circle_outline_rounded),
+                  label: Text(_saving ? 'Saving...' : 'Create Lead'),
                 ),
               ),
-            ),
           ],
         ),
       ),
     );
   }
+}
+
+Widget _historyPill(String text, Color fg, Color bg) {
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 10.5,
+        fontWeight: FontWeight.w700,
+        color: fg,
+      ),
+    ),
+  );
 }
