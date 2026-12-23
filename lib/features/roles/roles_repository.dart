@@ -38,6 +38,14 @@ class RolesRepository {
     if (row != null) row['is_active'] = isActive;
   }
 
+  Future<void> reorderRoles(int oldIndex, int newIndex) async {
+    final list = AdminStaticStore.instance.roles;
+    if (oldIndex < 0 || oldIndex >= list.length) return;
+    if (newIndex < 0 || newIndex >= list.length) return;
+    final moved = list.removeAt(oldIndex);
+    list.insert(newIndex, moved);
+  }
+
   Future<void> toggleRolePermission({
     required String roleId,
     required String permissionId,

@@ -2,13 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/data/admin_static_store.dart';
-import '../../core/services/supabase_service.dart';
-import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
-import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
-import '../teams/teams_screen.dart';
-import '../users/employees_repository.dart';
+import 'lead_editor_screen.dart';
 
 class LeadModel {
   final String id;
@@ -292,6 +288,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                       final l = filtered[idx];
                       return Card(
                         child: ListTile(
+                          onTap: () => _openLeadForm(context, existing: l),
                           title: Row(
                             children: [
                               Expanded(
@@ -312,7 +309,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                           ),
                           isThreeLine: true,
                           trailing: IconButton(
-                            icon: const Icon(Icons.edit_outlined),
+                            icon: const Icon(Icons.chevron_right_rounded),
                             onPressed: () =>
                                 _openLeadForm(context, existing: l),
                           ),
@@ -330,207 +327,9 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
   }
 
   void _openLeadForm(BuildContext context, {LeadModel? existing}) {
-    final formKey = GlobalKey<FormState>();
-    final nameCtrl = TextEditingController(text: existing?.customerName ?? '');
-    final phoneCtrl =
-        TextEditingController(text: existing?.customerPhone ?? '');
-    final reqCtrl = TextEditingController(text: existing?.requirement ?? '');
-    final noteCtrl = TextEditingController(text: existing?.notes ?? '');
-    String status = existing?.status ?? 'new';
-    String? teamId = existing?.teamId;
-    String? leaderId = existing?.teamLeaderId;
-    String? rmId = existing?.rmId;
-    String? recId = existing?.receptionistId;
-    String? consId = existing?.consultantId;
-    String? salesId = existing?.salesmanId;
-    String? helpId = existing?.helperId;
-    String? asmId = existing?.assemblerId;
-
-    final employees = ref.read(employeesListProvider).value ?? [];
-    final teams = ref.read(teamsListProvider).value ?? [];
-
-    Widget empSelect(String label, String? val, ValueChanged<String?> onCh) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: DropdownButtonFormField<String?>(
-          initialValue: employees.any((e) => e.id == val) ? val : null,
-          isExpanded: true,
-          decoration: InputDecoration(labelText: label),
-          items: [
-            const DropdownMenuItem<String?>(value: null, child: Text('None')),
-            ...employees.map(
-              (e) => DropdownMenuItem<String?>(
-                value: e.id,
-                child: Text(
-                  '${e.fullName} (${e.roleName ?? "Staff"})',
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ],
-          onChanged: onCh,
-        ),
-      );
-    }
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AdminColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => StatefulBuilder(
-        builder: (ctx, setLocal) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom,
-          ),
-          child: DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.9,
-            builder: (_, scrollCtrl) => Form(
-              key: formKey,
-              child: ListView(
-                controller: scrollCtrl,
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Text(
-                    existing == null
-                        ? 'Create Walk-in Lead'
-                        : 'Edit ${existing.leadNumber}',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: nameCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Customer Name *'),
-                    validator: (v) =>
-                        AppValidators.requiredField(v, 'Customer name'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: phoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration:
-                        const InputDecoration(labelText: 'Customer Phone *'),
-                    validator: AppValidators.phone,
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: reqCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Customer Requirement *',
-                      hintText: 'e.g. Payal, Ring, Gold Necklace',
-                    ),
-                    validator: (v) =>
-                        AppValidators.requiredField(v, 'Requirement'),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: status,
-                    decoration: const InputDecoration(labelText: 'Lead Status'),
-                    items: const [
-                      DropdownMenuItem(value: 'new', child: Text('New')),
-                      DropdownMenuItem(
-                        value: 'in_progress',
-                        child: Text('In Progress'),
-                      ),
-                      DropdownMenuItem(value: 'won', child: Text('Won')),
-                      DropdownMenuItem(value: 'lost', child: Text('Lost')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setLocal(() => status = v);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String?>(
-                    initialValue:
-                        teams.any((t) => t.id == teamId) ? teamId : null,
-                    decoration: const InputDecoration(labelText: 'Team'),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('None'),
-                      ),
-                      ...teams.map(
-                        (t) => DropdownMenuItem<String?>(
-                          value: t.id,
-                          child: Text(t.name),
-                        ),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      final t = teams.where((x) => x.id == v).firstOrNull;
-                      setLocal(() {
-                        teamId = v;
-                        leaderId = t?.leaderId;
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  empSelect('Team Leader', leaderId,
-                      (v) => setLocal(() => leaderId = v)),
-                  empSelect('RM', rmId, (v) => setLocal(() => rmId = v)),
-                  empSelect('Receptionist', recId,
-                      (v) => setLocal(() => recId = v)),
-                  empSelect('Consultant', consId,
-                      (v) => setLocal(() => consId = v)),
-                  empSelect('Salesman', salesId,
-                      (v) => setLocal(() => salesId = v)),
-                  empSelect('Helper', helpId,
-                      (v) => setLocal(() => helpId = v)),
-                  empSelect('Assembler', asmId,
-                      (v) => setLocal(() => asmId = v)),
-                  TextFormField(
-                    controller: noteCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(labelText: 'Notes'),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: () async {
-                      if (!formKey.currentState!.validate()) return;
-                      try {
-                        await ref.read(leadsRepositoryProvider).saveLead(
-                              id: existing?.id,
-                              customerName: nameCtrl.text,
-                              customerPhone: phoneCtrl.text,
-                              requirement: reqCtrl.text,
-                              teamId: teamId,
-                              teamLeaderId: leaderId,
-                              rmId: rmId,
-                              receptionistId: recId,
-                              consultantId: consId,
-                              salesmanId: salesId,
-                              helperId: helpId,
-                              assemblerId: asmId,
-                              notes: noteCtrl.text,
-                              status: status,
-                              existingHistory: existing?.history ?? const [],
-                            );
-                        ref.invalidate(leadsListProvider);
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                      } catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(SupabaseService.readableError(e)),
-                            ),
-                          );
-                        }
-                      }
-                    },
-                    child: const Text('Save Lead'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => LeadEditorScreen(existing: existing),
       ),
     );
   }

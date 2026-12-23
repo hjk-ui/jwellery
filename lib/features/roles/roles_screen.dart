@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/supabase_service.dart';
@@ -20,12 +21,67 @@ final permissionsListProvider = FutureProvider<List<PermissionModel>>((ref) {
   return ref.read(rolesRepositoryProvider).fetchPermissions();
 });
 
-class RolesScreen extends ConsumerWidget {
+class RolesScreen extends ConsumerStatefulWidget {
   const RolesScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<RolesScreen> createState() => _RolesScreenState();
+}
+
+class _RolesScreenState extends ConsumerState<RolesScreen> {
+  static const double _minScale = 0.65;
+  static const double _maxScale = 1.9;
+
+  final Map<int, Offset> _activePointers = {};
+  double? _pinchStartDistance;
+  double _pinchStartScale = 1.0;
+  double _scale = 1.0;
+  bool _isPinching = false;
+
+  void _onPointerDown(PointerDownEvent event) {
+    _activePointers[event.pointer] = event.position;
+    if (_activePointers.length == 2) {
+      final pts = _activePointers.values.toList();
+      _pinchStartDistance = (pts[0] - pts[1]).distance;
+      _pinchStartScale = _scale;
+      if (!_isPinching) {
+        setState(() => _isPinching = true);
+      }
+    }
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (!_activePointers.containsKey(event.pointer)) return;
+    _activePointers[event.pointer] = event.position;
+
+    if (_activePointers.length == 2 &&
+        _pinchStartDistance != null &&
+        _pinchStartDistance! > 10) {
+      final pts = _activePointers.values.toList();
+      final currentDistance = (pts[0] - pts[1]).distance;
+      final nextScale =
+          (_pinchStartScale * (currentDistance / _pinchStartDistance!))
+              .clamp(_minScale, _maxScale);
+      if ((nextScale - _scale).abs() > 0.005) {
+        setState(() => _scale = nextScale);
+      }
+    }
+  }
+
+  void _onPointerUpOrCancel(PointerEvent event) {
+    _activePointers.remove(event.pointer);
+    if (_activePointers.length < 2) {
+      _pinchStartDistance = null;
+      if (_isPinching) {
+        setState(() => _isPinching = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final rolesAsync = ref.watch(rolesListProvider);
+    final isZoomed = (_scale - 1.0).abs() > 0.03;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Role Management')),
@@ -50,72 +106,306 @@ class RolesScreen extends ConsumerWidget {
               onAction: () => _showRoleDialog(context, ref),
             );
           }
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(rolesListProvider),
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
-              itemCount: roles.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (_, idx) {
-                final r = roles[idx];
-                return Card(
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: r.isActive
-                          ? AdminColors.goldSoft
-                          : AdminColors.surfaceAlt,
-                      child: Icon(
-                        Icons.shield_outlined,
-                        color: r.isActive
-                            ? AdminColors.goldDark
-                            : AdminColors.muted,
+
+          return Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _onPointerDown,
+            onPointerMove: _onPointerMove,
+            onPointerUp: _onPointerUpOrCancel,
+            onPointerCancel: _onPointerUpOrCancel,
+            child: Stack(
+              children: [
+                Column(
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AdminColors.goldSoft,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AdminColors.gold.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(
+                            Icons.pinch_outlined,
+                            size: 18,
+                            color: AdminColors.goldDark,
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Long-press any role to drag & drop. Use 2 fingers to zoom in/out.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AdminColors.goldDark,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    title: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            r.name,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                    Expanded(
+                      child: ReorderableListView.builder(
+                        physics: _isPinching
+                            ? const NeverScrollableScrollPhysics()
+                            : null,
+                        padding: EdgeInsets.fromLTRB(
+                          14,
+                          8,
+                          14,
+                          90,
                         ),
-                        AdminStatusBadge.active(r.isActive),
-                      ],
-                    ),
-                    subtitle: Text(
-                      'Access: ${r.accessType}  •  Code: ${r.code}\n${r.description}',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    isThreeLine: r.description.isNotEmpty,
-                    trailing: PopupMenuButton<String>(
-                      onSelected: (act) async {
-                        if (act == 'edit') {
-                          _showRoleDialog(context, ref, existing: r);
-                        } else if (act == 'perms') {
-                          _showPermissionsSheet(context, ref, r);
-                        } else if (act == 'toggle') {
+                        buildDefaultDragHandles: false,
+                        itemCount: roles.length,
+                        onReorderStart: (_) => HapticFeedback.mediumImpact(),
+                        onReorderItem: (oldIndex, newIndex) async {
                           await ref
                               .read(rolesRepositoryProvider)
-                              .toggleActive(r.id, !r.isActive);
+                              .reorderRoles(oldIndex, newIndex);
                           ref.invalidate(rolesListProvider);
-                        }
-                      },
-                      itemBuilder: (_) => [
-                        const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                        const PopupMenuItem(
-                          value: 'perms',
-                          child: Text('Permissions (Phase 2 ready)'),
+                        },
+                        proxyDecorator: (child, index, animation) {
+                          return AnimatedBuilder(
+                            animation: animation,
+                            builder: (context, child) {
+                              final liftScale = 1.0 +
+                                  (0.03 *
+                                      Curves.easeOut
+                                          .transform(animation.value));
+                              return Transform.scale(
+                                scale: liftScale,
+                                child: Material(
+                                  elevation: 10,
+                                  shadowColor: AdminColors.charcoal
+                                      .withValues(alpha: 0.25),
+                                  borderRadius: BorderRadius.circular(16),
+                                  color: Colors.transparent,
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: AdminColors.gold,
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: child,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: child,
+                          );
+                        },
+                        itemBuilder: (_, idx) {
+                          final r = roles[idx];
+                          final gap = (10 * _scale).clamp(5.0, 20.0);
+                          final padH = (12 * _scale).clamp(7.0, 22.0);
+                          final padV = (10 * _scale).clamp(5.0, 20.0);
+                          final avatarRadius = (18 * _scale).clamp(12.0, 30.0);
+                          final titleSize = (15 * _scale).clamp(10.5, 25.0);
+                          final subSize = (12 * _scale).clamp(8.5, 19.0);
+                          final iconSize = (20 * _scale).clamp(14.0, 30.0);
+                          final showDescription =
+                              _scale >= 0.8 && r.description.isNotEmpty;
+
+                          return ReorderableDelayedDragStartListener(
+                            key: ValueKey(r.id),
+                            index: idx,
+                            enabled: !_isPinching,
+                            child: Padding(
+                              padding: EdgeInsets.only(bottom: gap),
+                              child: Card(
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: padH,
+                                    vertical: padV,
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.drag_indicator_rounded,
+                                        color: AdminColors.muted,
+                                        size: iconSize,
+                                      ),
+                                      SizedBox(width: (6 * _scale).clamp(3, 12)),
+                                      CircleAvatar(
+                                        radius: avatarRadius,
+                                        backgroundColor: r.isActive
+                                            ? AdminColors.goldSoft
+                                            : AdminColors.surfaceAlt,
+                                        child: Text(
+                                          '${idx + 1}',
+                                          style: TextStyle(
+                                            fontSize: titleSize * 0.9,
+                                            fontWeight: FontWeight.w800,
+                                            color: r.isActive
+                                                ? AdminColors.goldDark
+                                                : AdminColors.muted,
+                                          ),
+                                        ),
+                                      ),
+                                      SizedBox(width: (10 * _scale).clamp(6, 18)),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    r.name,
+                                                    style: TextStyle(
+                                                      fontSize: titleSize,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color:
+                                                          AdminColors.charcoal,
+                                                    ),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                if (_scale >= 0.78) ...[
+                                                  const SizedBox(width: 6),
+                                                  AdminStatusBadge.active(
+                                                    r.isActive,
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                            SizedBox(
+                                              height:
+                                                  (3 * _scale).clamp(1.5, 6.0),
+                                            ),
+                                            Text(
+                                              'Access: ${r.accessType}  •  Code: ${r.code}',
+                                              style: TextStyle(
+                                                fontSize: subSize,
+                                                color: AdminColors.muted,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            if (showDescription) ...[
+                                              SizedBox(
+                                                height: (2 * _scale)
+                                                    .clamp(1.0, 5.0),
+                                              ),
+                                              Text(
+                                                r.description,
+                                                style: TextStyle(
+                                                  fontSize: subSize,
+                                                  color: AdminColors.muted,
+                                                ),
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      PopupMenuButton<String>(
+                                        iconSize: iconSize,
+                                        onSelected: (act) async {
+                                          if (act == 'edit') {
+                                            _showRoleDialog(
+                                              context,
+                                              ref,
+                                              existing: r,
+                                            );
+                                          } else if (act == 'perms') {
+                                            _showPermissionsSheet(
+                                              context,
+                                              ref,
+                                              r,
+                                            );
+                                          } else if (act == 'toggle') {
+                                            await ref
+                                                .read(rolesRepositoryProvider)
+                                                .toggleActive(
+                                                  r.id,
+                                                  !r.isActive,
+                                                );
+                                            ref.invalidate(rolesListProvider);
+                                          }
+                                        },
+                                        itemBuilder: (_) => [
+                                          const PopupMenuItem(
+                                            value: 'edit',
+                                            child: Text('Edit'),
+                                          ),
+                                          const PopupMenuItem(
+                                            value: 'perms',
+                                            child: Text(
+                                              'Permissions (Phase 2 ready)',
+                                            ),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'toggle',
+                                            child: Text(
+                                              r.isActive
+                                                  ? 'Deactivate'
+                                                  : 'Activate',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+
+                // Subtle zoom indicator appears only when zoomed (tap to reset to 100%)
+                if (_isPinching || isZoomed)
+                  Positioned(
+                    bottom: 84,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Material(
+                        color: AdminColors.charcoal.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(20),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () => setState(() => _scale = 1.0),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            child: Text(
+                              '${(_scale * 100).round()}%',
+                              style: const TextStyle(
+                                color: AdminColors.goldLight,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
                         ),
-                        PopupMenuItem(
-                          value: 'toggle',
-                          child: Text(r.isActive ? 'Deactivate' : 'Activate'),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                );
-              },
+              ],
             ),
           );
         },

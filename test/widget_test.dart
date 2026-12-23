@@ -1,6 +1,11 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jewelllary/core/data/admin_static_store.dart';
 import 'package:jewelllary/core/services/admin_calculators.dart';
+import 'package:jewelllary/features/leads/leads_screen.dart';
+import 'package:jewelllary/features/roles/roles_repository.dart';
+import 'package:jewelllary/features/roles/roles_screen.dart';
 import 'package:jewelllary/main.dart';
 
 void main() {
@@ -130,5 +135,78 @@ void main() {
     expect(find.text('Subhash Jewellers'), findsWidgets);
     expect(find.text("Today's Total Sales"), findsOneWidget);
     expect(find.text('Quick Bill'), findsOneWidget);
+  });
+
+  test('RolesRepository reorders roles cleanly for drag-and-drop', () async {
+    const repo = RolesRepository();
+    final initialFirst = AdminStaticStore.instance.roles.first['id'] as String;
+    final initialSecond = AdminStaticStore.instance.roles[1]['id'] as String;
+
+    await repo.reorderRoles(0, 1);
+    expect(AdminStaticStore.instance.roles.first['id'], initialSecond);
+    expect(AdminStaticStore.instance.roles[1]['id'], initialFirst);
+
+    // Restore original order
+    await repo.reorderRoles(1, 0);
+    expect(AdminStaticStore.instance.roles.first['id'], initialFirst);
+  });
+
+  testWidgets('RolesScreen supports 2-finger pinch zoom & drag-and-drop cards',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: RolesScreen())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ReorderableListView), findsOneWidget);
+    expect(find.byType(ReorderableDelayedDragStartListener), findsWidgets);
+    expect(find.text('RM – Admin'), findsOneWidget);
+
+    // Simulate 2-finger pinch spread (zoom in)
+    final g1 = await tester.startGesture(const Offset(180, 300), pointer: 1);
+    final g2 = await tester.startGesture(const Offset(260, 300), pointer: 2);
+    await g1.moveBy(const Offset(-40, 0));
+    await g2.moveBy(const Offset(40, 0));
+    await tester.pumpAndSettle();
+    await g1.up();
+    await g2.up();
+    await tester.pumpAndSettle();
+
+    // Scale badge appears at 200% clamped to max 190%
+    expect(find.text('190%'), findsOneWidget);
+  });
+
+  testWidgets('Tapping a lead opens full screen with Payal & other suggestions',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LeadsAdminScreen())),
+    );
+    await tester.pumpAndSettle();
+
+    // Tap first lead card (Ritu Kapoor)
+    await tester.tap(find.textContaining('Ritu Kapoor'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Customer Requirement'), findsOneWidget);
+    // Quick Suggestions chips below the dropdown should be removed
+    expect(find.text('Quick Suggestions (tap to select / remove)'), findsNothing);
+
+    // Search in requirement field opens dropdown with matching suggestion
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Search or Select Requirement *'),
+      'ear',
+    );
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Earrings'), findsOneWidget);
+
+    // Select Earrings from dropdown
+    await tester.tap(find.widgetWithText(ListTile, 'Earrings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Earrings'), findsWidgets);
+
+    // Open dropdown by tapping chevron and verify Payal is available there
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Payal'), findsOneWidget);
   });
 }
