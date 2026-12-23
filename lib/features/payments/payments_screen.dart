@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/data/admin_static_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -11,11 +12,22 @@ class PaymentsRepository {
   const PaymentsRepository();
 
   Future<List<Map<String, dynamic>>> fetchPayments() async {
-    final rows = await SupabaseService.client
-        .from('payments')
-        .select('*, bills(bill_number, customer_name, final_amount, paid_amount, payment_status)')
-        .order('paid_at', ascending: false);
-    return List<Map<String, dynamic>>.from(rows as List);
+    final store = AdminStaticStore.instance;
+    return store.payments.map((p) {
+      final b = store.findById(store.bills, p['bill_id'] as String?);
+      return {
+        ...p,
+        'bills': b == null
+            ? null
+            : {
+                'bill_number': b['bill_number'],
+                'customer_name': b['customer_name'],
+                'final_amount': b['final_amount'],
+                'paid_amount': b['paid_amount'],
+                'payment_status': b['payment_status'],
+              },
+      };
+    }).toList();
   }
 
   Future<void> addPayment({
@@ -26,19 +38,22 @@ class PaymentsRepository {
     required double billPaidSoFar,
     String refNo = '',
   }) async {
-    final c = SupabaseService.client;
-    await c.from('payments').insert({
+    final store = AdminStaticStore.instance;
+    final pm = {
+      'id': store.nextId(),
       'bill_id': billId,
       'method': method,
       'amount': amount,
       'reference_no': refNo.trim(),
-    });
-    final newPaid = billPaidSoFar + amount;
-    final status = newPaid >= billFinal - 0.01 ? 'paid' : 'partial';
-    await c.from('bills').update({
-      'paid_amount': newPaid,
-      'payment_status': status,
-    }).eq('id', billId);
+      'paid_at': DateTime.now().toIso8601String(),
+    };
+    store.payments.insert(0, pm);
+    final b = store.findById(store.bills, billId);
+    if (b != null) {
+      final newPaid = billPaidSoFar + amount;
+      b['paid_amount'] = newPaid;
+      b['payment_status'] = newPaid >= billFinal - 0.01 ? 'paid' : 'partial';
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/data/admin_static_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -89,15 +90,25 @@ class LeadsRepository {
   const LeadsRepository();
 
   Future<List<LeadModel>> fetchAll() async {
-    final rows = await SupabaseService.client
-        .from('leads')
-        .select(
-          '*, teams(name), leader:employees!leads_team_leader_id_fkey(full_name), lead_assignments(*)',
-        )
-        .order('lead_date', ascending: false);
-    return (rows as List)
-        .map((r) => LeadModel.fromJson(r as Map<String, dynamic>))
-        .toList();
+    final store = AdminStaticStore.instance;
+    return store.leads.map((l) {
+      final team = store.findById(store.teams, l['team_id'] as String?);
+      final leader =
+          store.findById(store.employees, l['team_leader_id'] as String?);
+      return LeadModel.fromJson({
+        ...l,
+        'teams': team == null ? null : {'name': team['name']},
+        'leader': leader == null ? null : {'full_name': leader['full_name']},
+        'lead_assignments': {
+          'rm_id': l['rm_id'],
+          'receptionist_id': l['receptionist_id'],
+          'consultant_id': l['consultant_id'],
+          'salesman_id': l['salesman_id'],
+          'helper_id': l['helper_id'],
+          'assembler_id': l['assembler_id'],
+        },
+      });
+    }).toList();
   }
 
   Future<void> saveLead({
@@ -117,7 +128,7 @@ class LeadsRepository {
     required String status,
     List<Map<String, dynamic>> existingHistory = const [],
   }) async {
-    final c = SupabaseService.client;
+    final store = AdminStaticStore.instance;
     final event = {
       'status': status,
       'note': id == null ? 'Lead created' : 'Lead updated ($status)',
@@ -125,68 +136,34 @@ class LeadsRepository {
     };
     final history = [event, ...existingHistory];
 
-    String leadId;
-    if (id == null) {
-      // Ensure customer exists or create new customer row
-      final existingCust = await c
-          .from('customers')
-          .select('id')
-          .eq('phone', customerPhone.trim())
-          .maybeSingle();
-      String custId;
-      if (existingCust != null) {
-        custId = existingCust['id'] as String;
-      } else {
-        final createdCust = await c
-            .from('customers')
-            .insert({
-              'name': customerName.trim(),
-              'phone': customerPhone.trim(),
-            })
-            .select('id')
-            .single();
-        custId = createdCust['id'] as String;
-      }
-
-      final inserted = await c
-          .from('leads')
-          .insert({
-            'customer_id': custId,
-            'customer_name': customerName.trim(),
-            'customer_phone': customerPhone.trim(),
-            'requirement': requirement.trim(),
-            'team_id': teamId,
-            'team_leader_id': teamLeaderId,
-            'notes': notes.trim(),
-            'status': status,
-            'history': history,
-          })
-          .select('id')
-          .single();
-      leadId = inserted['id'] as String;
-    } else {
-      await c.from('leads').update({
-        'customer_name': customerName.trim(),
-        'customer_phone': customerPhone.trim(),
-        'requirement': requirement.trim(),
-        'team_id': teamId,
-        'team_leader_id': teamLeaderId,
-        'notes': notes.trim(),
-        'status': status,
-        'history': history,
-      }).eq('id', id);
-      leadId = id;
-    }
-
-    await c.from('lead_assignments').upsert({
-      'lead_id': leadId,
+    final payload = {
+      'customer_name': customerName.trim(),
+      'customer_phone': customerPhone.trim(),
+      'requirement': requirement.trim(),
+      'team_id': teamId,
+      'team_leader_id': teamLeaderId,
       'rm_id': rmId,
       'receptionist_id': receptionistId,
       'consultant_id': consultantId,
       'salesman_id': salesmanId,
       'helper_id': helperId,
       'assembler_id': assemblerId,
-    }, onConflict: 'lead_id');
+      'notes': notes.trim(),
+      'status': status,
+      'history': history,
+    };
+
+    if (id == null) {
+      store.leads.insert(0, {
+        'id': store.nextId(),
+        'lead_number': store.nextLeadNumber(),
+        'lead_date': DateTime.now().toIso8601String(),
+        ...payload,
+      });
+    } else {
+      final row = store.findById(store.leads, id);
+      if (row != null) row.addAll(payload);
+    }
   }
 }
 

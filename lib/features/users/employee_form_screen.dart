@@ -101,12 +101,18 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
     if (file == null) return;
     setState(() => _uploadingLabel = label);
     try {
-      final bytes = await file.readAsBytes();
-      final path = await _uploader.uploadEmployeeFile(
-        folder: folder,
-        fileName: file.name,
-        bytes: bytes,
-      );
+      String path;
+      if (SupabaseService.isReady) {
+        final bytes = await file.readAsBytes();
+        path = await _uploader.uploadEmployeeFile(
+          folder: folder,
+          fileName: file.name,
+          bytes: bytes,
+        );
+      } else {
+        // Static preview mode: retain selected local filename/path
+        path = '$folder/${file.name}';
+      }
       setState(() {
         if (folder == 'photos') _photoPath = path;
         if (folder == 'aadhaar') _aadhaarDocPath = path;
@@ -114,7 +120,13 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$label uploaded to Supabase Storage.')),
+          SnackBar(
+            content: Text(
+              SupabaseService.isReady
+                  ? '$label uploaded to Supabase Storage.'
+                  : '$label attached (static preview mode).',
+            ),
+          ),
         );
       }
     } catch (e) {

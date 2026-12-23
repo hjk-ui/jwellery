@@ -1,5 +1,7 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jewelllary/core/services/admin_calculators.dart';
+import 'package:jewelllary/main.dart';
 
 void main() {
   group('AdminBillingCalculator', () {
@@ -118,5 +120,15 @@ void main() {
       expect(shares.firstWhere((s) => s.roleCode == 'helper').amount, 95.0);
       expect(shares.firstWhere((s) => s.roleCode == 'cashier').amount, 10.0);
     });
+  });
+
+  testWidgets('Admin Panel boots straight into static Dashboard without Supabase',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const ProviderScope(child: SubhashJewellersAdminApp()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Subhash Jewellers'), findsWidgets);
+    expect(find.text("Today's Total Sales"), findsOneWidget);
+    expect(find.text('Quick Bill'), findsOneWidget);
   });
 }

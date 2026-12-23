@@ -1,19 +1,20 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/services/supabase_service.dart';
+import '../../core/data/admin_static_store.dart';
 import 'item_models.dart';
 
 class ItemsRepository {
   const ItemsRepository();
 
   Future<List<ItemModel>> fetchItems() async {
-    final rows = await SupabaseService.client
-        .from('items')
-        .select('*, categories(name)')
-        .order('name');
-    return (rows as List)
-        .map((r) => ItemModel.fromJson(r as Map<String, dynamic>))
-        .toList();
+    final store = AdminStaticStore.instance;
+    return store.items.map((i) {
+      final cat = store.findById(store.categories, i['category_id'] as String?);
+      return ItemModel.fromJson({
+        ...i,
+        'categories': cat == null ? null : {'name': cat['name']},
+      });
+    }).toList();
   }
 
   Future<void> saveItem({
@@ -25,6 +26,7 @@ class ItemsRepository {
     required String description,
     required bool isActive,
   }) async {
+    final store = AdminStaticStore.instance;
     final payload = {
       'category_id': categoryId,
       'name': name.trim(),
@@ -34,23 +36,28 @@ class ItemsRepository {
       'is_active': isActive,
     };
     if (id == null) {
-      await SupabaseService.client.from('items').insert(payload);
+      store.items.add({'id': store.nextId(), ...payload});
     } else {
-      await SupabaseService.client.from('items').update(payload).eq('id', id);
+      final row = store.findById(store.items, id);
+      if (row != null) row.addAll(payload);
     }
   }
 
   Future<List<VariantModel>> fetchVariants({String? itemId}) async {
-    var query = SupabaseService.client
-        .from('item_variants')
-        .select('*, categories(name), items(name, hsn_code)');
-    if (itemId != null) {
-      query = query.eq('item_id', itemId);
-    }
-    final rows = await query.order('variant_name');
-    return (rows as List)
-        .map((r) => VariantModel.fromJson(r as Map<String, dynamic>))
-        .toList();
+    final store = AdminStaticStore.instance;
+    return store.variants
+        .where((v) => itemId == null || v['item_id'] == itemId)
+        .map((v) {
+      final cat = store.findById(store.categories, v['category_id'] as String?);
+      final item = store.findById(store.items, v['item_id'] as String?);
+      return VariantModel.fromJson({
+        ...v,
+        'categories': cat == null ? null : {'name': cat['name']},
+        'items': item == null
+            ? null
+            : {'name': item['name'], 'hsn_code': item['hsn_code']},
+      });
+    }).toList();
   }
 
   Future<void> saveVariant({
@@ -69,7 +76,7 @@ class ItemsRepository {
     required double availableQty,
     required bool isActive,
   }) async {
-    final c = SupabaseService.client;
+    final store = AdminStaticStore.instance;
     final payload = {
       'category_id': categoryId,
       'item_id': itemId,
@@ -87,33 +94,32 @@ class ItemsRepository {
     };
 
     if (id == null) {
-      final created = await c
-          .from('item_variants')
-          .insert(payload)
-          .select('id')
-          .single();
-      final vid = created['id'] as String;
-      await c.from('inventory').upsert({
+      final vid = store.nextId();
+      store.variants.add({'id': vid, ...payload});
+      store.inventory.add({
+        'id': 'inv_$vid',
         'variant_id': vid,
         'quantity': availableQty,
-        'low_stock_threshold': 5,
-      }, onConflict: 'variant_id');
+        'low_stock_threshold': 5.0,
+      });
       if (availableQty > 0) {
-        await c.from('inventory_transactions').insert({
+        store.inventoryTransactions.insert(0, {
+          'id': store.nextId(),
           'variant_id': vid,
           'tx_type': 'stock_in',
           'quantity_change': availableQty,
           'balance_after': availableQty,
           'reference_type': 'opening_stock',
           'notes': 'Opening stock on variant creation',
+          'created_at': DateTime.now().toIso8601String(),
         });
       }
     } else {
-      await c.from('item_variants').update(payload).eq('id', id);
-      await c.from('inventory').upsert({
-        'variant_id': id,
-        'quantity': availableQty,
-      }, onConflict: 'variant_id');
+      final v = store.findById(store.variants, id);
+      if (v != null) v.addAll(payload);
+      final inv =
+          store.inventory.where((x) => x['variant_id'] == id).firstOrNull;
+      if (inv != null) inv['quantity'] = availableQty;
     }
   }
 }

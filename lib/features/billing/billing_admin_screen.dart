@@ -5,6 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/data/admin_static_store.dart';
 import '../../core/services/admin_calculators.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
@@ -58,11 +59,7 @@ class BillingRepository {
   const BillingRepository();
 
   Future<List<Map<String, dynamic>>> fetchBills() async {
-    final rows = await SupabaseService.client
-        .from('bills')
-        .select('*, bill_items(*), payments(*)')
-        .order('bill_date', ascending: false);
-    return List<Map<String, dynamic>>.from(rows as List);
+    return List<Map<String, dynamic>>.from(AdminStaticStore.instance.bills);
   }
 
   Future<Map<String, dynamic>> createBill({
@@ -78,223 +75,32 @@ class BillingRepository {
     required List<({String method, double amount, String ref})> payments,
     String notes = '',
   }) async {
-    final c = SupabaseService.client;
-    final calcs = lines.map((l) => l.calc).toList();
-    final summary = AdminBillingCalculator.summarize(
-      calcs,
+    return AdminStaticStore.instance.createStaticBill(
+      customerName: customerName,
+      customerPhone: customerPhone,
+      leadId: leadId,
+      rmId: rmId,
+      receptionistId: receptionistId,
+      consultantId: consultantId,
+      cashierId: cashierId,
+      itemSpecs: lines
+          .map((l) => (
+                variantId: l.variant.id,
+                qty: l.quantity,
+                wt: l.weightGrams,
+                disc: l.discountPercent,
+                va: l.valueAdditionPercent,
+                salesId: l.salesmanId,
+                helpId: l.helperId,
+                asmId: l.assemblerId,
+                teamId: l.teamId,
+              ))
+          .toList(),
+      paymentList: payments,
+      notes: notes,
       roundToNearestRupee: roundToNearestRupee,
+      deductStock: true,
     );
-
-    // Upsert customer by phone
-    final existingCust = await c
-        .from('customers')
-        .select('id')
-        .eq('phone', customerPhone.trim())
-        .maybeSingle();
-    String custId;
-    if (existingCust != null) {
-      custId = existingCust['id'] as String;
-    } else {
-      final created = await c
-          .from('customers')
-          .insert({
-            'name': customerName.trim(),
-            'phone': customerPhone.trim(),
-          })
-          .select('id')
-          .single();
-      custId = created['id'] as String;
-    }
-
-    final paidTotal = payments.fold(0.0, (s, p) => s + p.amount);
-    final payStatus = paidTotal >= summary.finalAmount - 0.01
-        ? 'paid'
-        : paidTotal > 0
-            ? 'partial'
-            : 'unpaid';
-
-    final billRow = await c
-        .from('bills')
-        .insert({
-          'lead_id': leadId,
-          'customer_id': custId,
-          'customer_name': customerName.trim(),
-          'customer_phone': customerPhone.trim(),
-          'rm_id': rmId,
-          'receptionist_id': receptionistId,
-          'consultant_id': consultantId,
-          'cashier_id': cashierId,
-          'subtotal': summary.subtotal,
-          'total_discount': summary.totalDiscount,
-          'total_value_addition': summary.totalValueAddition,
-          'taxable_amount': summary.taxableAmount,
-          'gst_amount': summary.gstAmount,
-          'round_off': summary.roundOff,
-          'final_amount': summary.finalAmount,
-          'paid_amount': paidTotal,
-          'payment_status': payStatus,
-          'status': 'confirmed',
-          'notes': notes.trim(),
-        })
-        .select()
-        .single();
-
-    final billId = billRow['id'] as String;
-    final billNo = billRow['bill_number'] as String;
-
-    // Fetch live incentive rules & employees map
-    final rulesRows = await c.from('incentive_settings').select().eq('is_active', true);
-    final rules = (rulesRows as List)
-        .map((r) => IncentiveRuleInput(
-              roleCode: r['role_code'] as String,
-              roleName: r['role_name'] as String,
-              itemId: r['item_id'] as String?,
-              percentage: (r['percentage'] as num?)?.toDouble() ?? 0,
-              perPieceAmount: (r['per_piece_amount'] as num?)?.toDouble() ?? 0,
-              incentiveBase: r['incentive_base'] as String? ?? 'variant_pool',
-              isActive: r['is_active'] as bool? ?? true,
-            ))
-        .toList();
-
-    final empRows = await c.from('employees').select('id, full_name');
-    final empNames = {
-      for (final e in (empRows as List))
-        e['id'] as String: e['full_name'] as String,
-    };
-    final teamRows = await c.from('teams').select('id, name');
-    final teamNames = {
-      for (final t in (teamRows as List))
-        t['id'] as String: t['name'] as String,
-    };
-
-    // Insert bill_items, deduct inventory, generate incentive_transactions
-    for (int i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      final calc = calcs[i];
-      final itemRow = await c
-          .from('bill_items')
-          .insert({
-            'bill_id': billId,
-            'category_id': line.variant.categoryId,
-            'item_id': line.variant.itemId,
-            'variant_id': line.variant.id,
-            'category_name': line.variant.categoryName,
-            'item_name': line.variant.itemName,
-            'variant_name': line.variant.variantName,
-            'hsn_code': line.variant.hsnCode,
-            'unit': line.variant.unit,
-            'pricing_mode': line.variant.pricingMode,
-            'quantity': line.quantity,
-            'weight_grams': line.weightGrams,
-            'unit_price': line.variant.rate,
-            'gross_amount': calc.grossAmount,
-            'discount_percent': line.discountPercent,
-            'discount_amount': calc.discountAmount,
-            'value_addition_percent': line.valueAdditionPercent,
-            'value_addition_amount': calc.valueAdditionAmount,
-            'taxable_amount': calc.taxableAmount,
-            'gst_percent': line.variant.gstPercent,
-            'gst_amount': calc.gstAmount,
-            'final_amount': calc.finalAmount,
-            'incentive_pool': calc.incentivePool,
-            'salesman_id': line.salesmanId,
-            'helper_id': line.helperId,
-            'assembler_id': line.assemblerId,
-            'team_id': line.teamId,
-          })
-          .select('id')
-          .single();
-
-      // Deduct stock
-      final nextQty =
-          (line.variant.availableQty - line.quantity).clamp(0.0, 9999999.0);
-      await c
-          .from('item_variants')
-          .update({'available_qty': nextQty}).eq('id', line.variant.id);
-      await c.from('inventory').upsert({
-        'variant_id': line.variant.id,
-        'quantity': nextQty,
-      }, onConflict: 'variant_id');
-      await c.from('inventory_transactions').insert({
-        'variant_id': line.variant.id,
-        'tx_type': 'sale',
-        'quantity_change': -line.quantity,
-        'balance_after': nextQty,
-        'reference_type': 'bill',
-        'reference_id': billId,
-        'notes': 'Sold on $billNo',
-      });
-
-      // Distribute configurable incentives per bill item
-      final assigned = <String, ({String id, String name})>{};
-      void addRole(String code, String? id) {
-        if (id != null && empNames.containsKey(id)) {
-          assigned[code] = (id: id, name: empNames[id]!);
-        }
-      }
-
-      addRole('rm', rmId);
-      addRole('receptionist', receptionistId);
-      addRole('consultant', consultantId);
-      addRole('cashier', cashierId);
-      addRole('salesman', line.salesmanId);
-      addRole('helper', line.helperId);
-      addRole('assembler', line.assemblerId);
-
-      final shares = AdminIncentiveCalculator.distributeForBillItem(
-        rules: rules,
-        assignedByRole: assigned,
-        itemId: line.variant.itemId,
-        quantity: line.quantity,
-        incentivePool: calc.incentivePool,
-        taxableAmount: calc.taxableAmount,
-        finalAmount: calc.finalAmount,
-      );
-
-      if (shares.isNotEmpty) {
-        await c.from('incentive_transactions').insert(
-              shares
-                  .map((s) => {
-                        'bill_id': billId,
-                        'bill_item_id': itemRow['id'],
-                        'bill_number': billNo,
-                        'employee_id': s.employeeId,
-                        'employee_name': s.employeeName,
-                        'role_code': s.roleCode,
-                        'role_name': s.roleName,
-                        'team_id': line.teamId,
-                        'team_name': teamNames[line.teamId] ?? '',
-                        'item_id': line.variant.itemId,
-                        'item_name': line.variant.itemName,
-                        'category_id': line.variant.categoryId,
-                        'category_name': line.variant.categoryName,
-                        'base_amount': s.baseAmount,
-                        'percentage_applied': s.percentageApplied,
-                        'amount': s.amount,
-                        'status': 'pending',
-                      })
-                  .toList(),
-            );
-      }
-    }
-
-    // Insert payments
-    for (final p in payments) {
-      if (p.amount <= 0) continue;
-      await c.from('payments').insert({
-        'bill_id': billId,
-        'method': p.method,
-        'amount': p.amount,
-        'reference_no': p.ref,
-      });
-    }
-
-    // Mark linked lead as Won
-    if (leadId != null) {
-      await c.from('leads').update({'status': 'won'}).eq('id', leadId);
-    }
-
-    return billRow;
   }
 
   Future<void> printBillPdf(Map<String, dynamic> bill) async {

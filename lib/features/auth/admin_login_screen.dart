@@ -16,8 +16,8 @@ class AdminLoginScreen extends ConsumerStatefulWidget {
 
 class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailCtrl = TextEditingController();
-  final _passwordCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController(text: 'admin@subhashjewellers.com');
+  final _passwordCtrl = TextEditingController(text: 'admin123');
   bool _obscure = true;
 
   @override
@@ -378,15 +378,11 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  if (!needsConfig)
-                    TextButton.icon(
-                      onPressed: _showSupabaseSetupDialog,
-                      icon: const Icon(Icons.cloud_done_outlined, size: 16),
-                      label: const Text(
-                        'Change Supabase Project',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
+                  const Text(
+                    'Static Preview Mode  •  admin@subhashjewellers.com / admin123',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11.5, color: AdminColors.muted),
+                  ),
                 ],
               ),
             ),

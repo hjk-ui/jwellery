@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/data/admin_static_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
@@ -30,12 +31,8 @@ class CategoriesRepository {
   const CategoriesRepository();
 
   Future<List<CategoryModel>> fetchAll() async {
-    final rows = await SupabaseService.client
-        .from('categories')
-        .select()
-        .order('name');
-    return (rows as List)
-        .map((r) => CategoryModel.fromJson(r as Map<String, dynamic>))
+    return AdminStaticStore.instance.categories
+        .map((r) => CategoryModel.fromJson(r))
         .toList();
   }
 
@@ -45,18 +42,17 @@ class CategoriesRepository {
     required String description,
     required bool isActive,
   }) async {
+    final store = AdminStaticStore.instance;
     final payload = {
       'name': name.trim(),
       'description': description.trim(),
       'is_active': isActive,
     };
     if (id == null) {
-      await SupabaseService.client.from('categories').insert(payload);
+      store.categories.add({'id': store.nextId(), ...payload});
     } else {
-      await SupabaseService.client
-          .from('categories')
-          .update(payload)
-          .eq('id', id);
+      final row = store.findById(store.categories, id);
+      if (row != null) row.addAll(payload);
     }
   }
 }

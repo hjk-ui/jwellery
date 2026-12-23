@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/data/admin_static_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -51,23 +52,24 @@ class ReportsRepository {
     required DateTime start,
     required DateTime end,
   }) async {
-    final c = SupabaseService.client;
-    final startIso = DateTime(start.year, start.month, start.day).toIso8601String();
-    final endIso = DateTime(end.year, end.month, end.day, 23, 59, 59).toIso8601String();
+    final store = AdminStaticStore.instance;
+    final startDt = DateTime(start.year, start.month, start.day);
+    final endDt = DateTime(end.year, end.month, end.day, 23, 59, 59);
+    bool inRange(String? iso) {
+      final dt = DateTime.tryParse(iso ?? '');
+      if (dt == null) return true;
+      return !dt.isBefore(startDt) && !dt.isAfter(endDt);
+    }
 
     switch (kind) {
       case AdminReportKind.dailySales:
       case AdminReportKind.monthlySales:
       case AdminReportKind.bills:
       case AdminReportKind.gst:
-        final rows = await c
-            .from('bills')
-            .select()
-            .gte('bill_date', startIso)
-            .lte('bill_date', endIso)
-            .neq('status', 'cancelled')
-            .order('bill_date', ascending: false);
-        final list = List<Map<String, dynamic>>.from(rows as List);
+        final list = store.bills
+            .where((b) =>
+                b['status'] != 'cancelled' && inRange(b['bill_date'] as String?))
+            .toList();
         if (kind == AdminReportKind.dailySales ||
             kind == AdminReportKind.monthlySales) {
           final bucket = <String, double>{};
@@ -77,8 +79,8 @@ class ReportsRepository {
             final key = kind == AdminReportKind.dailySales
                 ? AppFormat.date(dt)
                 : '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
-            bucket[key] =
-                (bucket[key] ?? 0) + ((b['final_amount'] as num?)?.toDouble() ?? 0);
+            bucket[key] = (bucket[key] ?? 0) +
+                ((b['final_amount'] as num?)?.toDouble() ?? 0);
           }
           return bucket.entries
               .map((e) => ReportRowItem(
@@ -108,21 +110,22 @@ class ReportsRepository {
 
       case AdminReportKind.itemSales:
       case AdminReportKind.categorySales:
-        final rows = await c
-            .from('bill_items')
-            .select()
-            .gte('created_at', startIso)
-            .lte('created_at', endIso);
         final bucket = <String, ({double sales, double qty})>{};
-        for (final r in (rows as List)) {
-          final key = kind == AdminReportKind.itemSales
-              ? r['item_name'] as String? ?? 'Item'
-              : r['category_name'] as String? ?? 'Category';
-          final prev = bucket[key] ?? (sales: 0.0, qty: 0.0);
-          bucket[key] = (
-            sales: prev.sales + ((r['final_amount'] as num?)?.toDouble() ?? 0),
-            qty: prev.qty + ((r['quantity'] as num?)?.toDouble() ?? 0),
-          );
+        for (final b in store.bills) {
+          if (b['status'] == 'cancelled') continue;
+          if (!inRange(b['bill_date'] as String?)) continue;
+          for (final r in (b['bill_items'] as List? ?? [])) {
+            final row = r as Map<String, dynamic>;
+            final key = kind == AdminReportKind.itemSales
+                ? row['item_name'] as String? ?? 'Item'
+                : row['category_name'] as String? ?? 'Category';
+            final prev = bucket[key] ?? (sales: 0.0, qty: 0.0);
+            bucket[key] = (
+              sales:
+                  prev.sales + ((row['final_amount'] as num?)?.toDouble() ?? 0),
+              qty: prev.qty + ((row['quantity'] as num?)?.toDouble() ?? 0),
+            );
+          }
         }
         return bucket.entries
             .map((e) => ReportRowItem(
@@ -136,14 +139,10 @@ class ReportsRepository {
       case AdminReportKind.employeeSales:
       case AdminReportKind.teamSales:
       case AdminReportKind.incentives:
-        final rows = await c
-            .from('incentive_transactions')
-            .select()
-            .gte('created_at', startIso)
-            .lte('created_at', endIso)
-            .neq('status', 'reversed');
         final bucket = <String, ({double inc, double base})>{};
-        for (final r in (rows as List)) {
+        for (final r in store.incentiveTransactions) {
+          if (r['status'] == 'reversed') continue;
+          if (!inRange(r['created_at'] as String?)) continue;
           final key = kind == AdminReportKind.teamSales
               ? ((r['team_name'] as String? ?? '').isEmpty
                   ? 'Unassigned Team'
@@ -166,17 +165,12 @@ class ReportsRepository {
 
       case AdminReportKind.leads:
       case AdminReportKind.wonLostLeads:
-        final rows = await c
-            .from('leads')
-            .select()
-            .gte('lead_date', startIso)
-            .lte('lead_date', endIso)
-            .order('lead_date', ascending: false);
-        final list = List<Map<String, dynamic>>.from(rows as List)
+        final list = store.leads
             .where((l) =>
-                kind == AdminReportKind.leads ||
-                l['status'] == 'won' ||
-                l['status'] == 'lost')
+                inRange(l['lead_date'] as String?) &&
+                (kind == AdminReportKind.leads ||
+                    l['status'] == 'won' ||
+                    l['status'] == 'lost'))
             .toList();
         return list
             .map((l) => ReportRowItem(
@@ -188,13 +182,9 @@ class ReportsRepository {
             .toList();
 
       case AdminReportKind.inventory:
-        final rows = await c
-            .from('inventory')
-            .select('quantity, low_stock_threshold, item_variants(variant_name, items(name))')
-            .order('quantity');
-        return (rows as List).map((r) {
-          final v = r['item_variants'] as Map<String, dynamic>?;
-          final item = v?['items'] as Map<String, dynamic>?;
+        return store.inventory.map((r) {
+          final v = store.findById(store.variants, r['variant_id'] as String?);
+          final item = store.findById(store.items, v?['item_id'] as String?);
           final qty = (r['quantity'] as num?)?.toDouble() ?? 0;
           return ReportRowItem(
             title: '${item?['name'] ?? ''} — ${v?['variant_name'] ?? ''}',
@@ -205,14 +195,10 @@ class ReportsRepository {
         }).toList();
 
       case AdminReportKind.payments:
-        final rows = await c
-            .from('payments')
-            .select('*, bills(bill_number, customer_name)')
-            .gte('paid_at', startIso)
-            .lte('paid_at', endIso)
-            .order('paid_at', ascending: false);
-        return (rows as List).map((p) {
-          final b = p['bills'] as Map<String, dynamic>?;
+        return store.payments
+            .where((p) => inRange(p['paid_at'] as String?))
+            .map((p) {
+          final b = store.findById(store.bills, p['bill_id'] as String?);
           final amt = (p['amount'] as num?)?.toDouble() ?? 0;
           return ReportRowItem(
             title:
