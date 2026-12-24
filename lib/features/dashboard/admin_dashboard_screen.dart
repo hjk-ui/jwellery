@@ -7,6 +7,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../auth/auth_provider.dart';
+import '../notifications/notifications_screen.dart';
 import 'dashboard_provider.dart';
 
 class AdminDashboardScreen extends ConsumerWidget {
@@ -56,6 +57,29 @@ class AdminDashboardScreen extends ConsumerWidget {
           ],
         ),
         actions: [
+          if (admin == null ||
+              admin.isAdmin ||
+              admin.permissions.canViewNotifications)
+            Consumer(
+              builder: (context, ref, _) {
+                final unread = ref.watch(unreadNotificationsCountProvider);
+                return IconButton(
+                  tooltip: 'Notifications',
+                  icon: Badge(
+                    isLabelVisible: unread > 0,
+                    label: Text('$unread'),
+                    child: const Icon(Icons.notifications_outlined),
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const NotificationsScreen(),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh_rounded),

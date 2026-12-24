@@ -35,6 +35,7 @@ class PushNotificationService {
   );
   static bool _initialized = false;
   static String? _fcmToken;
+  static bool allowForegroundNotifications = true;
 
   static String? get fcmToken => _fcmToken;
 
@@ -89,8 +90,10 @@ class PushNotificationService {
       debugPrint(
         'FCM foreground: ${message.notification?.title} — ${message.notification?.body}',
       );
-      showForegroundNotification(message);
-      onForegroundMessage?.call(message);
+      if (allowForegroundNotifications) {
+        showForegroundNotification(message);
+        onForegroundMessage?.call(message);
+      }
     });
 
     // App opened by tapping a notification from background
@@ -163,6 +166,46 @@ class PushNotificationService {
           .update({'fcm_token': token}).eq('auth_user_id', user.id);
     } catch (e) {
       debugPrint('Failed to save FCM token to Supabase: $e');
+    }
+  }
+
+  /// Syncs FCM topic subscriptions and foreground popup permission
+  /// based on the signed-in user's role & `NOTIFICATION -> VIEW` permission.
+  static Future<void> syncSubscriptionForUser({
+    required bool isAdmin,
+    required bool canViewNotifications,
+    String? roleCode,
+  }) async {
+    allowForegroundNotifications = isAdmin || canViewNotifications;
+    if (!_initialized) return;
+    try {
+      if (isAdmin) {
+        await _messaging.subscribeToTopic('admin_alerts');
+        await _messaging.subscribeToTopic('staff_alerts');
+        if (roleCode != null && roleCode.trim().isNotEmpty) {
+          await subscribeToRole(roleCode);
+        }
+      } else if (canViewNotifications) {
+        await _messaging.unsubscribeFromTopic('admin_alerts');
+        await _messaging.subscribeToTopic('staff_alerts');
+        if (roleCode != null && roleCode.trim().isNotEmpty) {
+          await subscribeToRole(roleCode);
+        }
+      } else {
+        await _messaging.unsubscribeFromTopic('admin_alerts');
+        await _messaging.unsubscribeFromTopic('staff_alerts');
+        if (roleCode != null && roleCode.trim().isNotEmpty) {
+          final topic = roleCode
+              .trim()
+              .toLowerCase()
+              .replaceAll(RegExp(r'[^a-z0-9_]'), '_');
+          if (topic.isNotEmpty) {
+            await _messaging.unsubscribeFromTopic('role_$topic');
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to sync FCM subscriptions: $e');
     }
   }
 

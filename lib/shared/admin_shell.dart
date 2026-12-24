@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
+import '../core/services/push_notification_service.dart';
 import '../core/theme/admin_theme.dart';
 import '../core/utils/responsive.dart';
 import '../features/auth/auth_provider.dart';
@@ -12,6 +13,7 @@ import '../features/incentives/incentives_screen.dart';
 import '../features/inventory/inventory_screen.dart';
 import '../features/items/items_screen.dart';
 import '../features/leads/leads_screen.dart';
+import '../features/notifications/notifications_screen.dart';
 import '../features/payments/payments_screen.dart';
 import '../features/reports/reports_screen.dart';
 import '../features/roles/roles_screen.dart';
@@ -28,6 +30,7 @@ class AdminShell extends ConsumerStatefulWidget {
 class _AdminShellState extends ConsumerState<AdminShell> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   int _moduleIndex = 0;
+  String? _lastSyncedNotifKey;
 
   static const _menuItems = <({String label, IconData icon, String? permKey})>[
     (label: 'Dashboard', icon: Icons.dashboard_outlined, permKey: null), // 0
@@ -42,11 +45,13 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     (label: 'Items & Variants', icon: Icons.diamond_outlined, permKey: 'inventory'), // 9
     (label: 'Payments', icon: Icons.payments_outlined, permKey: 'billing'), // 10
     (label: 'Incentives', icon: Icons.workspace_premium_outlined, permKey: 'incentive'), // 11
+    (label: 'Notifications', icon: Icons.notifications_outlined, permKey: 'notification'), // 12
   ];
 
   bool _canAccess(dynamic perms, String? permKey) {
     if (permKey == null) return true;
     if (permKey == 'reports') return perms.canViewReports as bool;
+    if (permKey == 'notification') return perms.canViewNotifications as bool;
     return perms.canView(permKey) as bool;
   }
 
@@ -58,6 +63,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       9 => 2, // Billing
       11 => 11, // Incentives
       12 => 3, // Reports
+      13 => 12, // Notifications
       _ => target.clamp(0, _menuItems.length - 1),
     };
     final admin = ref.read(adminAuthProvider).admin;
@@ -97,7 +103,8 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       8 => const CategoriesAdminScreen(),
       9 => const ItemsAdminScreen(),
       10 => const PaymentsAdminScreen(),
-      _ => const IncentivesAdminScreen(),
+      11 => const IncentivesAdminScreen(),
+      _ => const NotificationsScreen(),
     };
   }
 
@@ -215,6 +222,20 @@ class _AdminShellState extends ConsumerState<AdminShell> {
   Widget build(BuildContext context) {
     final admin = ref.watch(adminAuthProvider).admin;
     final isWide = Responsive.isExpanded(context);
+
+    // Keep FCM push notification subscription synced with role permissions.
+    if (admin != null) {
+      final syncKey =
+          '${admin.authUserId}|${admin.isAdmin}|${admin.permissions.canViewNotifications}|${admin.roleName}';
+      if (_lastSyncedNotifKey != syncKey) {
+        _lastSyncedNotifKey = syncKey;
+        PushNotificationService.syncSubscriptionForUser(
+          isAdmin: admin.isAdmin,
+          canViewNotifications: admin.permissions.canViewNotifications,
+          roleCode: admin.roleName,
+        );
+      }
+    }
 
     // Quick bottom nav maps to top 4 daily admin screens
     final bottomIndex = switch (_moduleIndex) {
