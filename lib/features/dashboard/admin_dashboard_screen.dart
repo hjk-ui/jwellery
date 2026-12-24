@@ -80,16 +80,6 @@ class AdminDashboardScreen extends ConsumerWidget {
                 );
               },
             ),
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(dashboardProvider),
-          ),
-          IconButton(
-            tooltip: 'Logout',
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: () => ref.read(adminAuthProvider.notifier).signOut(),
-          ),
         ],
       ),
       body: snapAsync.when(
@@ -109,99 +99,101 @@ class AdminDashboardScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-              // Welcome / Sales Summary Card
-              Container(
-                padding: EdgeInsets.all(isSmall ? 14 : 18),
-                decoration: BoxDecoration(
-                  color: AdminColors.charcoal,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: AdminColors.gold.withValues(alpha: 0.55),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+                  // Welcome / Sales Summary Card
+                  Container(
+                    padding: EdgeInsets.all(isSmall ? 14 : 18),
+                    decoration: BoxDecoration(
+                      color: AdminColors.charcoal,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: AdminColors.gold.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AdminColors.gold.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(
-                            Icons.diamond_rounded,
-                            color: AdminColors.goldLight,
-                            size: 20,
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: AdminColors.gold.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.diamond_rounded,
+                                color: AdminColors.goldLight,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Welcome, ${admin?.fullName ?? "Admin"}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const Text(
+                                    AppConstants.phaseLabel,
+                                    style: TextStyle(
+                                      color: AdminColors.goldLight,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
+                          "Today's Total Sales",
+                          style: TextStyle(color: Colors.white70, fontSize: 12),
+                        ),
+                        const SizedBox(height: 2),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            AppFormat.inrExact(d.todaySales),
+                            style: TextStyle(
+                              color: AdminColors.goldLight,
+                              fontSize: isSmall ? 24 : 28,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Welcome, ${admin?.fullName ?? "Admin"}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const Text(
-                                AppConstants.phaseLabel,
-                                style: TextStyle(
-                                  color: AdminColors.goldLight,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
+                        const SizedBox(height: 6),
+                        Text(
+                          'All-time sales: ${AppFormat.inrExact(d.totalSalesAllTime)}  •  ${d.totalBills} confirmed bills',
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      "Today's Total Sales",
-                      style: TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                    const SizedBox(height: 2),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        AppFormat.inrExact(d.todaySales),
-                        style: TextStyle(
-                          color: AdminColors.goldLight,
-                          fontSize: isSmall ? 24 : 28,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'All-time sales: ${AppFormat.inrExact(d.totalSalesAllTime)}  •  ${d.totalBills} confirmed bills',
-                      style:
-                          const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
+                  ),
+                  const SizedBox(height: 14),
 
-              // KPI Grid
-              GridView(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: Responsive.kpiColumns(context),
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
-                  mainAxisExtent: Responsive.kpiTileHeight(context),
-                ),
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
+                  // KPI Grid
+                  GridView(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: Responsive.kpiColumns(context),
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                      mainAxisExtent: Responsive.kpiTileHeight(context),
+                    ),
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: [
                       AdminKpiCard(
                         label: 'Total Bills',
                         value: '${d.totalBills}',
@@ -249,41 +241,41 @@ class AdminDashboardScreen extends ConsumerWidget {
                         icon: Icons.workspace_premium_outlined,
                         onTap: () => onNavigateModule(11),
                       ),
-                ],
-              ),
-              const SizedBox(height: 18),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
 
-              if (isWide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: _RecentBillsSection(
-                        bills: d.recentBills,
-                        onViewAll: () => onNavigateModule(9),
-                      ),
+                  if (isWide)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _RecentBillsSection(
+                            bills: d.recentBills,
+                            onViewAll: () => onNavigateModule(9),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: _RecentLeadsSection(
+                            leads: d.recentLeads,
+                            onViewAll: () => onNavigateModule(5),
+                          ),
+                        ),
+                      ],
+                    )
+                  else ...[
+                    _RecentBillsSection(
+                      bills: d.recentBills,
+                      onViewAll: () => onNavigateModule(9),
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: _RecentLeadsSection(
-                        leads: d.recentLeads,
-                        onViewAll: () => onNavigateModule(5),
-                      ),
+                    const SizedBox(height: 14),
+                    _RecentLeadsSection(
+                      leads: d.recentLeads,
+                      onViewAll: () => onNavigateModule(5),
                     ),
                   ],
-                )
-              else ...[
-                _RecentBillsSection(
-                  bills: d.recentBills,
-                  onViewAll: () => onNavigateModule(9),
-                ),
-                const SizedBox(height: 14),
-                _RecentLeadsSection(
-                  leads: d.recentLeads,
-                  onViewAll: () => onNavigateModule(5),
-                ),
-              ],
-              const SizedBox(height: 24),
+                  const SizedBox(height: 24),
                 ],
               ),
             ),

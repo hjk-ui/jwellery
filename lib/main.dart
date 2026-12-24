@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/constants/app_constants.dart';
+import 'core/services/connectivity_service.dart';
 import 'core/services/push_notification_service.dart';
 import 'core/theme/admin_theme.dart';
 import 'core/widgets/admin_widgets.dart';
@@ -11,6 +12,7 @@ import 'shared/admin_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ConnectivityService.startMonitoring();
   try {
     await PushNotificationService.initialize();
   } catch (e) {
@@ -42,6 +44,7 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
     return MaterialApp(
       title: AppConstants.appTitle,
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: AppNotifier.messengerKey,
       theme: AdminTheme.light(),
       builder: (context, child) {
         final mq = MediaQuery.of(context);
@@ -52,7 +55,51 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
               maxScaleFactor: 1.2,
             ),
           ),
-          child: child ?? const SizedBox.shrink(),
+          child: Column(
+            children: [
+              ValueListenableBuilder<bool>(
+                valueListenable: ConnectivityService.isOnline,
+                builder: (_, online, _) {
+                  if (online) return const SizedBox.shrink();
+                  return Material(
+                    color: AdminColors.danger,
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: const [
+                            Icon(
+                              Icons.wifi_off_rounded,
+                              color: Colors.white,
+                              size: 16,
+                            ),
+                            SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                'No internet connection. Check Wi-Fi or mobile data.',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              Expanded(child: child ?? const SizedBox.shrink()),
+            ],
+          ),
         );
       },
       home: home,

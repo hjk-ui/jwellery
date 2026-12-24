@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/responsive.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../auth/auth_provider.dart';
 import '../items/items_repository.dart';
+import '../users/employees_repository.dart';
 
 class IncentivesRepository {
   const IncentivesRepository();
@@ -88,23 +90,33 @@ class IncentivesAdminScreen extends ConsumerWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Incentive Management'),
+          actions: [
+            IconButton(
+              tooltip: 'Refresh',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: () {
+                ref.invalidate(incentiveTxListProvider);
+                ref.invalidate(incentiveSettingsProvider);
+              },
+            ),
+          ],
           bottom: const TabBar(
             indicatorColor: AdminColors.goldDark,
             labelColor: AdminColors.charcoal,
             unselectedLabelColor: AdminColors.muted,
             labelStyle: TextStyle(fontWeight: FontWeight.w700),
             tabs: [
-              Tab(text: 'Rules'),
+              Tab(text: 'Report'),
               Tab(text: 'Transactions'),
-              Tab(text: 'Summary'),
+              Tab(text: 'Rules'),
             ],
           ),
         ),
         body: const TabBarView(
           children: [
-            _RulesTab(),
-            _TransactionsTab(),
             _SummaryTab(),
+            _TransactionsTab(),
+            _RulesTab(),
           ],
         ),
       ),
@@ -140,8 +152,12 @@ class _RulesTab extends ConsumerWidget {
               .where((r) => r['item_id'] == null && r['is_active'] == true)
               .fold(0.0, (s, r) => s + ((r['percentage'] as num?)?.toDouble() ?? 0));
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
+          return RefreshIndicator(
+            color: AdminColors.goldDark,
+            onRefresh: () => ref.refresh(incentiveSettingsProvider.future),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
             children: [
               Container(
                 padding: const EdgeInsets.all(12),
@@ -193,6 +209,7 @@ class _RulesTab extends ConsumerWidget {
                 );
               }),
             ],
+            ),
           );
         },
       ),
@@ -372,15 +389,27 @@ class _TransactionsTab extends ConsumerWidget {
                 .toList()
             : allRows;
         if (rows.isEmpty) {
-          return const AdminEmptyView(
-            icon: Icons.workspace_premium_outlined,
-            title: 'No incentive transactions yet',
-            subtitle: 'Generated automatically whenever a bill is saved.',
+          return RefreshIndicator(
+            color: AdminColors.goldDark,
+            onRefresh: () => ref.refresh(incentiveTxListProvider.future),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [
+                SizedBox(height: 80),
+                AdminEmptyView(
+                  icon: Icons.workspace_premium_outlined,
+                  title: 'No incentive transactions yet',
+                  subtitle: 'Generated automatically whenever a bill is saved.',
+                ),
+              ],
+            ),
           );
         }
         return RefreshIndicator(
-          onRefresh: () async => ref.invalidate(incentiveTxListProvider),
+          color: AdminColors.goldDark,
+          onRefresh: () => ref.refresh(incentiveTxListProvider.future),
           child: ListView.separated(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(14),
             itemCount: rows.length,
             separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -448,96 +477,715 @@ class _TransactionsTab extends ConsumerWidget {
   }
 }
 
-class _SummaryTab extends ConsumerWidget {
+class _SummaryTab extends ConsumerStatefulWidget {
   const _SummaryTab();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SummaryTab> createState() => _SummaryTabState();
+}
+
+enum _IncentiveSheetView { allUsers, monthly, daily }
+
+class _SummaryTabState extends ConsumerState<_SummaryTab> {
+  static const _fyMonths = <({int month, String name})>[
+    (month: 4, name: 'APRIL'),
+    (month: 5, name: 'MAY'),
+    (month: 6, name: 'JUNE'),
+    (month: 7, name: 'JULY'),
+    (month: 8, name: 'AUGUST'),
+    (month: 9, name: 'SEPTEMBER'),
+    (month: 10, name: 'OCTOBER'),
+    (month: 11, name: 'NOVEMBER'),
+    (month: 12, name: 'DECEMBER'),
+    (month: 1, name: 'JANUARY'),
+    (month: 2, name: 'FEBRUARY'),
+    (month: 3, name: 'MARCH'),
+  ];
+
+  late int _fyStartYear;
+  _IncentiveSheetView _view = _IncentiveSheetView.allUsers;
+  String? _selectedUserName; // null = All Users
+  int? _selectedMonth; // 1..12, null = All Months
+  DateTime? _selectedDate; // exact date filter
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _fyStartYear = now.month >= 4 ? now.year : now.year - 1;
+  }
+
+  DateTime get _fyStart => DateTime(_fyStartYear, 4, 1);
+  DateTime get _fyEnd => DateTime(_fyStartYear + 1, 3, 31, 23, 59, 59);
+
+  DateTime _txDate(Map<String, dynamic> r) {
+    return DateTime.tryParse(r['created_at'] as String? ?? '')?.toLocal() ??
+        DateTime.now();
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate ?? now,
+      firstDate: DateTime(2023),
+      lastDate: DateTime(2032),
+    );
+    if (picked != null) {
+      setState(() {
+        _selectedDate = picked;
+        _selectedMonth = picked.month;
+        _fyStartYear = picked.month >= 4 ? picked.year : picked.year - 1;
+        _view = _IncentiveSheetView.daily;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(incentiveTxListProvider);
+    final employees = ref.watch(employeesListProvider).value ?? const [];
     final admin = ref.watch(adminAuthProvider).admin;
-    final selfOnly = admin != null &&
+    final selfOnly =
+        admin != null &&
         !admin.isAdmin &&
         !admin.permissions.incentiveAll &&
         admin.permissions.incentiveSelfOnly;
 
     return async.when(
-      loading: () => const AdminLoadingView(),
-      error: (e, _) => AdminErrorView(error: e.toString()),
+      loading: () => const AdminLoadingView(message: 'Loading incentive sheet...'),
+      error: (e, _) => AdminErrorView(
+        error: e.toString(),
+        onRetry: () => ref.invalidate(incentiveTxListProvider),
+      ),
       data: (allRows) {
-        final rows = selfOnly
+        final visibleRows = selfOnly
             ? allRows
-                .where((r) => r['employee_id'] == admin.employeeId)
-                .toList()
-            : allRows;
-        final byEmp = <String, ({double pending, double paid})>{};
-        final byTeam = <String, double>{};
-        for (final r in rows) {
-          final st = r['status'] as String? ?? 'pending';
-          if (st == 'reversed') continue;
-          final amt = (r['amount'] as num?)?.toDouble() ?? 0;
-          final emp = '${r['employee_name']} (${r['role_name']})';
-          final cur = byEmp[emp] ?? (pending: 0.0, paid: 0.0);
-          byEmp[emp] = st == 'paid'
-              ? (pending: cur.pending, paid: cur.paid + amt)
-              : (pending: cur.pending + amt, paid: cur.paid);
-          final team = (r['team_name'] as String? ?? '').isEmpty
-              ? 'Unassigned'
-              : r['team_name'] as String;
-          byTeam[team] = (byTeam[team] ?? 0) + amt;
-        }
-        return ListView(
-          padding: const EdgeInsets.all(14),
-          children: [
-            const AdminSectionHeader(title: 'Employee-wise Incentives'),
-            if (byEmp.isEmpty)
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(14),
-                  child: Text('No incentives yet.'),
-                ),
-              )
-            else
-              ...byEmp.entries.map((e) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Card(
-                      child: ListTile(
-                        title: Text(e.key,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(
-                          'Pending: ${AppFormat.inrExact(e.value.pending)}  •  Paid: ${AppFormat.inrExact(e.value.paid)}',
+                  .where((r) => r['employee_id'] == admin.employeeId)
+                  .where((r) => (r['status'] as String? ?? '') != 'reversed')
+                  .toList()
+            : allRows
+                  .where((r) => (r['status'] as String? ?? '') != 'reversed')
+                  .toList();
+
+        // Collect all user names from employees + transactions
+        final userNamesSet = <String>{
+          for (final e in employees)
+            if (e.fullName.trim().isNotEmpty) e.fullName.trim(),
+          for (final r in visibleRows)
+            if ((r['employee_name'] as String? ?? '').trim().isNotEmpty)
+              (r['employee_name'] as String).trim(),
+        };
+        final userNames = userNamesSet.toList()..sort();
+
+        // Filter by FY range
+        final fyRows = visibleRows.where((r) {
+          final dt = _txDate(r);
+          return !dt.isBefore(_fyStart) && !dt.isAfter(_fyEnd);
+        }).toList();
+
+        // Filter by selected user
+        final userFiltered = _selectedUserName == null
+            ? fyRows
+            : fyRows
+                  .where(
+                    (r) =>
+                        (r['employee_name'] as String? ?? '').trim().toLowerCase() ==
+                        _selectedUserName!.toLowerCase(),
+                  )
+                  .toList();
+
+        // Filter by selected month & exact date
+        final detailFiltered = userFiltered.where((r) {
+          final dt = _txDate(r);
+          if (_selectedDate != null) {
+            return dt.year == _selectedDate!.year &&
+                dt.month == _selectedDate!.month &&
+                dt.day == _selectedDate!.day;
+          }
+          if (_selectedMonth != null) {
+            return dt.month == _selectedMonth;
+          }
+          return true;
+        }).toList();
+
+        final pad = Responsive.pagePadding(context);
+
+        return RefreshIndicator(
+          color: AdminColors.goldDark,
+          onRefresh: () => ref.refresh(incentiveTxListProvider.future),
+          child: ResponsiveContainer(
+            maxWidth: 960,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(pad, 10, pad, 24),
+              children: [
+                // 1. Filters Card (User Name, Month, Date, FY)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String?>(
+                                initialValue:
+                                    _selectedUserName != null &&
+                                        userNames.contains(_selectedUserName)
+                                    ? _selectedUserName
+                                    : null,
+                                isExpanded: true,
+                                isDense: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'User Name',
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                ),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text('All Users'),
+                                  ),
+                                  ...userNames.map(
+                                    (u) => DropdownMenuItem<String?>(
+                                      value: u,
+                                      child: Text(
+                                        u,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                onChanged: selfOnly
+                                    ? null
+                                    : (v) {
+                                        setState(() {
+                                          _selectedUserName = v;
+                                          if (v != null &&
+                                              _view ==
+                                                  _IncentiveSheetView.allUsers) {
+                                            _view = _IncentiveSheetView.monthly;
+                                          }
+                                        });
+                                      },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: DropdownButtonFormField<int?>(
+                                initialValue: _selectedMonth,
+                                isExpanded: true,
+                                isDense: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Month',
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                ),
+                                items: [
+                                  const DropdownMenuItem<int?>(
+                                    value: null,
+                                    child: Text('All Months'),
+                                  ),
+                                  ..._fyMonths.map(
+                                    (m) => DropdownMenuItem<int?>(
+                                      value: m.month,
+                                      child: Text(m.name),
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (v) {
+                                  setState(() {
+                                    _selectedMonth = v;
+                                    _selectedDate = null;
+                                    if (v != null) {
+                                      _view = _IncentiveSheetView.daily;
+                                    }
+                                  });
+                                },
+                              ),
+                            ),
+                          ],
                         ),
-                        trailing: Text(
-                          AppFormat.inrExact(e.value.pending + e.value.paid),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: AdminColors.goldDark,
-                          ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 38),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                onPressed: _pickDate,
+                                icon: const Icon(
+                                  Icons.calendar_today_outlined,
+                                  size: 15,
+                                ),
+                                label: Text(
+                                  _selectedDate == null
+                                      ? 'Filter by Date'
+                                      : AppFormat.dateShort(_selectedDate!),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            ),
+                            if (_selectedDate != null ||
+                                _selectedMonth != null ||
+                                _selectedUserName != null) ...[
+                              const SizedBox(width: 6),
+                              IconButton(
+                                tooltip: 'Clear Filters',
+                                icon: const Icon(Icons.clear_rounded, size: 19),
+                                onPressed: () => setState(() {
+                                  _selectedUserName = null;
+                                  _selectedMonth = null;
+                                  _selectedDate = null;
+                                  _view = _IncentiveSheetView.allUsers;
+                                }),
+                              ),
+                            ],
+                            const SizedBox(width: 6),
+                            DropdownButton<int>(
+                              value: _fyStartYear,
+                              underline: const SizedBox.shrink(),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AdminColors.goldDark,
+                              ),
+                              items: [
+                                for (var y = 2024; y <= DateTime.now().year + 1; y++)
+                                  DropdownMenuItem(
+                                    value: y,
+                                    child: Text('FY $y-${(y + 1) % 100}'),
+                                  ),
+                              ],
+                              onChanged: (y) {
+                                if (y != null) setState(() => _fyStartYear = y);
+                              },
+                            ),
+                          ],
                         ),
-                      ),
-                    ),
-                  )),
-            const SizedBox(height: 16),
-            const AdminSectionHeader(title: 'Team-wise Incentives'),
-            ...byTeam.entries.map((e) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Card(
-                    child: ListTile(
-                      title: Text(e.key,
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      trailing: Text(
-                        AppFormat.inrExact(e.value),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: AdminColors.goldDark,
+                        const SizedBox(height: 8),
+                        // View Switcher matching the 3 spreadsheet tables
+                        Row(
+                          children: [
+                            _viewChip(
+                              'All Users',
+                              _IncentiveSheetView.allUsers,
+                            ),
+                            const SizedBox(width: 6),
+                            _viewChip(
+                              'Monthly',
+                              _IncentiveSheetView.monthly,
+                            ),
+                            const SizedBox(width: 6),
+                            _viewChip(
+                              'Daily',
+                              _IncentiveSheetView.daily,
+                            ),
+                          ],
                         ),
-                      ),
+                      ],
                     ),
                   ),
-                )),
-          ],
+                ),
+                const SizedBox(height: 10),
+
+                // 2. Active Spreadsheet Table
+                if (_view == _IncentiveSheetView.allUsers)
+                  _buildAllUsersSheet(fyRows, userNames)
+                else if (_view == _IncentiveSheetView.monthly)
+                  _buildMonthlySheet(userFiltered)
+                else
+                  _buildDailySheet(detailFiltered),
+              ],
+            ),
+          ),
         );
       },
     );
   }
+
+  Widget _viewChip(String label, _IncentiveSheetView mode) {
+    final active = _view == mode;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() => _view = mode),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? AdminColors.charcoal : AdminColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: active ? AdminColors.charcoal : AdminColors.border,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: active ? AdminColors.goldLight : AdminColors.charcoal,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // TABLE 1: INCENTIVE all users
+  Widget _buildAllUsersSheet(
+    List<Map<String, dynamic>> rows,
+    List<String> userNames,
+  ) {
+    final byUser =
+        <String, ({int count, double pending, double paid})>{};
+    for (final name in userNames) {
+      byUser[name] = (count: 0, pending: 0.0, paid: 0.0);
+    }
+    for (final r in rows) {
+      final name = (r['employee_name'] as String? ?? 'Unknown').trim();
+      final st = r['status'] as String? ?? 'pending';
+      final amt = (r['amount'] as num?)?.toDouble() ?? 0;
+      final cur = byUser[name] ?? (count: 0, pending: 0.0, paid: 0.0);
+      byUser[name] = (
+        count: cur.count + 1,
+        pending: st == 'paid' ? cur.pending : cur.pending + amt,
+        paid: st == 'paid' ? cur.paid + amt : cur.paid,
+      );
+    }
+
+    final entries = byUser.entries.toList()
+      ..sort((a, b) {
+        final totB = b.value.pending + b.value.paid;
+        final totA = a.value.pending + a.value.paid;
+        final cmp = totB.compareTo(totA);
+        return cmp != 0 ? cmp : a.key.compareTo(b.key);
+      });
+
+    final totalCount = entries.fold<int>(0, (s, e) => s + e.value.count);
+    final totalPending = entries.fold<double>(0, (s, e) => s + e.value.pending);
+    final totalPaid = entries.fold<double>(0, (s, e) => s + e.value.paid);
+
+    return _sheetCard(
+      headerTitle: 'INCENTIVE ALL USERS',
+      dateRangeText:
+          '${AppFormat.dateShort(_fyStart)} TO ${AppFormat.dateShort(_fyEnd)}',
+      headers: const ['USER', 'ITEMS', 'PENDING', 'PAID / WON'],
+      flexes: const [3, 1, 2, 2],
+      rows: [
+        for (final e in entries)
+          _SheetRowData(
+            cells: [
+              e.key,
+              '${e.value.count}',
+              AppFormat.inrWhole(e.value.pending),
+              AppFormat.inrWhole(e.value.paid),
+            ],
+            highlightFirst: e.value.count > 0,
+            onTap: () => setState(() {
+              _selectedUserName = e.key;
+              _view = _IncentiveSheetView.monthly;
+            }),
+          ),
+      ],
+      totalCells: [
+        'TOTAL',
+        '$totalCount',
+        AppFormat.inrWhole(totalPending),
+        AppFormat.inrWhole(totalPaid),
+      ],
+    );
+  }
+
+  // TABLE 2: USER <NAME> MONTHLY (APRIL - MARCH)
+  Widget _buildMonthlySheet(List<Map<String, dynamic>> rows) {
+    final byMonth =
+        <int, ({int count, double pending, double paid})>{};
+    for (final m in _fyMonths) {
+      byMonth[m.month] = (count: 0, pending: 0.0, paid: 0.0);
+    }
+    for (final r in rows) {
+      final dt = _txDate(r);
+      final st = r['status'] as String? ?? 'pending';
+      final amt = (r['amount'] as num?)?.toDouble() ?? 0;
+      final cur = byMonth[dt.month] ?? (count: 0, pending: 0.0, paid: 0.0);
+      byMonth[dt.month] = (
+        count: cur.count + 1,
+        pending: st == 'paid' ? cur.pending : cur.pending + amt,
+        paid: st == 'paid' ? cur.paid + amt : cur.paid,
+      );
+    }
+
+    final totalCount = rows.length;
+    final totalPending = byMonth.values.fold<double>(0, (s, v) => s + v.pending);
+    final totalPaid = byMonth.values.fold<double>(0, (s, v) => s + v.paid);
+
+    return _sheetCard(
+      headerTitle:
+          'USER: ${(_selectedUserName ?? 'ALL USERS').toUpperCase()} • MONTHLY',
+      dateRangeText:
+          '${AppFormat.dateShort(_fyStart)} TO ${AppFormat.dateShort(_fyEnd)}',
+      headers: const ['MONTH', 'ITEMS', 'PENDING', 'PAID / WON'],
+      flexes: const [3, 1, 2, 2],
+      rows: [
+        for (final m in _fyMonths)
+          () {
+            final v = byMonth[m.month]!;
+            return _SheetRowData(
+              cells: [
+                m.name,
+                '${v.count}',
+                AppFormat.inrWhole(v.pending),
+                AppFormat.inrWhole(v.paid),
+              ],
+              highlightFirst: v.count > 0,
+              onTap: () => setState(() {
+                _selectedMonth = m.month;
+                _selectedDate = null;
+                _view = _IncentiveSheetView.daily;
+              }),
+            );
+          }(),
+      ],
+      totalCells: [
+        'TOTAL',
+        '$totalCount',
+        AppFormat.inrWhole(totalPending),
+        AppFormat.inrWhole(totalPaid),
+      ],
+    );
+  }
+
+  // TABLE 3: DAILY MONTHWISE DETAIL
+  Widget _buildDailySheet(List<Map<String, dynamic>> rows) {
+    final monthLabel = _selectedMonth == null
+        ? 'ALL MONTHS'
+        : _fyMonths.firstWhere((m) => m.month == _selectedMonth).name;
+    final totalAmt = rows.fold<double>(
+      0,
+      (s, r) => s + ((r['amount'] as num?)?.toDouble() ?? 0),
+    );
+
+    return _sheetCard(
+      headerTitle:
+          'USER: ${(_selectedUserName ?? 'ALL USERS').toUpperCase()} • $monthLabel',
+      dateRangeText: _selectedDate != null
+          ? 'DATE: ${AppFormat.dateShort(_selectedDate!)}'
+          : '${AppFormat.dateShort(_fyStart)} TO ${AppFormat.dateShort(_fyEnd)}',
+      headers: const ['dd/mm/yy', 'ITEM / USER', 'NOTE / BILL', 'AMOUNT'],
+      flexes: const [2, 3, 3, 2],
+      rows: [
+        for (final r in rows)
+          _SheetRowData(
+            cells: [
+              AppFormat.dateShort(_txDate(r)),
+              '${r['item_name'] ?? '-'}\n${r['employee_name'] ?? ''}',
+              '${r['bill_number'] ?? '-'}\n${r['role_name'] ?? ''} · ${r['percentage_applied'] ?? 0}% (${(r['status'] as String? ?? 'pending').toUpperCase()})',
+              AppFormat.inrExact((r['amount'] as num?)?.toDouble() ?? 0),
+            ],
+            onTap: (r['status'] as String? ?? 'pending') == 'pending'
+                ? () async {
+                    await ref
+                        .read(incentivesRepositoryProvider)
+                        .markPaid(r['id'] as String);
+                    ref.invalidate(incentiveTxListProvider);
+                  }
+                : null,
+          ),
+      ],
+      totalCells: [
+        'TOTAL',
+        '${rows.length} entries',
+        '',
+        AppFormat.inrExact(totalAmt),
+      ],
+      emptyMessage: 'No incentive entries found for selected filters.',
+    );
+  }
+
+  Widget _sheetCard({
+    required String headerTitle,
+    required String dateRangeText,
+    required List<String> headers,
+    required List<int> flexes,
+    required List<_SheetRowData> rows,
+    required List<String> totalCells,
+    String? emptyMessage,
+  }) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Top Sheet Banner
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            color: AdminColors.charcoal,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    headerTitle,
+                    style: const TextStyle(
+                      color: AdminColors.goldLight,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  dateRangeText,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Column Headers
+          Container(
+            color: AdminColors.infoSoft.withValues(alpha: 0.7),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: [
+                for (var i = 0; i < headers.length; i++)
+                  Expanded(
+                    flex: flexes[i],
+                    child: Text(
+                      headers[i],
+                      textAlign: i == headers.length - 1 || i == 1
+                          ? TextAlign.right
+                          : TextAlign.left,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: AdminColors.charcoal,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+
+          if (rows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(
+                emptyMessage ?? 'No data available.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12.5, color: AdminColors.muted),
+              ),
+            )
+          else
+            for (var rIdx = 0; rIdx < rows.length; rIdx++) ...[
+              InkWell(
+                onTap: rows[rIdx].onTap,
+                child: Container(
+                  color: rIdx.isEven
+                      ? AdminColors.surface
+                      : AdminColors.background,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < rows[rIdx].cells.length; i++)
+                        Expanded(
+                          flex: flexes[i],
+                          child: Container(
+                            padding: i == 0 && rows[rIdx].highlightFirst
+                                ? const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 2,
+                                  )
+                                : null,
+                            decoration: i == 0 && rows[rIdx].highlightFirst
+                                ? BoxDecoration(
+                                    color: AdminColors.goldSoft,
+                                    borderRadius: BorderRadius.circular(4),
+                                  )
+                                : null,
+                            child: Text(
+                              rows[rIdx].cells[i],
+                              textAlign: i == headers.length - 1 || i == 1
+                                  ? TextAlign.right
+                                  : TextAlign.left,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: i == 0 || i == headers.length - 1
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: AdminColors.charcoal,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+            ],
+
+          // TOTAL row
+          Container(
+            color: AdminColors.goldSoft,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: Row(
+              children: [
+                for (var i = 0; i < totalCells.length; i++)
+                  Expanded(
+                    flex: flexes[i],
+                    child: Text(
+                      totalCells[i],
+                      textAlign: i == headers.length - 1 || i == 1
+                          ? TextAlign.right
+                          : TextAlign.left,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: AdminColors.charcoal,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SheetRowData {
+  final List<String> cells;
+  final bool highlightFirst;
+  final VoidCallback? onTap;
+
+  const _SheetRowData({
+    required this.cells,
+    this.highlightFirst = false,
+    this.onTap,
+  });
 }

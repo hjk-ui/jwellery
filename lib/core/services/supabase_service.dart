@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../constants/supabase_config.dart';
+import 'connectivity_service.dart';
 
 /// Manages the Supabase singleton lifecycle cleanly.
 class SupabaseService {
@@ -57,10 +61,76 @@ class SupabaseService {
     _initialized = true;
   }
 
+  static bool isNetworkError(Object error) {
+    if (error is SocketException ||
+        error is HandshakeException ||
+        error is TimeoutException) {
+      return true;
+    }
+    return isNetworkErrorMessage(error.toString());
+  }
+
+  static bool isNetworkErrorMessage(String raw) {
+    final msg = raw.toLowerCase();
+    return msg.contains('socketexception') ||
+        msg.contains('failed host lookup') ||
+        msg.contains('no address associated with hostname') ||
+        msg.contains('network is unreachable') ||
+        msg.contains('connection refused') ||
+        msg.contains('connection reset') ||
+        msg.contains('connection closed') ||
+        msg.contains('software caused connection abort') ||
+        msg.contains('timed out') ||
+        msg.contains('timeoutexception') ||
+        msg.contains('clientexception');
+  }
+
   static String readableError(Object error) {
-    if (error is AuthException) return error.message;
-    if (error is PostgrestException) return error.message;
-    if (error is StorageException) return error.message;
-    return error.toString().replaceFirst('Exception: ', '');
+    if (isNetworkError(error)) {
+      ConnectivityService.checkNow(notifyOnChange: true);
+      final lower = error.toString().toLowerCase();
+      if (lower.contains('timed out') || error is TimeoutException) {
+        return 'Connection timed out. Please check your internet and try again.';
+      }
+      return 'No internet connection. Please check your Wi-Fi or mobile data and try again.';
+    }
+    if (error is AuthException) {
+      return formatErrorString(error.message);
+    }
+    if (error is PostgrestException) {
+      return formatErrorString(error.message);
+    }
+    if (error is StorageException) {
+      return formatErrorString(error.message);
+    }
+    return formatErrorString(error.toString());
+  }
+
+  static String formatErrorString(String raw) {
+    final clean = raw
+        .replaceFirst('Exception: ', '')
+        .replaceFirst('StateError: ', '')
+        .trim();
+    if (isNetworkErrorMessage(clean)) {
+      if (clean.toLowerCase().contains('timed out')) {
+        return 'Connection timed out. Please check your internet and try again.';
+      }
+      return 'No internet connection. Please check your Wi-Fi or mobile data and try again.';
+    }
+    final lower = clean.toLowerCase();
+    if (lower.contains('invalid login credentials')) {
+      return 'Invalid phone/email or password. Please try again.';
+    }
+    if (lower.contains('duplicate key') || lower.contains('unique constraint')) {
+      return 'This record already exists. Please use a different value.';
+    }
+    if (lower.contains('row-level security') ||
+        lower.contains('permission denied')) {
+      return 'You do not have permission to perform this action.';
+    }
+    if (lower.contains('jwt expired')) {
+      return 'Your session has expired. Please sign in again.';
+    }
+    return clean.isEmpty ? 'Something went wrong. Please try again.' : clean;
   }
 }

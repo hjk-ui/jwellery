@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/services/connectivity_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
@@ -31,9 +32,24 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    final online = await ConnectivityService.checkNow(notifyOnChange: false);
+    if (!online) {
+      AppNotifier.showOfflineSnackBar();
+      return;
+    }
     await ref
         .read(adminAuthProvider.notifier)
         .signIn(_emailCtrl.text, _passwordCtrl.text);
+    if (!mounted) return;
+    final err = ref.read(adminAuthProvider).error;
+    if (err != null) {
+      AppNotifier.showSnackBar(
+        err,
+        context: context,
+        backgroundColor: AdminColors.danger,
+        icon: Icons.error_outline_rounded,
+      );
+    }
   }
 
   void _showForgotPasswordDialog() {

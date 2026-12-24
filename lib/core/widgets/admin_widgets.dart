@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/supabase_service.dart';
 import '../theme/admin_theme.dart';
 import '../utils/responsive.dart';
 
@@ -474,6 +475,9 @@ class AdminErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isOffline = SupabaseService.isNetworkErrorMessage(error);
+    final friendlyError = SupabaseService.formatErrorString(error);
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -483,19 +487,24 @@ class AdminErrorView extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.error_outline_rounded,
+                Icon(
+                  isOffline
+                      ? Icons.wifi_off_rounded
+                      : Icons.error_outline_rounded,
                   size: 40,
                   color: AdminColors.danger,
                 ),
                 const SizedBox(height: 10),
-                const Text(
-                  'Unable to load data',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                Text(
+                  isOffline ? 'No Internet Connection' : 'Unable to load data',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  error,
+                  friendlyError,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 12.5,
