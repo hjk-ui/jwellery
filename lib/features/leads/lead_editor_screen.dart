@@ -221,50 +221,32 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
       required IconData icon,
       required Widget child,
     }) {
-      return Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: AdminColors.background,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AdminColors.border),
-        ),
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 5),
         child: Row(
           children: [
             SizedBox(
-              width: 128,
+              width: 112,
               child: Row(
                 children: [
-                  Container(
-                    width: 22,
-                    height: 22,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: AdminColors.goldSoft,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: AdminColors.gold.withValues(alpha: 0.5),
-                      ),
-                    ),
-                    child: Text(
-                      '$step',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: AdminColors.goldDark,
-                      ),
+                  Text(
+                    '$step.',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.goldDark,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Icon(icon, size: 15, color: AdminColors.goldDark),
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 4),
+                  Icon(icon, size: 14, color: AdminColors.goldDark),
+                  const SizedBox(width: 4),
                   Expanded(
                     child: Text(
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: AdminColors.charcoal,
                       ),
@@ -273,7 +255,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 ],
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Expanded(child: child),
           ],
         ),
@@ -294,15 +276,17 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
         child: DropdownButtonFormField<String?>(
           initialValue: employees.any((e) => e.id == val) ? val : null,
           isExpanded: true,
+          isDense: true,
           style: const TextStyle(fontSize: 12.5, color: AdminColors.charcoal),
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             hintText: 'Select',
-            hintStyle: const TextStyle(fontSize: 12),
+            hintStyle: TextStyle(fontSize: 12),
+            isDense: true,
             filled: true,
             fillColor: AdminColors.surface,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: 8,
+            contentPadding: EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 6,
             ),
           ),
           items: [
@@ -345,15 +329,18 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
           child: ListView(
             padding: EdgeInsets.fromLTRB(
               Responsive.pagePadding(context),
-              14,
+              8,
               Responsive.pagePadding(context),
-              36,
+              20,
             ),
           children: [
             if (_isEdit) ...[
               Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: AdminColors.goldSoft,
                   borderRadius: BorderRadius.circular(12),
@@ -387,7 +374,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
             // 1. Customer Requirement (AT TOP) with Searchable Dropdown & Payal Suggestions
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -395,15 +382,15 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       children: [
                         const Icon(
                           Icons.diamond_outlined,
-                          size: 18,
+                          size: 16,
                           color: AdminColors.goldDark,
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 5),
                         const Text(
                           'Customer Requirement',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
-                            fontSize: 15,
+                            fontSize: 13.5,
                             color: AdminColors.charcoal,
                           ),
                         ),
@@ -411,17 +398,17 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                           const Spacer(),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
+                              horizontal: 7,
+                              vertical: 2,
                             ),
                             decoration: BoxDecoration(
                               color: AdminColors.goldSoft,
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
                               '${_selectedReqs.length} selected',
                               style: const TextStyle(
-                                fontSize: 11,
+                                fontSize: 10.5,
                                 fontWeight: FontWeight.w700,
                                 color: AdminColors.goldDark,
                               ),
@@ -430,7 +417,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         ],
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
                     TextFormField(
                       controller: _reqCtrl,
                       focusNode: _reqFocus,
@@ -444,6 +431,11 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       },
                       decoration: InputDecoration(
                         labelText: 'Search or Select Requirement *',
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
                         floatingLabelBehavior: _selectedReqs.isNotEmpty
                             ? FloatingLabelBehavior.always
                             : FloatingLabelBehavior.auto,
@@ -503,7 +495,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
 
                     // Quick-select 10 requirements (2 rows of 5) on new lead only
                     if (!_isEdit) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 6),
                       Builder(
                         builder: (_) {
                           final quickItems = suggestions.take(10).toList();
@@ -521,7 +513,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                           return Column(
                             children: rows.map((rowItems) {
                               return Padding(
-                                padding: const EdgeInsets.only(bottom: 6),
+                                padding: const EdgeInsets.only(bottom: 4),
                                 child: Row(
                                   children: List.generate(5, (idx) {
                                     if (idx >= rowItems.length) {
@@ -534,17 +526,17 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                     return Expanded(
                                       child: Padding(
                                         padding: EdgeInsets.only(
-                                          right: idx == 4 ? 0 : 6,
+                                          right: idx == 4 ? 0 : 4,
                                         ),
                                         child: InkWell(
                                           borderRadius:
-                                              BorderRadius.circular(8),
+                                              BorderRadius.circular(7),
                                           onTap: () => _toggleRequirement(
                                             item,
                                             openDropdown: false,
                                           ),
                                           child: Container(
-                                            height: 30,
+                                            height: 26,
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 4,
                                             ),
@@ -712,12 +704,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
 
             // 2. Customer Information
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -725,21 +717,26 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       'Customer Information',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
-                        fontSize: 15,
+                        fontSize: 13.5,
                         color: AdminColors.charcoal,
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 6),
                     TextFormField(
                       controller: _nameCtrl,
                       decoration: const InputDecoration(
                         labelText: 'Customer Name *',
-                        prefixIcon: Icon(Icons.person_outline_rounded),
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
+                        prefixIcon: Icon(Icons.person_outline_rounded, size: 19),
                       ),
                       validator: (v) =>
                           AppValidators.requiredField(v, 'Customer name'),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
                     TextFormField(
                       controller: _phoneCtrl,
                       keyboardType: TextInputType.phone,
@@ -750,7 +747,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Customer Phone *',
                         hintText: '10-digit mobile number',
-                        prefixIcon: Icon(Icons.phone_outlined),
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
+                        prefixIcon: Icon(Icons.phone_outlined, size: 19),
                       ),
                       validator: AppValidators.phone,
                     ),
@@ -758,12 +760,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
 
             // 3. Lead Status & Team Assignment
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -771,12 +773,11 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       'Lead Status & Team Assignment',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
-                        fontSize: 15,
+                        fontSize: 13.5,
                         color: AdminColors.charcoal,
                       ),
                     ),
-
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 6),
                     empSelect(
                       1,
                       'RM',
@@ -800,6 +801,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             ? _teamId
                             : null,
                         isExpanded: true,
+                        isDense: true,
                         style: const TextStyle(
                           fontSize: 12.5,
                           color: AdminColors.charcoal,
@@ -807,11 +809,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         decoration: const InputDecoration(
                           hintText: 'Select',
                           hintStyle: TextStyle(fontSize: 12),
+                          isDense: true,
                           filled: true,
                           fillColor: AdminColors.surface,
                           contentPadding: EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 8,
+                            horizontal: 10,
+                            vertical: 6,
                           ),
                         ),
                         items: [
@@ -894,12 +897,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
 
             // 4. Notes
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -907,15 +910,21 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       'Notes',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
-                        fontSize: 15,
+                        fontSize: 13.5,
                         color: AdminColors.charcoal,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
                     TextFormField(
                       controller: _noteCtrl,
+                      minLines: 2,
                       maxLines: 3,
                       decoration: const InputDecoration(
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
                         hintText:
                             'Follow-up details, design preference, budget...',
                       ),
@@ -927,10 +936,10 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
 
             // 5. History Timeline & Bill/Payment History (existing leads)
             if (_isEdit) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1243,13 +1252,13 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               ),
             ],
 
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
             if (_isEdit)
               Row(
                 children: [
                   Expanded(
                     child: SizedBox(
-                      height: 52,
+                      height: 46,
                       child: OutlinedButton.icon(
                         onPressed: () {
                           Navigator.of(context).push(
@@ -1265,10 +1274,10 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: SizedBox(
-                      height: 52,
+                      height: 46,
                       child: FilledButton.icon(
                         onPressed: _saving ? null : _save,
                         icon: const Icon(Icons.check_circle_outline_rounded),
@@ -1283,7 +1292,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               )
             else
               SizedBox(
-                height: 52,
+                height: 46,
                 child: FilledButton.icon(
                   onPressed: _saving ? null : _save,
                   icon: const Icon(Icons.check_circle_outline_rounded),
