@@ -10,6 +10,7 @@ import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
+import '../users/employees_repository.dart';
 import 'role_editor_screen.dart';
 import 'role_model.dart';
 import 'roles_repository.dart';
@@ -98,76 +99,58 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Role Management'),
-            if (widget.breadcrumb != null)
-              Text(
-                widget.breadcrumb!,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AdminColors.goldDark,
-                ),
-              ),
-          ],
-        ),
+        leading: const BackButton(),
+        title: Text(widget.breadcrumb ?? 'Role Management'),
         actions: [
           const AdminDrawerMenuButton(),
-          IconButton(
-            tooltip: 'Refresh Roles',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(rolesListProvider),
-          ),
           if (canDelete)
             IconButton(
               tooltip: 'Delete All Roles',
-            icon: const Icon(
-              Icons.delete_sweep_outlined,
-              color: AdminColors.danger,
-            ),
-            onPressed: () async {
-              final confirmed = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('Delete All Roles?'),
-                  content: const Text(
-                    'This will remove all existing roles from Supabase so you can create fresh ones.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(ctx).pop(false),
-                      child: const Text('Cancel'),
+              icon: const Icon(
+                Icons.delete_sweep_outlined,
+                color: AdminColors.danger,
+              ),
+              onPressed: () async {
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Delete All Roles?'),
+                    content: const Text(
+                      'This will remove all existing roles from Supabase so you can create fresh ones.',
                     ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AdminColors.danger,
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        child: const Text('Cancel'),
                       ),
-                      onPressed: () => Navigator.of(ctx).pop(true),
-                      child: const Text('Delete All'),
-                    ),
-                  ],
-                ),
-              );
-              if (confirmed != true) return;
-              try {
-                await ref.read(rolesRepositoryProvider).deleteAllRoles();
-                ref.invalidate(rolesListProvider);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('All roles deleted.')),
-                  );
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AdminColors.danger,
+                        ),
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        child: const Text('Delete All'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed != true) return;
+                try {
+                  await ref.read(rolesRepositoryProvider).deleteAllRoles();
+                  ref.invalidate(rolesListProvider);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('All roles deleted.')),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(SupabaseService.readableError(e))),
+                    );
+                  }
                 }
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(SupabaseService.readableError(e))),
-                  );
-                }
-              }
-            },
-          ),
+              },
+            ),
         ],
       ),
       floatingActionButton: canAdd
@@ -194,10 +177,10 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
               actionLabel: canAdd ? 'Add Role' : null,
               onAction: canAdd
                   ? () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const RoleEditorScreen(),
-                        ),
-                      )
+                      MaterialPageRoute(
+                        builder: (_) => const RoleEditorScreen(),
+                      ),
+                    )
                   : null,
             );
           }
@@ -257,247 +240,265 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                               ? const NeverScrollableScrollPhysics()
                               : const AlwaysScrollableScrollPhysics(),
                           padding: const EdgeInsets.fromLTRB(14, 8, 14, 90),
-                        buildDefaultDragHandles: false,
-                        itemCount: roles.length,
-                        onReorderStart: (_) => HapticFeedback.mediumImpact(),
-                        onReorderItem: (oldIndex, newIndex) async {
-                          await ref
-                              .read(rolesRepositoryProvider)
-                              .reorderRoles(oldIndex, newIndex);
-                          ref.invalidate(rolesListProvider);
-                        },
-                        proxyDecorator: (child, index, animation) {
-                          return AnimatedBuilder(
-                            animation: animation,
-                            builder: (context, child) {
-                              final liftScale =
-                                  1.0 +
-                                  (0.03 *
-                                      Curves.easeOut.transform(
-                                        animation.value,
-                                      ));
-                              return Transform.scale(
-                                scale: liftScale,
-                                child: Material(
-                                  elevation: 10,
-                                  shadowColor: AdminColors.charcoal.withValues(
-                                    alpha: 0.25,
-                                  ),
-                                  borderRadius: BorderRadius.circular(16),
-                                  color: Colors.transparent,
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(
-                                        color: AdminColors.gold,
-                                        width: 2,
-                                      ),
-                                    ),
-                                    child: child,
-                                  ),
-                                ),
-                              );
-                            },
-                            child: child,
-                          );
-                        },
-                        itemBuilder: (_, idx) {
-                          final r = roles[idx];
-                          final gap = (10 * _scale).clamp(5.0, 20.0);
-                          final padH = (12 * _scale).clamp(7.0, 22.0);
-                          final padV = (10 * _scale).clamp(5.0, 20.0);
-                          final avatarRadius = (18 * _scale).clamp(12.0, 30.0);
-                          final titleSize = (15 * _scale).clamp(10.5, 25.0);
-                          final subSize = (12 * _scale).clamp(8.5, 19.0);
-                          final iconSize = (20 * _scale).clamp(14.0, 30.0);
-                          final showDescription =
-                              _scale >= 0.8 && r.description.isNotEmpty;
-
-                          return ReorderableDelayedDragStartListener(
-                            key: ValueKey(r.id),
-                            index: idx,
-                            enabled: !_isPinching,
-                            child: Padding(
-                              padding: EdgeInsets.only(bottom: gap),
-                              child: Card(
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: padH,
-                                    vertical: padV,
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        Icons.drag_indicator_rounded,
-                                        color: AdminColors.muted,
-                                        size: iconSize,
-                                      ),
-                                      SizedBox(
-                                        width: (6 * _scale).clamp(3, 12),
-                                      ),
-                                      CircleAvatar(
-                                        radius: avatarRadius,
-                                        backgroundColor: r.isActive
-                                            ? AdminColors.goldSoft
-                                            : AdminColors.surfaceAlt,
-                                        child: Text(
-                                          '${idx + 1}',
-                                          style: TextStyle(
-                                            fontSize: titleSize * 0.9,
-                                            fontWeight: FontWeight.w800,
-                                            color: r.isActive
-                                                ? AdminColors.goldDark
-                                                : AdminColors.muted,
-                                          ),
+                          buildDefaultDragHandles: false,
+                          itemCount: roles.length,
+                          onReorderStart: (_) => HapticFeedback.mediumImpact(),
+                          onReorderItem: (oldIndex, newIndex) async {
+                            await ref
+                                .read(rolesRepositoryProvider)
+                                .reorderRoles(oldIndex, newIndex);
+                            ref.invalidate(rolesListProvider);
+                          },
+                          proxyDecorator: (child, index, animation) {
+                            return AnimatedBuilder(
+                              animation: animation,
+                              builder: (context, child) {
+                                final liftScale =
+                                    1.0 +
+                                    (0.03 *
+                                        Curves.easeOut.transform(
+                                          animation.value,
+                                        ));
+                                return Transform.scale(
+                                  scale: liftScale,
+                                  child: Material(
+                                    elevation: 10,
+                                    shadowColor: AdminColors.charcoal
+                                        .withValues(alpha: 0.25),
+                                    borderRadius: BorderRadius.circular(16),
+                                    color: Colors.transparent,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(16),
+                                        border: Border.all(
+                                          color: AdminColors.gold,
+                                          width: 2,
                                         ),
                                       ),
-                                      SizedBox(
-                                        width: (10 * _scale).clamp(6, 18),
-                                      ),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    r.name,
-                                                    style: TextStyle(
-                                                      fontSize: titleSize,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      color:
-                                                          AdminColors.charcoal,
+                                      child: child,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: child,
+                            );
+                          },
+                          itemBuilder: (_, idx) {
+                            final r = roles[idx];
+                            final gap = (10 * _scale).clamp(5.0, 20.0);
+                            final padH = (12 * _scale).clamp(7.0, 22.0);
+                            final padV = (10 * _scale).clamp(5.0, 20.0);
+                            final avatarRadius = (18 * _scale).clamp(
+                              12.0,
+                              30.0,
+                            );
+                            final titleSize = (15 * _scale).clamp(10.5, 25.0);
+                            final subSize = (12 * _scale).clamp(8.5, 19.0);
+                            final iconSize = (20 * _scale).clamp(14.0, 30.0);
+                            final showDescription =
+                                _scale >= 0.8 && r.description.isNotEmpty;
+
+                            return ReorderableDelayedDragStartListener(
+                              key: ValueKey(r.id),
+                              index: idx,
+                              enabled: !_isPinching,
+                              child: Padding(
+                                padding: EdgeInsets.only(bottom: gap),
+                                child: Card(
+                                  child: Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: padH,
+                                      vertical: padV,
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          Icons.drag_indicator_rounded,
+                                          color: AdminColors.muted,
+                                          size: iconSize,
+                                        ),
+                                        SizedBox(
+                                          width: (6 * _scale).clamp(3, 12),
+                                        ),
+                                        CircleAvatar(
+                                          radius: avatarRadius,
+                                          backgroundColor: r.isActive
+                                              ? AdminColors.goldSoft
+                                              : AdminColors.surfaceAlt,
+                                          child: Text(
+                                            '${idx + 1}',
+                                            style: TextStyle(
+                                              fontSize: titleSize * 0.9,
+                                              fontWeight: FontWeight.w800,
+                                              color: r.isActive
+                                                  ? AdminColors.goldDark
+                                                  : AdminColors.muted,
+                                            ),
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: (10 * _scale).clamp(6, 18),
+                                        ),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      r.name,
+                                                      style: TextStyle(
+                                                        fontSize: titleSize,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: AdminColors
+                                                            .charcoal,
+                                                      ),
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
                                                     ),
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
                                                   ),
-                                                ),
-                                                if (_scale >= 0.78) ...[
-                                                  const SizedBox(width: 6),
-                                                  AdminStatusBadge.active(
-                                                    r.isActive,
-                                                  ),
+                                                  if (_scale >= 0.78) ...[
+                                                    const SizedBox(width: 6),
+                                                    AdminStatusBadge.active(
+                                                      r.isActive,
+                                                    ),
+                                                  ],
                                                 ],
-                                              ],
-                                            ),
-                                            SizedBox(
-                                              height: (3 * _scale).clamp(
-                                                1.5,
-                                                6.0,
                                               ),
-                                            ),
-                                            Text(
-                                              'Access: ${r.accessType}  •  Code: ${r.code}',
-                                              style: TextStyle(
-                                                fontSize: subSize,
-                                                color: AdminColors.muted,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                            if (showDescription) ...[
                                               SizedBox(
-                                                height: (2 * _scale).clamp(
-                                                  1.0,
-                                                  5.0,
+                                                height: (3 * _scale).clamp(
+                                                  1.5,
+                                                  6.0,
                                                 ),
                                               ),
                                               Text(
-                                                _formatRoleSummary(
-                                                  r.description,
-                                                ),
+                                                'Access: ${r.accessType}  •  Code: ${r.code}',
                                                 style: TextStyle(
                                                   fontSize: subSize,
                                                   color: AdminColors.muted,
                                                 ),
-                                                maxLines: 2,
+                                                maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                               ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                      PopupMenuButton<String>(
-                                        iconSize: iconSize,
-                                        onSelected: (act) async {
-                                          if (act == 'edit' || act == 'perms') {
-                                            Navigator.of(context).push(
-                                              MaterialPageRoute(
-                                                builder: (_) =>
-                                                    RoleEditorScreen(
-                                                  existing: r,
+                                              if (showDescription) ...[
+                                                SizedBox(
+                                                  height: (2 * _scale).clamp(
+                                                    1.0,
+                                                    5.0,
+                                                  ),
                                                 ),
-                                              ),
-                                            );
-                                          } else if (act == 'toggle') {
-                                            await ref
-                                                .read(rolesRepositoryProvider)
-                                                .toggleActive(
-                                                  r.id,
-                                                  !r.isActive,
-                                                );
-                                            ref.invalidate(rolesListProvider);
-                                          } else if (act == 'delete') {
-                                            try {
+                                                Text(
+                                                  _formatRoleSummary(
+                                                    r.description,
+                                                  ),
+                                                  style: TextStyle(
+                                                    fontSize: subSize,
+                                                    color: AdminColors.muted,
+                                                  ),
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                        PopupMenuButton<String>(
+                                          iconSize: iconSize,
+                                          onSelected: (act) async {
+                                            if (act == 'users') {
+                                              _showRoleUsersDialog(context, r);
+                                            } else if (act == 'edit' ||
+                                                act == 'perms') {
+                                              Navigator.of(context).push(
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      RoleEditorScreen(
+                                                        existing: r,
+                                                      ),
+                                                ),
+                                              );
+                                            } else if (act == 'toggle') {
                                               await ref
                                                   .read(rolesRepositoryProvider)
-                                                  .deleteRole(r.id);
+                                                  .toggleActive(
+                                                    r.id,
+                                                    !r.isActive,
+                                                  );
                                               ref.invalidate(rolesListProvider);
-                                            } catch (e) {
-                                              if (context.mounted) {
-                                                ScaffoldMessenger.of(context)
-                                                    .showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      SupabaseService
-                                                          .readableError(e),
-                                                    ),
-                                                  ),
+                                            } else if (act == 'delete') {
+                                              try {
+                                                await ref
+                                                    .read(
+                                                      rolesRepositoryProvider,
+                                                    )
+                                                    .deleteRole(r.id);
+                                                ref.invalidate(
+                                                  rolesListProvider,
                                                 );
+                                              } catch (e) {
+                                                if (context.mounted) {
+                                                  ScaffoldMessenger.of(
+                                                    context,
+                                                  ).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        SupabaseService.readableError(
+                                                          e,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  );
+                                                }
                                               }
                                             }
-                                          }
-                                        },
-                                        itemBuilder: (_) => [
-                                          if (canEdit)
+                                          },
+                                          itemBuilder: (_) => [
                                             const PopupMenuItem(
-                                              value: 'edit',
-                                              child: Text('Edit & Permissions'),
+                                              value: 'users',
+                                              child: Text('Show Users'),
                                             ),
-                                          if (canEdit)
-                                            PopupMenuItem(
-                                              value: 'toggle',
-                                              child: Text(
-                                                r.isActive
-                                                    ? 'Deactivate'
-                                                    : 'Activate',
-                                              ),
-                                            ),
-                                          if (canDelete)
-                                            const PopupMenuItem(
-                                              value: 'delete',
-                                              child: Text(
-                                                'Delete',
-                                                style: TextStyle(
-                                                  color: AdminColors.danger,
+                                            if (canEdit)
+                                              const PopupMenuItem(
+                                                value: 'edit',
+                                                child: Text(
+                                                  'Edit & Permissions',
                                                 ),
                                               ),
-                                            ),
-                                        ],
-                                      ),
-                                    ],
+                                            if (canEdit)
+                                              PopupMenuItem(
+                                                value: 'toggle',
+                                                child: Text(
+                                                  r.isActive
+                                                      ? 'Deactivate'
+                                                      : 'Activate',
+                                                ),
+                                              ),
+                                            if (canDelete)
+                                              const PopupMenuItem(
+                                                value: 'delete',
+                                                child: Text(
+                                                  'Delete',
+                                                  style: TextStyle(
+                                                    color: AdminColors.danger,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          );
-                        },
+                            );
+                          },
                         ),
                       ),
                     ),
@@ -539,6 +540,93 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  void _showRoleUsersDialog(BuildContext context, RoleModel role) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${role.name} • Users'),
+        content: SizedBox(
+          width: 420,
+          child: Consumer(
+            builder: (_, ref, _) {
+              final empAsync = ref.watch(employeesListProvider);
+              return empAsync.when(
+                loading: () => const SizedBox(
+                  height: 120,
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                error: (e, _) => Text(SupabaseService.readableError(e)),
+                data: (all) {
+                  final matched = all
+                      .where(
+                        (e) =>
+                            e.roleId == role.id ||
+                            (e.roleName ?? '').trim().toLowerCase() ==
+                                role.name.trim().toLowerCase(),
+                      )
+                      .toList();
+                  if (matched.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Text(
+                        'No users have "${role.name}" access type yet.',
+                        style: const TextStyle(color: AdminColors.muted),
+                      ),
+                    );
+                  }
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 340),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: matched.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, idx) {
+                        final emp = matched[idx];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: CircleAvatar(
+                            radius: 16,
+                            backgroundColor: AdminColors.goldSoft,
+                            child: Text(
+                              emp.fullName.isNotEmpty
+                                  ? emp.fullName[0].toUpperCase()
+                                  : 'U',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: AdminColors.goldDark,
+                              ),
+                            ),
+                          ),
+                          title: Text(
+                            emp.fullName,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            emp.phone.isEmpty ? 'No phone' : emp.phone,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          trailing: AdminStatusBadge.active(emp.isActive),
+                        );
+                      },
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }

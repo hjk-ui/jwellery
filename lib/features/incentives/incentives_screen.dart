@@ -8,7 +8,6 @@ import '../../core/utils/responsive.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
-import '../items/items_repository.dart';
 import '../users/employees_repository.dart';
 
 class IncentivesRepository {
@@ -60,10 +59,10 @@ class IncentivesRepository {
   }
 
   Future<void> markPaid(String txId) async {
-    await SupabaseService.client.from('incentive_transactions').update({
-      'status': 'paid',
-      'paid_at': DateTime.now().toIso8601String(),
-    }).eq('id', txId);
+    await SupabaseService.client
+        .from('incentive_transactions')
+        .update({'status': 'paid', 'paid_at': DateTime.now().toIso8601String()})
+        .eq('id', txId);
   }
 }
 
@@ -71,13 +70,15 @@ final incentivesRepositoryProvider = Provider<IncentivesRepository>(
   (ref) => const IncentivesRepository(),
 );
 
-final incentiveSettingsProvider =
-    FutureProvider<List<Map<String, dynamic>>>((ref) {
+final incentiveSettingsProvider = FutureProvider<List<Map<String, dynamic>>>((
+  ref,
+) {
   return ref.read(incentivesRepositoryProvider).fetchSettings();
 });
 
-final incentiveTxListProvider =
-    FutureProvider<List<Map<String, dynamic>>>((ref) {
+final incentiveTxListProvider = FutureProvider<List<Map<String, dynamic>>>((
+  ref,
+) {
   return ref.read(incentivesRepositoryProvider).fetchTransactions();
 });
 
@@ -92,21 +93,8 @@ class IncentivesAdminScreen extends ConsumerWidget {
       child: Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Incentive Management'),
-              if (breadcrumb != null)
-                Text(
-                  breadcrumb!,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: AdminColors.goldDark,
-                  ),
-                ),
-            ],
-          ),
+          leading: const BackButton(),
+          title: Text(breadcrumb ?? 'Incentive Management'),
           actions: [
             IconButton(
               tooltip: 'Refresh',
@@ -131,256 +119,449 @@ class IncentivesAdminScreen extends ConsumerWidget {
           ),
         ),
         body: const TabBarView(
-          children: [
-            _SummaryTab(),
-            _TransactionsTab(),
-            _RulesTab(),
-          ],
+          children: [_SummaryTab(), _TransactionsTab(), _RulesTab()],
         ),
       ),
     );
   }
 }
 
-class _RulesTab extends ConsumerWidget {
-  const _RulesTab();
+class IncentiveRulesEditorScreen extends ConsumerWidget {
+  final String? breadcrumb;
+  const IncentiveRulesEditorScreen({super.key, this.breadcrumb});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(incentiveSettingsProvider);
-    final admin = ref.watch(adminAuthProvider).admin;
-    final canAddRule = admin == null || admin.permissions.canAdd('incentive');
-    final canEditRule = admin == null || admin.permissions.canEdit('incentive');
-
     return Scaffold(
-      floatingActionButton: canAddRule
-          ? FloatingActionButton.extended(
-              onPressed: () => _showRuleDialog(context, ref),
-              icon: const Icon(Icons.add),
-              label: const Text('Add Rule'),
-            )
-          : null,
-      body: async.when(
-        loading: () => const AdminLoadingView(),
-        error: (e, _) => AdminErrorView(
-          error: e.toString(),
-          onRetry: () => ref.invalidate(incentiveSettingsProvider),
-        ),
-        data: (rows) {
-          final globalPctSum = rows
-              .where((r) => r['item_id'] == null && r['is_active'] == true)
-              .fold(0.0, (s, r) => s + ((r['percentage'] as num?)?.toDouble() ?? 0));
-
-          return RefreshIndicator(
-            color: AdminColors.goldDark,
-            onRefresh: () => ref.refresh(incentiveSettingsProvider.future),
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AdminColors.goldSoft,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AdminColors.gold.withValues(alpha: 0.5),
-                  ),
-                ),
-                child: Text(
-                  'Active Global Distribution Total: ${globalPctSum.toStringAsFixed(1)}% (Configurable from Supabase — never hardcoded).',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12.5,
-                    color: AdminColors.goldDark,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              ...rows.map((r) {
-                final item = r['items'] as Map<String, dynamic>?;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Card(
-                    child: ListTile(
-                      leading: const CircleAvatar(
-                        backgroundColor: AdminColors.goldSoft,
-                        child: Icon(
-                          Icons.percent_rounded,
-                          color: AdminColors.goldDark,
-                        ),
-                      ),
-                      title: Text(
-                        '${r['role_name']}  •  ${r['percentage']}%',
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      subtitle: Text(
-                        'Base: ${r['incentive_base']} • ${item != null ? "Item: ${item['name']}" : "All Items"} • Per pc: ₹${r['per_piece_amount']}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      trailing: canEditRule
-                          ? IconButton(
-                              icon: const Icon(Icons.edit_outlined),
-                              onPressed: () =>
-                                  _showRuleDialog(context, ref, existing: r),
-                            )
-                          : null,
-                    ),
-                  ),
-                );
-              }),
-            ],
-            ),
-          );
-        },
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        leading: const BackButton(),
+        title: Text(breadcrumb ?? 'Staff › Incentive Rules'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(incentiveSettingsProvider),
+          ),
+          const AdminDrawerMenuButton(),
+        ],
       ),
+      body: const _RulesTab(),
     );
   }
+}
 
-  void _showRuleDialog(
-    BuildContext context,
-    WidgetRef ref, {
-    Map<String, dynamic>? existing,
-  }) {
-    final items = ref.read(itemsListProvider).value ?? [];
-    const roleOptions = [
-      ('rm', 'RM – Admin'),
-      ('receptionist', 'Receptionist'),
-      ('consultant', 'Consultant'),
-      ('salesman', 'Salesman'),
-      ('helper', 'Helper'),
-      ('assembler', 'Assembler'),
-      ('cashier', 'Cashier'),
-    ];
-    String roleCode = existing?['role_code'] as String? ?? 'salesman';
-    String base = existing?['incentive_base'] as String? ?? 'variant_pool';
-    String? itemId = existing?['item_id'] as String?;
-    final pctCtrl = TextEditingController(
-      text: ((existing?['percentage'] as num?)?.toDouble() ?? 0).toString(),
-    );
-    final perPcCtrl = TextEditingController(
-      text:
-          ((existing?['per_piece_amount'] as num?)?.toDouble() ?? 0).toString(),
-    );
-    bool active = existing?['is_active'] as bool? ?? true;
+class _RulesTab extends ConsumerStatefulWidget {
+  const _RulesTab();
 
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? 'Add Rule' : 'Edit Rule'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+  @override
+  ConsumerState<_RulesTab> createState() => _RulesTabState();
+}
+
+class _RulesTabState extends ConsumerState<_RulesTab> {
+  static const _roles = <({String code, String label})>[
+    (code: 'rm', label: 'rm'),
+    (code: 'receptionist', label: 'receptionist'),
+    (code: 'team', label: 'team'),
+    (code: 'incharge', label: 'incharge'),
+    (code: 'consultant', label: 'consultant'),
+    (code: 'salesman', label: 'salesman'),
+    (code: 'helper', label: 'helper'),
+    (code: 'assembler', label: 'assembler'),
+    (code: 'biller', label: 'biller'),
+    (code: 'cashier', label: 'cashier'),
+    (code: 'all_team_members', label: 'all teams members'),
+  ];
+
+  final Map<String, TextEditingController> _pctCtrls = {};
+  final Map<String, TextEditingController> _amtCtrls = {};
+  final Map<String, String?> _existingIds = {};
+  bool _initializedFromDb = false;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final r in _roles) {
+      _pctCtrls[r.code] = TextEditingController(text: '0.00');
+      _amtCtrls[r.code] = TextEditingController(text: '0.00');
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _pctCtrls.values) {
+      c.dispose();
+    }
+    for (final c in _amtCtrls.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _syncFromRows(List<Map<String, dynamic>> rows) {
+    if (_initializedFromDb) return;
+    _initializedFromDb = true;
+    for (final r in _roles) {
+      final match = rows.where((row) {
+        final code = (row['role_code'] as String? ?? '').toLowerCase();
+        return row['item_id'] == null && code == r.code;
+      }).firstOrNull;
+      if (match != null) {
+        _existingIds[r.code] = match['id'] as String?;
+        final pct = (match['percentage'] as num?)?.toDouble() ?? 0;
+        final amt = (match['per_piece_amount'] as num?)?.toDouble() ?? 0;
+        _pctCtrls[r.code]!.text = pct.toStringAsFixed(2);
+        _amtCtrls[r.code]!.text = amt.toStringAsFixed(2);
+      }
+    }
+  }
+
+  double _val(TextEditingController c) =>
+      double.tryParse(c.text.trim()) ?? 0.0;
+
+  Future<void> _saveAll() async {
+    setState(() => _saving = true);
+    try {
+      final repo = ref.read(incentivesRepositoryProvider);
+      for (final r in _roles) {
+        final pct = _val(_pctCtrls[r.code]!);
+        final amt = _val(_amtCtrls[r.code]!);
+        await repo.saveSetting(
+          id: _existingIds[r.code],
+          roleCode: r.code,
+          roleName: r.label,
+          itemId: null,
+          percentage: pct,
+          perPieceAmount: amt,
+          incentiveBase: 'variant_pool',
+          isActive: pct > 0 || amt > 0,
+        );
+      }
+      _initializedFromDb = false;
+      ref.invalidate(incentiveSettingsProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Incentive rules saved!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(SupabaseService.readableError(e))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(incentiveSettingsProvider);
+    final admin = ref.watch(adminAuthProvider).admin;
+    final canEditRule = admin == null ||
+        admin.permissions.canEdit('incentive') ||
+        admin.permissions.canAdd('incentive');
+
+    return async.when(
+      loading: () => const AdminLoadingView(),
+      error: (e, _) => AdminErrorView(
+        error: e.toString(),
+        onRetry: () {
+          _initializedFromDb = false;
+          ref.invalidate(incentiveSettingsProvider);
+        },
+      ),
+      data: (rows) {
+        _syncFromRows(rows);
+        double totalPct = 0;
+        double totalAmt = 0;
+        for (final r in _roles) {
+          totalPct += _val(_pctCtrls[r.code]!);
+          totalAmt += _val(_amtCtrls[r.code]!);
+        }
+
+        return RefreshIndicator(
+          color: AdminColors.goldDark,
+          onRefresh: () async {
+            _initializedFromDb = false;
+            ref.invalidate(incentiveSettingsProvider);
+            await ref.read(incentiveSettingsProvider.future);
+          },
+          child: ResponsiveContainer(
+            maxWidth: 640,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.all(Responsive.pagePadding(context)),
               children: [
-                DropdownButtonFormField<String>(
-                  initialValue: roleCode,
-                  decoration: const InputDecoration(labelText: 'Role'),
-                  items: roleOptions
-                      .map((r) =>
-                          DropdownMenuItem(value: r.$1, child: Text(r.$2)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setLocal(() => roleCode = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: base,
-                  decoration:
-                      const InputDecoration(labelText: 'Incentive Base'),
-                  items: const [
-                    DropdownMenuItem(
-                        value: 'variant_pool',
-                        child: Text('Variant Incentive Pool')),
-                    DropdownMenuItem(
-                        value: 'taxable_amount',
-                        child: Text('Taxable Bill Amount')),
-                    DropdownMenuItem(
-                        value: 'final_amount', child: Text('Final Amount')),
-                    DropdownMenuItem(
-                        value: 'per_piece', child: Text('Fixed Per Piece')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setLocal(() => base = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: pctCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'Percentage (%)'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: perPcCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'Per Piece Amount (₹)'),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String?>(
-                  initialValue: itemId,
-                  decoration: const InputDecoration(
-                    labelText: 'Item Override (Optional)',
+                Container(
+                  decoration: BoxDecoration(
+                    color: AdminColors.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AdminColors.border),
                   ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                        value: null, child: Text('All Items')),
-                    ...items.map((i) => DropdownMenuItem<String?>(
-                        value: i.id, child: Text(i.name))),
-                  ],
-                  onChanged: (v) => setLocal(() => itemId = v),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      // Header: roles | percentage | amt
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: const BoxDecoration(
+                          color: AdminColors.background,
+                          border: Border(
+                            bottom: BorderSide(
+                              color: AdminColors.charcoal,
+                              width: 1.2,
+                            ),
+                          ),
+                        ),
+                        child: const Row(
+                          children: [
+                            Expanded(
+                              flex: 4,
+                              child: Text(
+                                'roles',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                'percentage',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                'amt',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      for (final r in _roles)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: const BoxDecoration(
+                            border: Border(
+                              bottom: BorderSide(
+                                color: AdminColors.border,
+                                width: 0.6,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: 4,
+                                child: Text(
+                                  r.label,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: AdminColors.charcoal,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 3,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    SizedBox(
+                                      width: 64,
+                                      height: 32,
+                                      child: TextField(
+                                        controller: _pctCtrls[r.code],
+                                        enabled: canEditRule,
+                                        textAlign: TextAlign.right,
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                        decoration: const InputDecoration(
+                                          isDense: true,
+                                          contentPadding: EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 6,
+                                          ),
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        onChanged: (_) => setState(() {}),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    const Text(
+                                      '%',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: AdminColors.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 3,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    SizedBox(
+                                      width: 68,
+                                      height: 32,
+                                      child: TextField(
+                                        controller: _amtCtrls[r.code],
+                                        enabled: canEditRule,
+                                        textAlign: TextAlign.right,
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                        decoration: const InputDecoration(
+                                          isDense: true,
+                                          contentPadding: EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 6,
+                                          ),
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        onChanged: (_) => setState(() {}),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    const Text(
+                                      '₹',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: AdminColors.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      // Footer: total | <sum %> | ₹ <sum amt>
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: const BoxDecoration(
+                          color: AdminColors.surfaceAlt,
+                          border: Border(
+                            top: BorderSide(
+                              color: AdminColors.charcoal,
+                              width: 1.2,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              flex: 4,
+                              child: Text(
+                                'total',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                '${totalPct.toStringAsFixed(2)}%',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                '${totalAmt.toStringAsFixed(2)} ₹',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Active'),
-                  value: active,
-                  onChanged: (v) => setLocal(() => active = v),
-                ),
+                if (canEditRule) ...[
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    height: 46,
+                    child: FilledButton.icon(
+                      onPressed: _saving ? null : _saveAll,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.save_rounded),
+                      label: Text(_saving ? 'Saving...' : 'Save Incentive Rules'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final roleName =
-                    roleOptions.firstWhere((r) => r.$1 == roleCode).$2;
-                try {
-                  await ref.read(incentivesRepositoryProvider).saveSetting(
-                        id: existing?['id'] as String?,
-                        roleCode: roleCode,
-                        roleName: roleName,
-                        itemId: itemId,
-                        percentage:
-                            double.tryParse(pctCtrl.text.trim()) ?? 0,
-                        perPieceAmount:
-                            double.tryParse(perPcCtrl.text.trim()) ?? 0,
-                        incentiveBase: base,
-                        isActive: active,
-                      );
-                  ref.invalidate(incentiveSettingsProvider);
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(SupabaseService.readableError(e)),
-                      ),
-                    );
-                  }
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -392,12 +573,15 @@ class _TransactionsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(incentiveTxListProvider);
     final admin = ref.watch(adminAuthProvider).admin;
-    final selfOnly = admin != null &&
+    final selfOnly =
+        admin != null &&
         !admin.isAdmin &&
         !admin.permissions.incentiveAll &&
         admin.permissions.incentiveSelfOnly;
     final canEditIncentive =
-        admin == null || admin.isAdmin || admin.permissions.canEdit('incentive');
+        admin == null ||
+        admin.isAdmin ||
+        admin.permissions.canEdit('incentive');
 
     return async.when(
       loading: () => const AdminLoadingView(),
@@ -408,8 +592,8 @@ class _TransactionsTab extends ConsumerWidget {
       data: (allRows) {
         final rows = selfOnly
             ? allRows
-                .where((r) => r['employee_id'] == admin.employeeId)
-                .toList()
+                  .where((r) => r['employee_id'] == admin.employeeId)
+                  .toList()
             : allRows;
         if (rows.isEmpty) {
           return RefreshIndicator(
@@ -576,7 +760,8 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
         admin.permissions.incentiveSelfOnly;
 
     return async.when(
-      loading: () => const AdminLoadingView(message: 'Loading incentive sheet...'),
+      loading: () =>
+          const AdminLoadingView(message: 'Loading incentive sheet...'),
       error: (e, _) => AdminErrorView(
         error: e.toString(),
         onRetry: () => ref.invalidate(incentiveTxListProvider),
@@ -613,7 +798,9 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
             : fyRows
                   .where(
                     (r) =>
-                        (r['employee_name'] as String? ?? '').trim().toLowerCase() ==
+                        (r['employee_name'] as String? ?? '')
+                            .trim()
+                            .toLowerCase() ==
                         _selectedUserName!.toLowerCase(),
                   )
                   .toList();
@@ -691,7 +878,8 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
                                           _selectedUserName = v;
                                           if (v != null &&
                                               _view ==
-                                                  _IncentiveSheetView.allUsers) {
+                                                  _IncentiveSheetView
+                                                      .allUsers) {
                                             _view = _IncentiveSheetView.monthly;
                                           }
                                         });
@@ -787,7 +975,11 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
                                 color: AdminColors.goldDark,
                               ),
                               items: [
-                                for (var y = 2024; y <= DateTime.now().year + 1; y++)
+                                for (
+                                  var y = 2024;
+                                  y <= DateTime.now().year + 1;
+                                  y++
+                                )
                                   DropdownMenuItem(
                                     value: y,
                                     child: Text('FY $y-${(y + 1) % 100}'),
@@ -808,15 +1000,9 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
                               _IncentiveSheetView.allUsers,
                             ),
                             const SizedBox(width: 6),
-                            _viewChip(
-                              'Monthly',
-                              _IncentiveSheetView.monthly,
-                            ),
+                            _viewChip('Monthly', _IncentiveSheetView.monthly),
                             const SizedBox(width: 6),
-                            _viewChip(
-                              'Daily',
-                              _IncentiveSheetView.daily,
-                            ),
+                            _viewChip('Daily', _IncentiveSheetView.daily),
                           ],
                         ),
                       ],
@@ -874,8 +1060,7 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
     List<Map<String, dynamic>> rows,
     List<String> userNames,
   ) {
-    final byUser =
-        <String, ({int count, double pending, double paid})>{};
+    final byUser = <String, ({int count, double pending, double paid})>{};
     for (final name in userNames) {
       byUser[name] = (count: 0, pending: 0.0, paid: 0.0);
     }
@@ -936,8 +1121,7 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
 
   // TABLE 2: USER <NAME> MONTHLY (APRIL - MARCH)
   Widget _buildMonthlySheet(List<Map<String, dynamic>> rows) {
-    final byMonth =
-        <int, ({int count, double pending, double paid})>{};
+    final byMonth = <int, ({int count, double pending, double paid})>{};
     for (final m in _fyMonths) {
       byMonth[m.month] = (count: 0, pending: 0.0, paid: 0.0);
     }
@@ -954,7 +1138,10 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
     }
 
     final totalCount = rows.length;
-    final totalPending = byMonth.values.fold<double>(0, (s, v) => s + v.pending);
+    final totalPending = byMonth.values.fold<double>(
+      0,
+      (s, v) => s + v.pending,
+    );
     final totalPaid = byMonth.values.fold<double>(0, (s, v) => s + v.paid);
 
     return _sheetCard(
@@ -1116,7 +1303,10 @@ class _SummaryTabState extends ConsumerState<_SummaryTab> {
               child: Text(
                 emptyMessage ?? 'No data available.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12.5, color: AdminColors.muted),
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AdminColors.muted,
+                ),
               ),
             )
           else

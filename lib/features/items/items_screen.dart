@@ -23,6 +23,7 @@ class ItemsAdminScreen extends ConsumerWidget {
       child: Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
+          leading: const BackButton(),
           title: const Text('Items & Variants'),
           actions: const [AdminDrawerMenuButton()],
           bottom: const TabBar(

@@ -10,6 +10,7 @@ import '../../shared/admin_shell.dart';
 import '../billing/bill_line_editor_screen.dart';
 import '../billing/billing_admin_screen.dart';
 import '../categories/categories_screen.dart';
+import '../incentives/incentives_screen.dart';
 import '../items/item_models.dart';
 import '../items/items_repository.dart';
 
@@ -25,6 +26,7 @@ class _InventoryCatalogueScreenState
     extends ConsumerState<InventoryCatalogueScreen> {
   String? _selectedCatId;
   String? _selectedItemId;
+  bool _showDisabled = false;
 
   final _newUnitCtrl = TextEditingController();
   final Map<String, bool> _units = {'pc': true, 'gm': true, 'kg': false};
@@ -33,28 +35,6 @@ class _InventoryCatalogueScreenState
   void dispose() {
     _newUnitCtrl.dispose();
     super.dispose();
-  }
-
-  Future<bool> _confirmExit() async {
-    final res = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Exit Catalogue?'),
-        content: const Text('Are you sure you want to exit?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('No, Stay'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Yes, Exit'),
-          ),
-        ],
-      ),
-    );
-    return res == true;
   }
 
   @override
@@ -75,8 +55,9 @@ class _InventoryCatalogueScreenState
       }
     }
 
-    final sortedCats = [...cats]
-      ..sort((a, b) => (b.isActive ? 1 : 0).compareTo(a.isActive ? 1 : 0));
+    final sortedCats =
+        (_showDisabled ? [...cats] : cats.where((c) => c.isActive).toList())
+          ..sort((a, b) => (b.isActive ? 1 : 0).compareTo(a.isActive ? 1 : 0));
 
     final activeCatId = sortedCats.any((c) => c.id == _selectedCatId)
         ? _selectedCatId
@@ -84,7 +65,13 @@ class _InventoryCatalogueScreenState
 
     final catItems = activeCatId == null
         ? const <ItemModel>[]
-        : (items.where((i) => i.categoryId == activeCatId).toList()
+        : (items
+              .where(
+                (i) =>
+                    i.categoryId == activeCatId &&
+                    (_showDisabled || i.isActive),
+              )
+              .toList()
             ..sort(
               (a, b) => (b.isActive ? 1 : 0).compareTo(a.isActive ? 1 : 0),
             ));
@@ -95,7 +82,12 @@ class _InventoryCatalogueScreenState
 
     final itemVariants = activeItemId == null
         ? const <VariantModel>[]
-        : (variants.where((v) => v.itemId == activeItemId).toList()
+        : (variants
+              .where(
+                (v) =>
+                    v.itemId == activeItemId && (_showDisabled || v.isActive),
+              )
+              .toList()
             ..sort(
               (a, b) => (b.isActive ? 1 : 0).compareTo(a.isActive ? 1 : 0),
             ));
@@ -104,32 +96,13 @@ class _InventoryCatalogueScreenState
         (catsAsync.isLoading && cats.isEmpty) ||
         (itemsAsync.isLoading && items.isEmpty);
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final exit = await _confirmExit();
-        if (exit && context.mounted) {
-          Navigator.of(context).pop();
-        }
-      },
-      child: Scaffold(
-        drawer: const AdminDrawer(),
+    return Scaffold(
+      drawer: const AdminDrawer(),
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Catalogue', style: TextStyle(fontSize: 18)),
-              Text(
-                'Inventory › Index  •  ${cats.length} categories · ${items.length} items · ${variants.length} variants',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AdminColors.goldDark,
-                ),
-              ),
-            ],
+          leading: BackButton(
+            onPressed: () => Navigator.of(context).maybePop(),
           ),
+          title: const Text('Inventory › Index'),
           actions: [
             IconButton(
               tooltip: 'Refresh',
@@ -158,6 +131,44 @@ class _InventoryCatalogueScreenState
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.all(Responsive.pagePadding(context)),
                     children: [
+                      // Show Inactive / Disabled checkbox directly above the table
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () =>
+                              setState(() => _showDisabled = !_showDisabled),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: Checkbox(
+                                  value: _showDisabled,
+                                  activeColor: AdminColors.charcoal,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  visualDensity: VisualDensity.compact,
+                                  onChanged: (v) => setState(
+                                    () => _showDisabled = v ?? false,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'Show Inactive Inventory',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
                       // 3-Column Index Grid: Category | Item | Variant
                       Container(
                         decoration: BoxDecoration(
@@ -172,17 +183,17 @@ class _InventoryCatalogueScreenState
                             Container(
                               color: AdminColors.background,
                               padding: const EdgeInsets.symmetric(vertical: 10),
-                              child: const Row(
+                              child: Row(
                                 children: [
                                   Expanded(
                                     flex: 4,
                                     child: Padding(
-                                      padding: EdgeInsets.symmetric(
+                                      padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
                                       ),
                                       child: Text(
-                                        'Category',
-                                        style: TextStyle(
+                                        'Category ',
+                                        style: const TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w700,
                                           color: AdminColors.muted,
@@ -193,12 +204,12 @@ class _InventoryCatalogueScreenState
                                   Expanded(
                                     flex: 3,
                                     child: Padding(
-                                      padding: EdgeInsets.symmetric(
+                                      padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
                                       ),
                                       child: Text(
-                                        'Item',
-                                        style: TextStyle(
+                                        'Item (${catItems.length})',
+                                        style: const TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w700,
                                           color: AdminColors.muted,
@@ -209,12 +220,12 @@ class _InventoryCatalogueScreenState
                                   Expanded(
                                     flex: 3,
                                     child: Padding(
-                                      padding: EdgeInsets.symmetric(
+                                      padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
                                       ),
                                       child: Text(
-                                        'Variant',
-                                        style: TextStyle(
+                                        'Variant (${itemVariants.length})',
+                                        style: const TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w700,
                                           color: AdminColors.muted,
@@ -383,6 +394,78 @@ class _InventoryCatalogueScreenState
                                 ],
                               ),
                             ),
+
+                            const Divider(height: 1),
+
+                            // Bottom Totals Row
+                            Container(
+                              color: AdminColors.goldSoft,
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    flex: 4,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 9,
+                                      ),
+                                      child: Text(
+                                        'Total: ${sortedCats.length}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 3,
+                                    child: Container(
+                                      decoration: const BoxDecoration(
+                                        border: Border(
+                                          left: BorderSide(
+                                            color: AdminColors.border,
+                                          ),
+                                          right: BorderSide(
+                                            color: AdminColors.border,
+                                          ),
+                                        ),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 9,
+                                      ),
+                                      child: Text(
+                                        'Total: ${catItems.length}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 3,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 9,
+                                      ),
+                                      child: Text(
+                                        'Total: ${itemVariants.length}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -395,113 +478,13 @@ class _InventoryCatalogueScreenState
                           fontStyle: FontStyle.italic,
                         ),
                       ),
-                      const SizedBox(height: 16),
 
-                      // Units Section
-                      const Text(
-                        'Units',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: AdminColors.charcoal,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 10,
-                                children: _units.entries.map((e) {
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AdminColors.background,
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: AdminColors.border,
-                                      ),
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          e.key,
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: AdminColors.charcoal,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Switch(
-                                          value: e.value,
-                                          activeTrackColor: const Color(
-                                            0xFF155E4B,
-                                          ),
-                                          materialTapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                          onChanged: (val) => setState(
-                                            () => _units[e.key] = val,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _newUnitCtrl,
-                                      decoration: const InputDecoration(
-                                        hintText: 'New unit e.g. ct, ratti',
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 10,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  FilledButton(
-                                    onPressed: () {
-                                      final u = _newUnitCtrl.text
-                                          .trim()
-                                          .toLowerCase();
-                                      if (u.isEmpty) return;
-                                      setState(() {
-                                        _units[u] = true;
-                                        _newUnitCtrl.clear();
-                                      });
-                                    },
-                                    child: const Text('Add'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
                       const SizedBox(height: 24),
                     ],
                   ),
                 ),
               ),
-      ),
-    );
+      );
   }
 
   Widget _catCell({
@@ -510,9 +493,13 @@ class _InventoryCatalogueScreenState
     required List<ItemModel> items,
   }) {
     final firstItem = items.where((i) => i.categoryId == c.id).firstOrNull;
-    final meta = firstItem == null
-        ? '—'
-        : '${firstItem.hsnCode.isEmpty ? "-" : firstItem.hsnCode} · ${firstItem.gstPercent.toStringAsFixed(0)}%';
+    final hsn = c.hsnCode.isNotEmpty
+        ? c.hsnCode
+        : (firstItem?.hsnCode.isNotEmpty == true ? firstItem!.hsnCode : '-');
+    final gst = c.hsnCode.isNotEmpty
+        ? c.gstPercent
+        : (firstItem?.gstPercent ?? c.gstPercent);
+    final meta = '$hsn · ${gst.toStringAsFixed(0)}%';
     return InkWell(
       onTap: () {
         if (selected) {
@@ -634,6 +621,23 @@ class _InventoryCatalogueScreenState
     final usedInBill = await ref
         .read(itemsRepositoryProvider)
         .isVariantUsedInBill(v.id);
+    final rawSettings =
+        ref.read(incentiveSettingsProvider).value ??
+        await ref.read(incentivesRepositoryProvider).fetchSettings();
+    final rules = rawSettings
+        .where(
+          (r) =>
+              r['is_active'] == true &&
+              (r['item_id'] == null || r['item_id'] == v.itemId),
+        )
+        .map(
+          (r) => (
+            roleCode: r['role_code'] as String? ?? '',
+            roleName: r['role_name'] as String? ?? '',
+            percentage: (r['percentage'] as num?)?.toDouble() ?? 0,
+          ),
+        )
+        .toList();
     if (!mounted) return;
 
     final draft = DraftBillLine(
@@ -655,6 +659,7 @@ class _InventoryCatalogueScreenState
           employees: const [],
           isCatalogueMode: true,
           titleOverride: '${v.itemName.toUpperCase()} (${v.variantName})',
+          incentiveRules: rules,
           onDelete: usedInBill
               ? null
               : () async {
@@ -682,9 +687,7 @@ class _InventoryCatalogueScreenState
                   );
                   if (ok != true) return;
                   try {
-                    await ref
-                        .read(itemsRepositoryProvider)
-                        .deleteVariant(v.id);
+                    await ref.read(itemsRepositoryProvider).deleteVariant(v.id);
                     ref.invalidate(variantsListProvider);
                     if (routeCtx.mounted) Navigator.of(routeCtx).pop();
                     if (mounted) {
@@ -715,14 +718,18 @@ class _InventoryCatalogueScreenState
             categoryId: v.categoryId,
             itemId: v.itemId,
             variantName: v.variantName,
-            pricingMode: v.pricingMode,
+            pricingMode: (updated.rateSource == 'dynamic_gold' ||
+                    updated.rateSource == 'dynamic_silver')
+                ? updated.rateSource!
+                : (updated.unit.toLowerCase() == 'gr' ? 'weight' : 'fixed'),
             rate: updated.effectiveRate,
             discountPercent: (updated.less1Percent + updated.less2Percent)
                 .clamp(0, 100),
             valueAdditionPercent: updated.va1Percent + updated.va2Percent,
-            unit: v.unit,
+            unit: updated.unit.toUpperCase(),
             gstPercent: v.gstPercent,
-            incentivePerPiece: v.incentivePerPiece,
+            incentivePerPiece:
+                updated.incentivePerPieceOverride ?? v.incentivePerPiece,
             weightGrams: updated.weightGrams,
             availableQty: v.availableQty,
             isActive: v.isActive,
@@ -745,14 +752,17 @@ class _InventoryCatalogueScreenState
   Future<void> _showCategoryDialog({CategoryModel? existing}) async {
     final usedInBill = existing != null
         ? await ref
-            .read(itemsRepositoryProvider)
-            .isCategoryUsedInBill(existing.id)
+              .read(itemsRepositoryProvider)
+              .isCategoryUsedInBill(existing.id)
         : false;
     if (!mounted) return;
 
     final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final descCtrl = TextEditingController(text: existing?.description ?? '');
+    final hsnCtrl = TextEditingController(text: existing?.hsnCode ?? '');
+    final gstCtrl = TextEditingController(
+      text: (existing?.gstPercent ?? 3.0).toString(),
+    );
     bool active = existing?.isActive ?? true;
 
     showDialog(
@@ -775,8 +785,23 @@ class _InventoryCatalogueScreenState
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
-                  controller: descCtrl,
-                  decoration: const InputDecoration(labelText: 'Description'),
+                  controller: hsnCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'HSN Code',
+                    hintText: 'e.g. 7114',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: gstCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'GST Rate (%)',
+                    hintText: 'e.g. 3',
+                  ),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -802,7 +827,9 @@ class _InventoryCatalogueScreenState
           actions: [
             if (existing != null && !usedInBill)
               TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: AdminColors.danger),
+                style: TextButton.styleFrom(
+                  foregroundColor: AdminColors.danger,
+                ),
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
                 label: const Text('Delete'),
                 onPressed: () async {
@@ -866,7 +893,8 @@ class _InventoryCatalogueScreenState
                       .save(
                         id: existing?.id,
                         name: nameCtrl.text,
-                        description: descCtrl.text,
+                        hsnCode: hsnCtrl.text,
+                        gstPercent: double.tryParse(gstCtrl.text.trim()) ?? 3.0,
                         isActive: active,
                       );
                   ref.invalidate(categoriesListProvider);
@@ -902,10 +930,16 @@ class _InventoryCatalogueScreenState
         existing?.categoryId ??
         defaultCatId ??
         (cats.isNotEmpty ? cats.first.id : '');
+    final initialCat = cats.where((c) => c.id == catId).firstOrNull;
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final hsnCtrl = TextEditingController(text: existing?.hsnCode ?? '7117');
+    final hsnCtrl = TextEditingController(
+      text: existing?.hsnCode ??
+          (initialCat != null && initialCat.hsnCode.isNotEmpty
+              ? initialCat.hsnCode
+              : '7117'),
+    );
     final gstCtrl = TextEditingController(
-      text: (existing?.gstPercent ?? 3.0).toString(),
+      text: (existing?.gstPercent ?? initialCat?.gstPercent ?? 3.0).toString(),
     );
     bool active = existing?.isActive ?? true;
 
@@ -934,7 +968,19 @@ class _InventoryCatalogueScreenState
                         )
                         .toList(),
                     onChanged: (v) {
-                      if (v != null) setLocal(() => catId = v);
+                      if (v != null) {
+                        final pickedCat =
+                            cats.where((c) => c.id == v).firstOrNull;
+                        setLocal(() {
+                          catId = v;
+                          if (existing == null && pickedCat != null) {
+                            if (pickedCat.hsnCode.isNotEmpty) {
+                              hsnCtrl.text = pickedCat.hsnCode;
+                            }
+                            gstCtrl.text = pickedCat.gstPercent.toString();
+                          }
+                        });
+                      }
                     },
                   ),
                   const SizedBox(height: 10),
@@ -982,7 +1028,9 @@ class _InventoryCatalogueScreenState
           actions: [
             if (existing != null && !usedInBill)
               TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: AdminColors.danger),
+                style: TextButton.styleFrom(
+                  foregroundColor: AdminColors.danger,
+                ),
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
                 label: const Text('Delete'),
                 onPressed: () async {
@@ -1077,8 +1125,8 @@ class _InventoryCatalogueScreenState
   }) async {
     final usedInBill = existing != null
         ? await ref
-            .read(itemsRepositoryProvider)
-            .isVariantUsedInBill(existing.id)
+              .read(itemsRepositoryProvider)
+              .isVariantUsedInBill(existing.id)
         : false;
     if (!mounted) return;
 
@@ -1163,7 +1211,9 @@ class _InventoryCatalogueScreenState
           actions: [
             if (existing != null && !usedInBill)
               TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: AdminColors.danger),
+                style: TextButton.styleFrom(
+                  foregroundColor: AdminColors.danger,
+                ),
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
                 label: const Text('Delete'),
                 onPressed: () async {

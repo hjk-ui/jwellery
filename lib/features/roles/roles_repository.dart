@@ -40,11 +40,12 @@ class RolesRepository {
     final clampedNew = newIndex.clamp(0, roles.length - 1);
     final moved = roles.removeAt(oldIndex);
     roles.insert(clampedNew, moved);
+    await saveRoleOrder(roles.map((r) => r.id).toList());
+  }
+
+  Future<void> saveRoleOrder(List<String> roleIds) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
-      _orderPrefKey,
-      roles.map((r) => r.id).toList(),
-    );
+    await prefs.setStringList(_orderPrefKey, roleIds);
   }
 
   Future<List<PermissionModel>> fetchPermissions() async {

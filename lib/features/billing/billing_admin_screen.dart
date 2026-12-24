@@ -43,6 +43,8 @@ class DraftBillLine {
   final double roundOffRupees;
   final double billLevelOffPercent;
   final String unit;
+  final String? rateSource;
+  final double? incentivePerPieceOverride;
   final bool applyBillLevelOff;
   final double? manualTotalOverride;
   final String note;
@@ -66,6 +68,8 @@ class DraftBillLine {
     this.roundOffRupees = 0,
     this.billLevelOffPercent = 0,
     this.unit = 'pc',
+    this.rateSource,
+    this.incentivePerPieceOverride,
     this.applyBillLevelOff = true,
     this.manualTotalOverride,
     this.note = '',
@@ -115,6 +119,8 @@ class DraftBillLine {
     double? roundOffRupees,
     double? billLevelOffPercent,
     String? unit,
+    String? rateSource,
+    double? incentivePerPieceOverride,
     bool? applyBillLevelOff,
     double? manualTotalOverride,
     String? note,
@@ -142,6 +148,9 @@ class DraftBillLine {
       roundOffRupees: roundOffRupees ?? this.roundOffRupees,
       billLevelOffPercent: billLevelOffPercent ?? this.billLevelOffPercent,
       unit: unit ?? this.unit,
+      rateSource: rateSource ?? this.rateSource,
+      incentivePerPieceOverride:
+          incentivePerPieceOverride ?? this.incentivePerPieceOverride,
       applyBillLevelOff: applyBillLevelOff ?? this.applyBillLevelOff,
       manualTotalOverride: clearManualTotal
           ? null
@@ -569,8 +578,6 @@ class BillingAdminScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // When opened from a Lead's "Create Bill" / "Update Bill" button, go straight to the POS Bill editor.
     if (initialLead != null) {
-      final isUpdate = existingBill != null;
-      final billNo = existingBill?['bill_number'] as String?;
       return PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) async {
@@ -600,16 +607,11 @@ class BillingAdminScreen extends ConsumerWidget {
           }
         },
         child: Scaffold(
-          appBar: AppBar(
-            title: Text(
-              isUpdate
-                  ? 'Update Bill — ${billNo ?? initialLead!.leadNumber}'
-                  : 'Create Bill — ${initialLead!.leadNumber}',
+          body: SafeArea(
+            child: _QuickBillTab(
+              initialLead: initialLead,
+              existingBill: existingBill,
             ),
-          ),
-          body: _QuickBillTab(
-            initialLead: initialLead,
-            existingBill: existingBill,
           ),
         ),
       );
@@ -704,17 +706,23 @@ class _QuickBillDraftStore {
 
   static _QuickBillDraft? get(String? leadId) => _drafts[_key(leadId)];
 
+  static List<_QuickBillDraft> get allDrafts => _drafts.values.toList();
+
   static void clear(String? leadId) => _drafts.remove(_key(leadId));
 }
 
 class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
-  static const Color _accentGreen = Color(0xFF3E6E58);
+
+  static final List<VariantModel> _recentVariants = [];
 
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _payAmtCtrl = TextEditingController();
   final _payRefCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
+  final _grandTotalCtrl = TextEditingController();
+  final _grandTotalFocus = FocusNode();
+  final _cartScrollCtrl = ScrollController();
 
   String? _leadId;
   String? _rmId;
@@ -726,6 +734,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
   String? _teamId;
   String? _cashierId;
 
+  bool _showRecent = false;
   String? _selectedCategoryId;
   String? _selectedItemId;
 
@@ -897,6 +906,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     _payAmtCtrl.dispose();
     _payRefCtrl.dispose();
     _notesCtrl.dispose();
+    _grandTotalCtrl.dispose();
+    _grandTotalFocus.dispose();
+    _cartScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -928,6 +940,11 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
   }
 
   Future<void> _addFromVariant(VariantModel v) async {
+    _recentVariants.removeWhere((x) => x.id == v.id);
+    _recentVariants.insert(0, v);
+    if (_recentVariants.length > 12) {
+      _recentVariants.removeRange(12, _recentVariants.length);
+    }
     final newLine = DraftBillLine(
       variant: v,
       quantity: 1,
@@ -944,6 +961,15 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     );
     setState(() => _lines.add(newLine));
     _saveDraft();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_cartScrollCtrl.hasClients) {
+        _cartScrollCtrl.animateTo(
+          _cartScrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
     if (v.rate <= 0) {
       await _editLine(_lines.length - 1);
     }
@@ -1084,220 +1110,61 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     );
   }
 
-  Future<void> _openCheckoutSheet() async {
-    if (_lines.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add at least one item to checkout.')),
-      );
-      return;
-    }
-    final leads = ref.read(leadsListProvider).value ?? [];
-    final selectedLead =
-        leads.where((x) => x.id == _leadId).firstOrNull ?? widget.initialLead;
-    final hideCustomerFields =
-        selectedLead != null && selectedLead.customerName.trim().isEmpty;
+  void _applyGrandTotal(double newTotal) {
+    if (_lines.isEmpty || newTotal < 0) return;
 
-    final totalAmt = _lines.fold<double>(0, (s, l) => s + l.lineFinalAmount);
-    final finalTotal = _roundOff ? totalAmt.roundToDouble() : totalAmt;
-    _payAmtCtrl.text = _fmtNum(finalTotal);
+    final currentTotal = _lines.fold<double>(
+      0,
+      (s, l) => s + l.lineFinalAmount,
+    );
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AdminColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            MediaQuery.of(ctx).viewInsets.bottom + 20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      'Checkout & Payment',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: AdminColors.charcoal,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      AppFormat.inrExact(finalTotal),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: _accentGreen,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (hideCustomerFields) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AdminColors.goldSoft,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: AdminColors.gold.withValues(alpha: 0.5),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Requirement',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: AdminColors.muted,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          selectedLead.requirement.trim().isEmpty
-                              ? '-'
-                              : selectedLead.requirement,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: AdminColors.charcoal,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _LeadMetaCol(
-                                label: 'Consultant',
-                                value: selectedLead.consultantName ?? '-',
-                              ),
-                            ),
-                            Expanded(
-                              child: _LeadMetaCol(
-                                label: 'Incharge',
-                                value: selectedLead.teamLeaderName ?? '-',
-                              ),
-                            ),
-                            Expanded(
-                              child: _LeadMetaCol(
-                                label: 'Salesman',
-                                value: selectedLead.salesmanName ?? '-',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ] else ...[
-                  TextField(
-                    controller: _nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Customer Name *',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _phoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Customer Phone *',
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _payMethod,
-                        decoration: const InputDecoration(
-                          labelText: 'Payment Mode',
-                        ),
-                        items: const [
-                          DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                          DropdownMenuItem(value: 'upi', child: Text('UPI')),
-                          DropdownMenuItem(value: 'card', child: Text('Card')),
-                          DropdownMenuItem(
-                            value: 'bank_transfer',
-                            child: Text('Bank'),
-                          ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setSheet(() => _payMethod = v);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _payAmtCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Paid Amt',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _payRefCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Reference / UTR (optional)',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Round off to nearest rupee'),
-                  value: _roundOff,
-                  onChanged: (v) {
-                    setSheet(() => _roundOff = v);
-                    setState(() => _roundOff = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _accentGreen,
-                    ),
-                    onPressed: _saving
-                        ? null
-                        : () async {
-                            Navigator.of(ctx).pop();
-                            await _saveBill();
-                          },
-                    icon: const Icon(Icons.check_circle_outline),
-                    label: Text(
-                      _saving
-                          ? 'Saving Bill...'
-                          : 'Save Bill  •  ${AppFormat.inrExact(finalTotal)}',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+    setState(() {
+      for (var i = 0; i < _lines.length; i++) {
+        final l = _lines[i];
+        final share = currentTotal > 0
+            ? (l.lineFinalAmount / currentTotal)
+            : (1.0 / _lines.length);
+        final targetLineTotal = newTotal * share;
+        final gstPct = l.variant.gstPercent;
+        final sub3 = l.subBeforeRoundOff;
+        final billOffAmt = l.billLevelOffAmt;
+        final requiredTaxable = targetLineTotal / (1 + gstPct / 100);
+        final roundAmt = sub3 - billOffAmt - requiredTaxable;
+        final roundPct = sub3 > 0 ? (roundAmt * 100 / sub3) : 0.0;
+        _lines[i] = l.copyWith(
+          roundOffPercent: roundPct,
+          roundOffRupees: roundAmt,
+          manualTotalOverride: targetLineTotal,
+        );
+      }
+    });
+    _saveDraft();
+  }
+
+  void _applyGrandTotalFromInput() {
+    if (_lines.isEmpty) return;
+    final raw = _grandTotalCtrl.text.replaceAll('=', '').trim();
+    final newTotal = double.tryParse(raw);
+    if (newTotal == null || newTotal < 0) return;
+    _applyGrandTotal(newTotal);
+  }
+
+  void _resetBillAmounts() {
+    if (_lines.isEmpty) return;
+    setState(() {
+      for (var i = 0; i < _lines.length; i++) {
+        _lines[i] = _lines[i].copyWith(
+          roundOffPercent: 0,
+          roundOffRupees: 0,
+          clearManualTotal: true,
+        );
+      }
+    });
+    _saveDraft();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Reset to real amount'),
+        duration: Duration(seconds: 1),
       ),
     );
   }
@@ -1437,7 +1304,19 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     final totalSum = _lines.fold<double>(0, (s, l) => s + l.taxableValue);
     final totalGst = _lines.fold<double>(0, (s, l) => s + l.gstAmount);
     final grandTotal = _lines.fold<double>(0, (s, l) => s + l.lineFinalAmount);
+    final realTotal = _lines.fold<double>(0, (s, l) {
+      final taxable = (l.subBeforeRoundOff - l.billLevelOffAmt)
+          .clamp(0, double.infinity)
+          .toDouble();
+      return s + taxable * (1 + l.variant.gstPercent / 100);
+    });
     final totalPcs = _lines.fold<double>(0, (s, l) => s + l.effectiveQty);
+    if (!_grandTotalFocus.hasFocus) {
+      final formatted = _fmtNum(grandTotal);
+      if (_grandTotalCtrl.text != formatted) {
+        _grandTotalCtrl.text = formatted;
+      }
+    }
 
     return Column(
       children: [
@@ -1447,20 +1326,31 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
           child: Column(
             children: [
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
 
-              // Lead Selector Pill
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 2,
-                ),
-                decoration: BoxDecoration(
-                  color: AdminColors.background,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AdminColors.border),
-                ),
-                child: DropdownButtonHideUnderline(
+              // Back Button + Lead Selector Pill
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Back',
+                    icon: const Icon(
+                      Icons.arrow_back_rounded,
+                      color: AdminColors.charcoal,
+                    ),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AdminColors.background,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AdminColors.border),
+                      ),
+                      child: DropdownButtonHideUnderline(
                   child: DropdownButton<String?>(
                     value: leads.any((x) => x.id == _leadId) ? _leadId : null,
                     isExpanded: true,
@@ -1550,9 +1440,12 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                         }
                       });
                     },
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
+            ),
             ],
           ),
         ),
@@ -1670,12 +1563,13 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                   scaleEnabled: true,
                   boundaryMargin: const EdgeInsets.all(24),
                   child: ListView.separated(
+                    controller: _cartScrollCtrl,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 6,
+                      vertical: 4,
                     ),
                     itemCount: _lines.length,
-                    separatorBuilder: (_, _) => const Divider(height: 10),
+                    separatorBuilder: (_, _) => const Divider(height: 6),
                     itemBuilder: (_, idx) {
                       final l = _lines[idx];
                       final hsn = l.variant.hsnCode.trim().isNotEmpty
@@ -1691,7 +1585,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
                       // Build inline formula title exactly like the invoice preview
                       final formulaBuf = StringBuffer(
-                        '${l.variant.itemName.toUpperCase()} @ ${_fmtNum(l.effectiveRate)}',
+                        '${idx + 1}>${l.variant.itemName.toUpperCase()} @ ${_fmtNum(l.effectiveRate)}',
                       );
                       if (isGram && l.weightGrams > 0) {
                         if (l.va1Percent > 0) {
@@ -1734,18 +1628,28 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                       final deltaText = netDelta >= 0
                           ? '+${netDelta.toStringAsFixed(0)}'
                           : '-${netDelta.abs().toStringAsFixed(0)}';
+                      final prevCat = idx > 0
+                          ? _lines[idx - 1].variant.categoryName
+                                .trim()
+                                .toLowerCase()
+                          : null;
+                      final showCategoryHeader =
+                          idx == 0 ||
+                          l.variant.categoryName.trim().toLowerCase() !=
+                              prevCat;
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'CATEGORY : ${l.variant.categoryName.toUpperCase()}$hsn  GST ${_fmtNum(l.variant.gstPercent)}%',
-                            style: const TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              color: AdminColors.muted,
+                          if (showCategoryHeader)
+                            Text(
+                              'CATEGORY : ${l.variant.categoryName.toUpperCase()}$hsn  GST ${_fmtNum(l.variant.gstPercent)}%',
+                              style: const TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: AdminColors.muted,
+                              ),
                             ),
-                          ),
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
@@ -1761,36 +1665,69 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              IconButton(
-                                tooltip: 'Edit item',
-                                constraints: const BoxConstraints(),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
+                              InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => _editLine(idx),
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  child: Icon(
+                                    Icons.edit_outlined,
+                                    size: 17,
+                                    color: AdminColors.charcoalSoft,
+                                  ),
                                 ),
-                                icon: const Icon(
-                                  Icons.edit_outlined,
-                                  size: 18,
-                                  color: AdminColors.charcoalSoft,
-                                ),
-                                onPressed: () => _editLine(idx),
                               ),
-                              IconButton(
-                                tooltip: 'Remove item',
-                                constraints: const BoxConstraints(),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 2,
-                                ),
-                                icon: const Icon(
-                                  Icons.delete_outline_rounded,
-                                  size: 18,
-                                  color: AdminColors.danger,
-                                ),
-                                onPressed: () {
+                              InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () async {
+                                  final itemName = l.variant.itemName;
+                                  final ok = await showDialog<bool>(
+                                    context: context,
+                                    builder: (dCtx) => AlertDialog(
+                                      title: const Text('Remove Item?'),
+                                      content: Text(
+                                        'Are you sure you want to remove "$itemName" from this bill?',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(dCtx).pop(false),
+                                          child: const Text('Cancel'),
+                                        ),
+                                        FilledButton(
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: AdminColors.danger,
+                                          ),
+                                          onPressed: () =>
+                                              Navigator.of(dCtx).pop(true),
+                                          child: const Text('Delete'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (ok != true || !context.mounted) return;
                                   setState(() => _lines.removeAt(idx));
                                   _saveDraft();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('$itemName deleted'),
+                                    ),
+                                  );
                                 },
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 2,
+                                  ),
+                                  child: Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 17,
+                                    color: AdminColors.danger,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
@@ -1810,69 +1747,66 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                             children: [
                               Expanded(
                                 flex: 15,
-                                child: Text(
+                                child: _fitTableCell(
                                   l.effectiveRate.toStringAsFixed(2),
-                                  style: _tableValStyle,
+                                  _tableValStyle,
+                                  Alignment.centerLeft,
                                 ),
                               ),
                               Expanded(
                                 flex: 8,
-                                child: Text(
+                                child: _fitTableCell(
                                   'X ${_fmtNum(l.effectiveQty)} $unitUpper',
-                                  style: _tableValStyle.copyWith(
-                                    fontSize: 10.5,
-                                  ),
-                                  textAlign: TextAlign.center,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  _tableValStyle.copyWith(fontSize: 10.5),
+                                  Alignment.center,
                                 ),
                               ),
                               Expanded(
                                 flex: 11,
-                                child: Text(
+                                child: _fitTableCell(
                                   '=${l.totalBeforeLess.toStringAsFixed(0)}',
-                                  style: _tableValStyle,
-                                  textAlign: TextAlign.right,
+                                  _tableValStyle,
+                                  Alignment.centerRight,
                                 ),
                               ),
                               Expanded(
                                 flex: 10,
-                                child: Text(
+                                child: _fitTableCell(
                                   deltaText,
-                                  style: _tableValStyle.copyWith(
+                                  _tableValStyle.copyWith(
                                     color: netDelta < 0
                                         ? AdminColors.danger
                                         : (netDelta > 0
                                               ? AdminColors.success
                                               : AdminColors.muted),
                                   ),
-                                  textAlign: TextAlign.right,
+                                  Alignment.centerRight,
                                 ),
                               ),
                               Expanded(
                                 flex: 11,
-                                child: Text(
+                                child: _fitTableCell(
                                   '=${_fmtNum(l.taxableValue)}',
-                                  style: _tableValStyle,
-                                  textAlign: TextAlign.right,
+                                  _tableValStyle,
+                                  Alignment.centerRight,
                                 ),
                               ),
                               Expanded(
                                 flex: 10,
-                                child: Text(
+                                child: _fitTableCell(
                                   '+${_fmtNum(l.gstAmount)}',
-                                  style: _tableValStyle,
-                                  textAlign: TextAlign.right,
+                                  _tableValStyle,
+                                  Alignment.centerRight,
                                 ),
                               ),
                               Expanded(
                                 flex: 12,
-                                child: Text(
+                                child: _fitTableCell(
                                   '=${_fmtNum(l.lineFinalAmount)}',
-                                  style: _tableValStyle.copyWith(
+                                  _tableValStyle.copyWith(
                                     fontWeight: FontWeight.w800,
                                   ),
-                                  textAlign: TextAlign.right,
+                                  Alignment.centerRight,
                                 ),
                               ),
                             ],
@@ -1979,64 +1913,56 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             children: [
               Row(
                 children: [
-                  Text(
-                    '${_fmtNum(totalPcs)} pc',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AdminColors.muted,
-                      fontWeight: FontWeight.w600,
+                  Expanded(
+                    flex: 23,
+                    child: _fitTableCell(
+                      '${_fmtNum(totalPcs)} pc',
+                      const TextStyle(
+                        fontSize: 12.5,
+                        color: AdminColors.muted,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      Alignment.centerLeft,
                     ),
                   ),
-                  const Expanded(flex: 23, child: SizedBox()),
-
                   Expanded(
                     flex: 11,
-                    child: Text(
+                    child: _fitTableCell(
                       _fmtNum(totalBeforeLess),
-                      style: _tableValStyle.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                      textAlign: TextAlign.right,
+                      _tableValStyle.copyWith(fontWeight: FontWeight.w700),
+                      Alignment.centerRight,
                     ),
                   ),
                   Expanded(
                     flex: 10,
-                    child: Text(
+                    child: _fitTableCell(
                       '-${_fmtNum(totalLess)}',
-                      style: _tableValStyle.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                      textAlign: TextAlign.right,
+                      _tableValStyle.copyWith(fontWeight: FontWeight.w700),
+                      Alignment.centerRight,
                     ),
                   ),
                   Expanded(
                     flex: 11,
-                    child: Text(
+                    child: _fitTableCell(
                       _fmtNum(totalSum),
-                      style: _tableValStyle.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                      textAlign: TextAlign.right,
+                      _tableValStyle.copyWith(fontWeight: FontWeight.w700),
+                      Alignment.centerRight,
                     ),
                   ),
                   Expanded(
                     flex: 10,
-                    child: Text(
+                    child: _fitTableCell(
                       '+${_fmtNum(totalGst)}',
-                      style: _tableValStyle.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                      textAlign: TextAlign.right,
+                      _tableValStyle.copyWith(fontWeight: FontWeight.w700),
+                      Alignment.centerRight,
                     ),
                   ),
                   Expanded(
                     flex: 12,
-                    child: Text(
+                    child: _fitTableCell(
                       '=${_fmtNum(grandTotal)}',
-                      style: _tableValStyle.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                      textAlign: TextAlign.right,
+                      _tableValStyle.copyWith(fontWeight: FontWeight.w800),
+                      Alignment.centerRight,
                     ),
                   ),
                 ],
@@ -2044,11 +1970,67 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  _posBarButton(
-                    label: 'Clear',
+                  _posBarIconButton(
+                    icon: Icons.remove_shopping_cart_outlined,
                     bg: const Color(0xFF8C2D2D),
-                    fg: Colors.white.withValues(alpha: 0.92),
-                    onTap: () {
+                    onTap: () async {
+                      if (_lines.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Cart is already empty'),
+                            duration: Duration(seconds: 1),
+                          ),
+                        );
+                        return;
+                      }
+                      final firstConfirm = await showDialog<bool>(
+                        context: context,
+                        builder: (dCtx) => AlertDialog(
+                          title: const Text('Clear Cart?'),
+                          content: const Text(
+                            'Are you sure you want to clear cart?',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(dCtx).pop(false),
+                              child: const Text('No'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AdminColors.danger,
+                              ),
+                              onPressed: () => Navigator.of(dCtx).pop(true),
+                              child: const Text('Yes'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (firstConfirm != true || !context.mounted) return;
+
+                      final secondConfirm = await showDialog<bool>(
+                        context: context,
+                        builder: (dCtx) => AlertDialog(
+                          title: const Text('Confirm Clear Cart'),
+                          content: const Text(
+                            'Are you really sure you want to clear all items from the cart?',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(dCtx).pop(false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AdminColors.danger,
+                              ),
+                              onPressed: () => Navigator.of(dCtx).pop(true),
+                              child: const Text('Yes, Clear'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (secondConfirm != true || !context.mounted) return;
+
                       setState(() => _lines.clear());
                       _QuickBillDraftStore.clear(_leadId);
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -2061,39 +2043,91 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                   ),
                   const SizedBox(width: 6),
                   Expanded(
-                    flex: 3,
-                    child: _posBarButton(
-                      label: 'Checkout',
-                      bg: const Color(0xFFE8931E),
-                      fg: Colors.white,
-                      onTap: _saving
-                          ? null
-                          : () {
-                              final admin = ref.read(adminAuthProvider).admin;
-                              final allowed = admin == null ||
-                                  admin.isAdmin ||
-                                  (widget.existingBill != null
-                                      ? admin.permissions.canEdit('billing')
-                                      : admin.permissions.canAdd('billing'));
-                              if (!allowed) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'You do not have billing permission.',
-                                    ),
-                                  ),
-                                );
-                                return;
-                              }
-                              _openCheckoutSheet();
-                            },
+                    flex: 2,
+                    child: Builder(
+                      builder: (_) {
+                        final diff = realTotal - grandTotal;
+                        final resetLabel = diff.abs() < 0.01
+                            ? 'Reset'
+                            : (diff > 0
+                                  ? 'Reset ₹${_fmtNum(diff)}'
+                                  : 'Reset -₹${_fmtNum(diff.abs())}');
+                        return _posBarButton(
+                          label: resetLabel,
+                          bg: const Color(0xFF6B7280),
+                          fg: Colors.white,
+                          onTap: _resetBillAmounts,
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(width: 6),
-                  _posBarButton(
-                    label: 'Save',
-                    bg: const Color(0xFF7B7D82),
-                    fg: Colors.white,
+                  Expanded(
+                    flex: 3,
+                    child: SizedBox(
+                      height: 36,
+                      child: TextField(
+                        controller: _grandTotalCtrl,
+                        focusNode: _grandTotalFocus,
+                        enabled: _lines.isNotEmpty,
+                        textAlign: TextAlign.right,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        textInputAction: TextInputAction.done,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: AdminColors.charcoal,
+                        ),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          prefixText: '₹ ',
+                          prefixStyle: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: AdminColors.muted,
+                          ),
+                          hintText: '0',
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          filled: true,
+                          fillColor: AdminColors.goldSoft,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(9),
+                            borderSide: BorderSide(
+                              color: AdminColors.gold.withValues(alpha: 0.7),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(9),
+                            borderSide: BorderSide(
+                              color: AdminColors.gold.withValues(alpha: 0.7),
+                            ),
+                          ),
+                        ),
+                        onChanged: (val) {
+                          final parsed = double.tryParse(val.trim());
+                          if (parsed != null && parsed > 0) {
+                            _applyGrandTotal(parsed);
+                          }
+                        },
+                        onSubmitted: (_) => _applyGrandTotalFromInput(),
+                        onTapOutside: (_) {
+                          if (_grandTotalFocus.hasFocus) {
+                            _grandTotalFocus.unfocus();
+                            _applyGrandTotalFromInput();
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _posBarIconButton(
+                    icon: Icons.save_rounded,
+                    bg: const Color(0xFF3E6E58),
                     onTap: _saving
                         ? null
                         : () {
@@ -2129,27 +2163,73 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         ),
 
         // Quick Item Picker (Category pills -> Item pills -> 3-col Variant tiles)
-        // Hidden while soft keyboard is open to prevent vertical overflow.
-        if (MediaQuery.viewInsetsOf(context).bottom <= 100)
+        // Hidden while soft keyboard is open or viewport is too tight to prevent overflow.
+        if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+            MediaQuery.sizeOf(context).height >= 540)
           Container(
             color: AdminColors.background,
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Category pills
+                // Recent pill + Category pills
                 SizedBox(
                   height: 34,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    itemCount: categories.length,
+                    itemCount: categories.length + 1,
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, idx) {
-                      final cat = categories[idx];
-                      final selected = cat.id == activeCategoryId;
+                      if (idx == 0) {
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => setState(() => _showRecent = true),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _showRecent
+                                  ? AdminColors.goldDark
+                                  : AdminColors.surface,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: _showRecent
+                                    ? AdminColors.goldDark
+                                    : AdminColors.border,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.history_rounded,
+                                  size: 14,
+                                  color: _showRecent
+                                      ? Colors.white
+                                      : AdminColors.charcoal,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Recent',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: _showRecent
+                                        ? Colors.white
+                                        : AdminColors.charcoal,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+                      final cat = categories[idx - 1];
+                      final selected = !_showRecent && cat.id == activeCategoryId;
                       return InkWell(
                         borderRadius: BorderRadius.circular(18),
                         onTap: () => setState(() {
+                          _showRecent = false;
                           _selectedCategoryId = cat.id;
                           _selectedItemId = null;
                         }),
@@ -2184,74 +2264,82 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                 ),
                 const SizedBox(height: 8),
 
-                // Item pills
-                SizedBox(
-                  height: 32,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: filteredItems.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (_, idx) {
-                      final item = filteredItems[idx];
-                      final selected = item.id == activeItemId;
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () => setState(() => _selectedItemId = item.id),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? AdminColors.charcoal
-                                : AdminColors.surface,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
+                // Item pills (hidden when Recent is selected)
+                if (!_showRecent) ...[
+                  SizedBox(
+                    height: 32,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: filteredItems.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final item = filteredItems[idx];
+                        final selected = item.id == activeItemId;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => setState(() => _selectedItemId = item.id),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
                               color: selected
                                   ? AdminColors.charcoal
-                                  : AdminColors.border,
-                            ),
-                          ),
-                          child: Text(
-                            item.name,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: selected
-                                  ? Colors.white
-                                  : AdminColors.charcoal,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-
-                // 3-column Variant Grid
-                SizedBox(
-                  height: 126,
-                  child: filteredVariants.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'No variants in this item',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AdminColors.muted,
-                            ),
-                          ),
-                        )
-                      : GridView.builder(
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 3,
-                                crossAxisSpacing: 8,
-                                mainAxisSpacing: 8,
-                                childAspectRatio: 1.75,
+                                  : AdminColors.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: selected
+                                    ? AdminColors.charcoal
+                                    : AdminColors.border,
                               ),
-                          itemCount: filteredVariants.length,
-                          itemBuilder: (_, idx) {
-                            final v = filteredVariants[idx];
+                            ),
+                            child: Text(
+                              item.name,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: selected
+                                    ? Colors.white
+                                    : AdminColors.charcoal,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+
+                // 3-column Variant Grid (Recent or selected Item)
+                Builder(
+                  builder: (_) {
+                    final gridVariants =
+                        _showRecent ? _recentVariants : filteredVariants;
+                    return SizedBox(
+                      height: _showRecent ? 166 : 126,
+                      child: gridVariants.isEmpty
+                          ? Center(
+                              child: Text(
+                                _showRecent
+                                    ? 'No recent items added yet'
+                                    : 'No variants in this item',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AdminColors.muted,
+                                ),
+                              ),
+                            )
+                          : GridView.builder(
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 3,
+                                    crossAxisSpacing: 8,
+                                    mainAxisSpacing: 8,
+                                    childAspectRatio: 1.75,
+                                  ),
+                              itemCount: gridVariants.length,
+                              itemBuilder: (_, idx) {
+                                final v = gridVariants[idx];
                             final rateLabel = v.rate <= 0
                                 ? '@ open'
                                 : '@ ${_fmtNum(v.rate)}';
@@ -2298,6 +2386,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                             );
                           },
                         ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -2331,6 +2421,17 @@ const TextStyle _staffValStyle = TextStyle(
   color: AdminColors.muted,
 );
 
+Widget _fitTableCell(String text, TextStyle style, Alignment alignment) {
+  return Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 1),
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: alignment,
+      child: Text(text, style: style, maxLines: 1, softWrap: false),
+    ),
+  );
+}
+
 Widget _adjPill(String text, Color fg, Color bg) {
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -2343,6 +2444,210 @@ Widget _adjPill(String text, Color fg, Color bg) {
       style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: fg),
     ),
   );
+}
+
+class RecentEditBillsScreen extends ConsumerWidget {
+  const RecentEditBillsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final billsAsync = ref.watch(billsListProvider);
+    final leads = ref.watch(leadsListProvider).value ?? [];
+    final leadById = {for (final l in leads) l.id: l};
+    final drafts = _QuickBillDraftStore.allDrafts;
+
+    return Scaffold(
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        leading: const BackButton(),
+        title: const Text('Recent Edit Bill'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () {
+              ref.invalidate(billsListProvider);
+              ref.invalidate(leadsListProvider);
+            },
+          ),
+          const AdminDrawerMenuButton(),
+        ],
+      ),
+      body: billsAsync.when(
+        loading: () => const AdminLoadingView(),
+        error: (e, _) => AdminErrorView(
+          error: e.toString(),
+          onRetry: () => ref.invalidate(billsListProvider),
+        ),
+        data: (bills) {
+          if (drafts.isEmpty && bills.isEmpty) {
+            return const AdminEmptyView(
+              icon: Icons.edit_note_rounded,
+              title: 'No recent edited bills',
+              subtitle:
+                  'Bills you edit or draft will appear here for quick access.',
+            );
+          }
+
+          return RefreshIndicator(
+            onRefresh: () async {
+              ref.invalidate(billsListProvider);
+              ref.invalidate(leadsListProvider);
+            },
+            child: ListView(
+              padding: const EdgeInsets.all(14),
+              children: [
+                if (drafts.isNotEmpty) ...[
+                  const Text(
+                    'Unsaved / In-Progress Drafts',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.goldDark,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final d in drafts)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Card(
+                        color: AdminColors.goldSoft,
+                        child: ListTile(
+                          leading: const CircleAvatar(
+                            backgroundColor: AdminColors.surface,
+                            child: Icon(
+                              Icons.edit_document,
+                              color: AdminColors.goldDark,
+                            ),
+                          ),
+                          title: Text(
+                            d.customerName.trim().isNotEmpty
+                                ? d.customerName.trim()
+                                : (leadById[d.leadId]?.leadNumber ??
+                                      'Walk-in Draft'),
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          subtitle: Text(
+                            '${d.lines.length} item(s) • ${AppFormat.inrExact(d.lines.fold<double>(0, (s, l) => s + l.lineFinalAmount))}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: const Icon(Icons.arrow_forward_ios, size: 15),
+                          onTap: () {
+                            final lead = d.leadId != null
+                                ? leadById[d.leadId]
+                                : null;
+                            if (lead != null) {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      BillingAdminScreen(initialLead: lead),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                ],
+                if (bills.isNotEmpty) ...[
+                  const Text(
+                    'Recent Bills (Tap to Edit)',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final b in bills)
+                    Builder(
+                      builder: (_) {
+                        final leadId = b['lead_id'] as String?;
+                        final lead = leadId != null ? leadById[leadId] : null;
+                        final items = List<Map<String, dynamic>>.from(
+                          b['bill_items'] as List? ?? const [],
+                        );
+                        final itemNames = items
+                            .map((it) => (it['item_name'] as String? ?? '').trim())
+                            .where((s) => s.isNotEmpty)
+                            .toSet()
+                            .join(', ');
+                        final custName =
+                            (b['customer_name'] as String? ?? '').trim();
+                        final finalAmt =
+                            (b['final_amount'] as num?)?.toDouble() ?? 0;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Card(
+                            child: ListTile(
+                              leading: const CircleAvatar(
+                                backgroundColor: AdminColors.surfaceAlt,
+                                child: Icon(
+                                  Icons.receipt_long_outlined,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                              title: Text(
+                                '${lead?.leadNumber ?? b['bill_number'] ?? 'Bill'}'
+                                '${itemNames.isNotEmpty ? ' • $itemNames' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '${custName.isNotEmpty && custName.toLowerCase() != 'walk-in' ? '$custName • ' : ''}${AppFormat.inrExact(finalAmt)}',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(
+                                Icons.edit_outlined,
+                                size: 18,
+                                color: AdminColors.goldDark,
+                              ),
+                              onTap: () {
+                                final targetLead =
+                                    lead ??
+                                    LeadModel(
+                                      id: leadId ?? '',
+                                      leadNumber:
+                                          b['bill_number'] as String? ?? 'BILL',
+                                      customerName: custName,
+                                      customerPhone:
+                                          b['customer_phone'] as String? ?? '',
+                                      requirement: '',
+                                      status: 'won',
+                                      leadDate:
+                                          DateTime.tryParse(
+                                            b['bill_date'] as String? ?? '',
+                                          ) ??
+                                          DateTime.now(),
+                                    );
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => BillingAdminScreen(
+                                      initialLead: targetLead,
+                                      existingBill: b,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 class _BillsListTab extends ConsumerWidget {
@@ -2624,42 +2929,3 @@ class _BillsListTab extends ConsumerWidget {
   }
 }
 
-class _LeadMetaCol extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _LeadMetaCol({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              color: AdminColors.muted,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 1),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: AdminColors.charcoal,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
-    );
-  }
-}

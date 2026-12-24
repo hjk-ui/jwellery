@@ -19,6 +19,7 @@ import '../features/leads/leads_screen.dart';
 import '../features/notifications/notifications_screen.dart';
 import '../features/payments/payments_screen.dart';
 import '../features/reports/reports_screen.dart';
+import '../features/roles/permission_users_screen.dart';
 import '../features/roles/roles_screen.dart';
 import '../features/teams/teams_screen.dart';
 import '../features/users/employees_screen.dart';
@@ -397,6 +398,12 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             })
                           >[
                             (
+                              label: 'Index',
+                              icon: Icons.format_list_numbered_rounded,
+                              targetIdx: 6,
+                              permKey: 'roles',
+                            ),
+                            (
                               label: 'Permission',
                               icon: Icons.verified_user_outlined,
                               targetIdx: 6,
@@ -421,6 +428,12 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                               permKey: 'incentive',
                             ),
                             (
+                              label: 'Incentive Rules',
+                              icon: Icons.tune_rounded,
+                              targetIdx: 11,
+                              permKey: 'incentive',
+                            ),
+                            (
                               label: 'Teams',
                               icon: Icons.groups_outlined,
                               targetIdx: 7,
@@ -439,16 +452,23 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                               }
                               Navigator.of(context).push(
                                 MaterialPageRoute(
-                                  builder: (_) => sub.label == 'Permission'
-                                      ? const RolesScreen(
-                                          breadcrumb: 'Staff › Permission',
-                                        )
-                                      : buildScreenForIndex(sub.targetIdx),
+                                  builder: (_) => switch (sub.label) {
+                                    'Index' => const PermissionUsersScreen(
+                                      breadcrumb: 'Staff › Index',
+                                    ),
+                                    'Permission' =>
+                                      const PermissionUsersScreen(
+                                        breadcrumb: 'Staff › Permission',
+                                      ),
+                                    'Incentive Rules' =>
+                                      const IncentiveRulesEditorScreen(),
+                                    _ => buildScreenForIndex(sub.targetIdx),
+                                  },
                                 ),
                               );
                             },
                           ),
-                    ] else
+                    ] else ...[
                       ListTile(
                         dense: true,
                         minTileHeight: 38,
@@ -487,6 +507,37 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                           }
                         },
                       ),
+                      if (idx == 0 &&
+                          (admin == null ||
+                              admin.isAdmin ||
+                              _canAccessStatic(admin.permissions, 'billing')))
+                        ListTile(
+                          dense: true,
+                          minTileHeight: 38,
+                          visualDensity: const VisualDensity(vertical: -3),
+                          leading: const Icon(
+                            Icons.history_rounded,
+                            size: 20,
+                            color: AdminColors.charcoalSoft,
+                          ),
+                          title: const Text(
+                            'Recent Edit Bill',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: AdminColors.charcoal,
+                            ),
+                          ),
+                          onTap: () {
+                            if (closeDrawerOnTap) Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const RecentEditBillsScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
             ],
           ),
         ),

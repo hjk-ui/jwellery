@@ -62,6 +62,7 @@ class PaymentsAdminScreen extends ConsumerWidget {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
+        leading: const BackButton(),
         title: const Text('Payment Management'),
         actions: const [AdminDrawerMenuButton()],
       ),

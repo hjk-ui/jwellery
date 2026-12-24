@@ -95,21 +95,8 @@ class _InventoryAdminScreenState extends ConsumerState<InventoryAdminScreen> {
       child: Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Inventory Management'),
-              if (widget.breadcrumb != null)
-                Text(
-                  widget.breadcrumb!,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: AdminColors.goldDark,
-                  ),
-                ),
-            ],
-          ),
+          leading: const BackButton(),
+          title: Text(widget.breadcrumb ?? 'Inventory Management'),
           actions: const [AdminDrawerMenuButton()],
           bottom: const TabBar(
             indicatorColor: AdminColors.goldDark,

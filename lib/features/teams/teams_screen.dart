@@ -127,21 +127,8 @@ class TeamsAdminScreen extends ConsumerWidget {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Team Management'),
-            if (breadcrumb != null)
-              Text(
-                breadcrumb!,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AdminColors.goldDark,
-                ),
-              ),
-          ],
-        ),
+        leading: const BackButton(),
+        title: Text(breadcrumb ?? 'Team Management'),
         actions: const [AdminDrawerMenuButton()],
       ),
       floatingActionButton: FloatingActionButton.extended(

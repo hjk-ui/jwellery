@@ -17,6 +17,8 @@ class BillLineEditorScreen extends StatefulWidget {
   final bool isCatalogueMode;
   final String? titleOverride;
   final Future<void> Function()? onDelete;
+  final List<({String roleCode, String roleName, double percentage})>
+  incentiveRules;
 
   const BillLineEditorScreen({
     super.key,
@@ -25,6 +27,7 @@ class BillLineEditorScreen extends StatefulWidget {
     this.isCatalogueMode = false,
     this.titleOverride,
     this.onDelete,
+    this.incentiveRules = const [],
   });
 
   @override
@@ -50,6 +53,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   late final TextEditingController _roundAmtCtrl;
   late final TextEditingController _billOffPctCtrl;
   late final TextEditingController _totalCtrl;
+  late final TextEditingController _pcCountCtrl;
+  late final TextEditingController _incentivePerPcCtrl;
 
   String? _salesmanId;
   String? _helperId;
@@ -57,6 +62,24 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   double? _manualTotalOverride;
   bool _billLevelOff = true;
   bool _syncing = false;
+  late String _unit;
+  late String _rateSource;
+  final Map<String, TextEditingController> _rolePctCtrls = {};
+  final Map<String, TextEditingController> _roleAmtCtrls = {};
+
+  static const _defaultIncentiveRoles = <({String code, String label})>[
+    (code: 'rm', label: 'rm'),
+    (code: 'receptionist', label: 'receptionist'),
+    (code: 'team', label: 'team'),
+    (code: 'incharge', label: 'incharge'),
+    (code: 'consultant', label: 'consultant'),
+    (code: 'salesman', label: 'salesman'),
+    (code: 'helper', label: 'helper'),
+    (code: 'assembler', label: 'assembler'),
+    (code: 'biller', label: 'biller'),
+    (code: 'cashier', label: 'cashier'),
+    (code: 'all_team_members', label: 'all teams members'),
+  ];
 
   @override
   void initState() {
@@ -78,8 +101,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _va2AmtCtrl = TextEditingController();
     _roundPctCtrl = TextEditingController(text: _fmtClean(l.roundOffPercent));
     _roundAmtCtrl = TextEditingController();
-    _billOffPctCtrl =
-        TextEditingController(text: _fmtClean(l.billLevelOffPercent));
+    _billOffPctCtrl = TextEditingController(
+      text: _fmtClean(l.billLevelOffPercent),
+    );
     _totalCtrl = TextEditingController();
 
     _salesmanId = l.salesmanId;
@@ -87,6 +111,30 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _assemblerId = l.assemblerId;
     _billLevelOff = widget.isCatalogueMode ? false : l.applyBillLevelOff;
     _manualTotalOverride = l.manualTotalOverride;
+    final rawUnit = l.unit.toLowerCase();
+    _unit = (rawUnit == 'gr' || rawUnit == 'gm') ? 'gr' : 'pc';
+    final pm = l.variant.pricingMode;
+    _rateSource = (pm == 'dynamic_gold' || pm == 'dynamic_silver')
+        ? pm
+        : (l.rateSource ?? 'static');
+    _pcCountCtrl = TextEditingController(
+      text: _unit == 'gr' && l.quantity > 0 ? _fmtClean(l.quantity) : '1',
+    );
+    _incentivePerPcCtrl = TextEditingController(
+      text: _fmtClean(
+        l.incentivePerPieceOverride ?? l.variant.incentivePerPiece,
+      ),
+    );
+    final initialPool = _d(_incentivePerPcCtrl);
+    for (final r in _defaultIncentiveRoles) {
+      final found = widget.incentiveRules
+          .where((rule) => rule.roleCode.toLowerCase() == r.code)
+          .firstOrNull;
+      final pct = found?.percentage ?? 0;
+      final amt = initialPool * pct / 100;
+      _rolePctCtrls[r.code] = TextEditingController(text: _fmtClean(pct));
+      _roleAmtCtrls[r.code] = TextEditingController(text: _fmtClean(amt));
+    }
 
     _cascadeFromTop(preserveOverride: _manualTotalOverride != null);
   }
@@ -107,6 +155,14 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _roundAmtCtrl.dispose();
     _billOffPctCtrl.dispose();
     _totalCtrl.dispose();
+    _pcCountCtrl.dispose();
+    _incentivePerPcCtrl.dispose();
+    for (final c in _rolePctCtrls.values) {
+      c.dispose();
+    }
+    for (final c in _roleAmtCtrls.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -198,8 +254,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     }
     final billOffPct = _billLevelOff ? _d(_billOffPctCtrl) : 0.0;
     final billOffAmt = sub3 * billOffPct / 100;
-    final taxableSub =
-        (sub3 - roundAmt - billOffAmt).clamp(0, double.infinity).toDouble();
+    final taxableSub = (sub3 - roundAmt - billOffAmt)
+        .clamp(0, double.infinity)
+        .toDouble();
 
     // Stage 7: IGST + UTGST
     final halfGstPct = widget.line.variant.gstPercent / 2;
@@ -236,8 +293,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     final roundAmt = _dSigned(_roundAmtCtrl);
     final billOffPct = _billLevelOff ? _d(_billOffPctCtrl) : 0.0;
     final billOffAmt = sub3 * billOffPct / 100;
-    final taxableSub =
-        (sub3 - roundAmt - billOffAmt).clamp(0, double.infinity).toDouble();
+    final taxableSub = (sub3 - roundAmt - billOffAmt)
+        .clamp(0, double.infinity)
+        .toDouble();
 
     final halfGstPct = widget.line.variant.gstPercent / 2;
     final igstAmt = taxableSub * halfGstPct / 100;
@@ -310,7 +368,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     final billOffAmt = sub3 * billOffPct / 100;
     final requiredTaxable = targetTotal / (1 + gstPct / 100);
     final roundAmt =
-        sub3 - billOffAmt - requiredTaxable; // >0 means discount, <0 means add-on
+        sub3 -
+        billOffAmt -
+        requiredTaxable; // >0 means discount, <0 means add-on
     final roundPct = sub3 > 0 ? (roundAmt * 100 / sub3) : 0.0;
 
     if (roundAmt.abs() < 0.005) {
@@ -337,7 +397,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       less2Percent: _d(_less2PctCtrl),
       va1Percent: _d(_va1PctCtrl),
       quantity: c.qty,
-      weightGrams: widget.line.unit.toLowerCase() == 'gm'
+      unit: _unit,
+      rateSource: _rateSource,
+      incentivePerPieceOverride: _d(_incentivePerPcCtrl),
+      weightGrams: (_unit == 'gr' || _unit == 'gm')
           ? c.qty
           : widget.line.weightGrams,
       va2Percent: _d(_va2PctCtrl),
@@ -361,9 +424,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   Widget build(BuildContext context) {
     final v = widget.line.variant;
     final c = _compute();
-    final unitLabel = widget.line.unit.toLowerCase().isEmpty
-        ? 'pc'
-        : widget.line.unit.toLowerCase();
+    final unitLabel = _unit;
 
     return Scaffold(
       backgroundColor: AdminColors.background,
@@ -407,380 +468,537 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         maxWidth: 680,
         child: ListView(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
-            decoration: BoxDecoration(
-              color: AdminColors.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AdminColors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 1. CATEGORY (above ITEM)
-                _readOnlyLeftRow(v.categoryName.toUpperCase(), '= CATEGORY'),
-                const SizedBox(height: 8),
-
-                // 2. ITEM (below CATEGORY)
-                _readOnlyLeftRow(v.itemName.toUpperCase(), '= ITEM'),
-                const SizedBox(height: 10),
-
-                // 3. RATE
-                Row(
-                  children: [
-                    _compactBox(
-                      _rateCtrl,
-                      width: 112,
-                      onChanged: (_) => _onPercentEdited(1),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text('= RATE', style: _rowLabelStyle),
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // 4. Less 1
-                Row(
-                  children: [
-                    _compactBox(
-                      _less1AmtCtrl,
-                      width: 112,
-                      onChanged: (_) => _onAmountEdited(
-                        stage: 1,
-                        base: c.rate,
-                        pctCtrl: _less1PctCtrl,
-                        amtCtrl: _less1AmtCtrl,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text('= Less ', style: _rowLabelStyle),
-                    _smallPctBox(
-                      _less1PctCtrl,
-                      onChanged: (_) => _onPercentEdited(1),
-                    ),
-                    const Text(' %', style: _rowLabelStyle),
-                  ],
-                ),
-                const SizedBox(height: 6),
-
-                // 5. SUB TOTAL 1
-                _subTotalLeftLine(_fmtClean(c.sub1), '= SUB TOTAL'),
-                const SizedBox(height: 8),
-
-                // 6. Less 2
-                Row(
-                  children: [
-                    _compactBox(
-                      _less2AmtCtrl,
-                      width: 112,
-                      onChanged: (_) => _onAmountEdited(
-                        stage: 2,
-                        base: c.sub1,
-                        pctCtrl: _less2PctCtrl,
-                        amtCtrl: _less2AmtCtrl,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text('= Less ', style: _rowLabelStyle),
-                    _smallPctBox(
-                      _less2PctCtrl,
-                      onChanged: (_) => _onPercentEdited(2),
-                    ),
-                    const Text(' %', style: _rowLabelStyle),
-                  ],
-                ),
-                const SizedBox(height: 6),
-
-                // 7. SUB TOTAL 2
-                _subTotalLeftLine(_fmtClean(c.sub2), '= SUB TOTAL'),
-                const SizedBox(height: 8),
-
-                // 8. VA 1 (adds into price!)
-                Row(
-                  children: [
-                    _compactBox(
-                      _va1AmtCtrl,
-                      width: 112,
-                      onChanged: (_) => _onAmountEdited(
-                        stage: 3,
-                        base: c.sub2,
-                        pctCtrl: _va1PctCtrl,
-                        amtCtrl: _va1AmtCtrl,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text('= VA ', style: _rowLabelStyle),
-                    _smallPctBox(
-                      _va1PctCtrl,
-                      onChanged: (_) => _onPercentEdited(3),
-                    ),
-                    const Text(' %', style: _rowLabelStyle),
-                  ],
-                ),
-                const SizedBox(height: 6),
-
-                // 10. unitRate X [ qty ] pc = [ qtyTotal ] (right-aligned)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Text(
-                      '${_fmtClean(c.unitRate)}  X  ',
-                      style: _rowLabelStyle,
-                    ),
-                    _smallPctBox(
-                      _qtyCtrl,
-                      width: 48,
-                      onChanged: (_) => _onPercentEdited(4),
-                    ),
-                    Text('  $unitLabel =', style: _rowLabelStyle),
-                    const SizedBox(width: 8),
-                    _readOnlyAmtBox(_fmt2(c.qtyTotal), width: 108),
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // 11. value addition 2 [ % ] % = [ amt ] (right-aligned)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    const Text('value addition ', style: _rowLabelStyle),
-                    _smallPctBox(
-                      _va2PctCtrl,
-                      width: 44,
-                      onChanged: (_) => _onPercentEdited(5),
-                    ),
-                    const Text(' % =', style: _rowLabelStyle),
-                    const SizedBox(width: 8),
-                    _compactBox(
-                      _va2AmtCtrl,
-                      width: 108,
-                      onChanged: (_) => _onAmountEdited(
-                        stage: 5,
-                        base: c.qtyTotal,
-                        pctCtrl: _va2PctCtrl,
-                        amtCtrl: _va2AmtCtrl,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // 12. SUB TOTAL = (after VA 2)
-                _summaryRightRow('SUB TOTAL =', _fmt2(c.sub3)),
-                const SizedBox(height: 8),
-
-                // 13. Round off [ % ] % = [ -amt ] (Yellow highlight, right-aligned)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    const Text('Round off ', style: _rowLabelStyle),
-                    _smallPctBox(
-                      _roundPctCtrl,
-                      width: 44,
-                      yellow: true,
-                      onChanged: (_) => _onPercentEdited(6),
-                    ),
-                    const Text(' % =', style: _rowLabelStyle),
-                    const SizedBox(width: 8),
-                    _compactBox(
-                      _roundAmtCtrl,
-                      width: 108,
-                      yellow: true,
-                      allowMinus: true,
-                      onChanged: (_) => _onAmountEdited(
-                        stage: 6,
-                        base: c.sub3,
-                        pctCtrl: _roundPctCtrl,
-                        amtCtrl: _roundAmtCtrl,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-
-                // 13b. Bill level off [ % ] % small checkbox + calculated amount
-                if (!widget.isCatalogueMode)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: Transform.scale(
-                          scale: 0.85,
-                          child: Checkbox(
-                            value: _billLevelOff,
-                            activeColor: _accentGreen,
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                            visualDensity: VisualDensity.compact,
-                            onChanged: (v) {
-                              setState(() => _billLevelOff = v ?? true);
-                              _onPercentEdited(6);
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      const Text(
-                        'Bill level off ',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: AdminColors.muted,
-                        ),
-                      ),
-                      _smallPctBox(
-                        _billOffPctCtrl,
-                        width: 42,
-                        onChanged: (_) => _onPercentEdited(6),
-                      ),
-                      const Text(
-                        ' %',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: AdminColors.muted,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        width: 108,
-                        child: Text(
-                          (_billLevelOff &&
-                                  c.sub3 * _d(_billOffPctCtrl) / 100 > 0)
-                              ? '- ${_fmt2(c.sub3 * _d(_billOffPctCtrl) / 100)}'
-                              : '0.00',
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: AdminColors.muted,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                const SizedBox(height: 8),
-
-                // 14. SUB TOTAL = (taxable value)
-                _summaryRightRow('SUB TOTAL =', _fmt2(c.taxableSub)),
-                const SizedBox(height: 4),
-
-                // 15. igst
-                _summaryRightRow(
-                  'igst ${_fmtClean(c.halfGstPct)}% =',
-                  _fmt2(c.igstAmt),
-                ),
-                const SizedBox(height: 4),
-
-                // 16. utgst
-                _summaryRightRow(
-                  'utgst ${_fmtClean(c.halfGstPct)}% =',
-                  _fmt2(c.utgstAmt),
-                ),
-                const SizedBox(height: 10),
-
-                // 17. TOTAL = [ amt ] (Yellow highlight, bold, right-aligned)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    const Text(
-                      'TOTAL =',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        color: AdminColors.charcoal,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 132,
-                      height: 42,
-                      child: TextField(
-                        controller: _totalCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(
-                            RegExp(r'^\d*\.?\d{0,2}'),
-                          ),
-                        ],
-                        textAlign: TextAlign.right,
-                        onChanged: _onTotalEdited,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900,
-                          color: AdminColors.charcoal,
-                        ),
-                        decoration: InputDecoration(
-                          filled: true,
-                          fillColor: _yellowBox,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: const BorderSide(
-                              color: _yellowBorder,
-                              width: 1.5,
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: const BorderSide(
-                              color: AdminColors.charcoal,
-                              width: 1.6,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          if (!widget.isCatalogueMode) ...[
-            const SizedBox(height: 14),
-
-            // Staff dropdowns: salesman, helper, Assembler
+          children: [
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
               decoration: BoxDecoration(
                 color: AdminColors.surface,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: AdminColors.border),
               ),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _staffRow(
-                    'salesman =',
-                    _salesmanId,
-                    (val) => setState(() => _salesmanId = val),
+                  // 1. CATEGORY (above ITEM)
+                  _readOnlyLeftRow(v.categoryName.toUpperCase(), '= CATEGORY'),
+                  const SizedBox(height: 8),
+
+                  // 2. ITEM (below CATEGORY)
+                  _readOnlyLeftRow(v.itemName.toUpperCase(), '= ITEM'),
+                  const SizedBox(height: 10),
+
+                  // 3. RATE (+ Static / Dynamic Gold / Dynamic Silver dropdown in Catalogue mode)
+                  Row(
+                    children: [
+                      _compactBox(
+                        _rateCtrl,
+                        width: 112,
+                        onChanged: (_) => _onPercentEdited(1),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text('= RATE', style: _rowLabelStyle),
+                      if (widget.isCatalogueMode) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Container(
+                            height: 30,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: AdminColors.surface,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: AdminColors.border),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                value: _rateSource,
+                                isExpanded: true,
+                                isDense: true,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AdminColors.charcoal,
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'static',
+                                    child: Text(
+                                      'Static Rate',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'dynamic_gold',
+                                    child: Text(
+                                      'Dynamic Gold Rate',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'dynamic_silver',
+                                    child: Text(
+                                      'Dynamic Silver Rate',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    setState(() => _rateSource = val);
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 8),
-                  _staffRow(
-                    'helper =',
-                    _helperId,
-                    (val) => setState(() => _helperId = val),
+
+                  // 4. Less 1
+                  Row(
+                    children: [
+                      _compactBox(
+                        _less1AmtCtrl,
+                        width: 112,
+                        onChanged: (_) => _onAmountEdited(
+                          stage: 1,
+                          base: c.rate,
+                          pctCtrl: _less1PctCtrl,
+                          amtCtrl: _less1AmtCtrl,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text('= Less ', style: _rowLabelStyle),
+                      _smallPctBox(
+                        _less1PctCtrl,
+                        onChanged: (_) => _onPercentEdited(1),
+                      ),
+                      const Text(' %', style: _rowLabelStyle),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+
+                  // 5. SUB TOTAL 1
+                  _subTotalLeftLine(_fmtClean(c.sub1), '= SUB TOTAL'),
+                  const SizedBox(height: 8),
+
+                  // 6. Less 2
+                  Row(
+                    children: [
+                      _compactBox(
+                        _less2AmtCtrl,
+                        width: 112,
+                        onChanged: (_) => _onAmountEdited(
+                          stage: 2,
+                          base: c.sub1,
+                          pctCtrl: _less2PctCtrl,
+                          amtCtrl: _less2AmtCtrl,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text('= Less ', style: _rowLabelStyle),
+                      _smallPctBox(
+                        _less2PctCtrl,
+                        onChanged: (_) => _onPercentEdited(2),
+                      ),
+                      const Text(' %', style: _rowLabelStyle),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+
+                  // 7. SUB TOTAL 2
+                  _subTotalLeftLine(_fmtClean(c.sub2), '= SUB TOTAL'),
+                  const SizedBox(height: 8),
+
+                  // 8. VA 1 (adds into price!)
+                  Row(
+                    children: [
+                      _compactBox(
+                        _va1AmtCtrl,
+                        width: 112,
+                        onChanged: (_) => _onAmountEdited(
+                          stage: 3,
+                          base: c.sub2,
+                          pctCtrl: _va1PctCtrl,
+                          amtCtrl: _va1AmtCtrl,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text('= VA ', style: _rowLabelStyle),
+                      _smallPctBox(
+                        _va1PctCtrl,
+                        onChanged: (_) => _onPercentEdited(3),
+                      ),
+                      const Text(' %', style: _rowLabelStyle),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+
+                  // 10. unitRate X [ qty ] pc/gr = [ qtyTotal ]
+                  if (_unit == 'gr') ...[
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          // Read-only yellow unitRate box
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _yellowBox,
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(color: _yellowBorder),
+                            ),
+                            child: Text(
+                              _fmtClean(c.unitRate),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AdminColors.danger,
+                              ),
+                            ),
+                          ),
+                          const Text('  x  ', style: _rowLabelStyle),
+                          _smallPctBox(
+                            _qtyCtrl,
+                            width: 44,
+                            onChanged: (_) => _onPercentEdited(4),
+                          ),
+                          if (widget.isCatalogueMode) ...[
+                            const SizedBox(width: 4),
+                            _unitPicker(),
+                          ] else
+                            const Text(' gr', style: _rowLabelStyle),
+                          const Text(' = ', style: _rowLabelStyle),
+                          _readOnlyAmtBox(_fmtClean(c.qtyTotal), width: 68),
+                          const Text(' / ', style: _rowLabelStyle),
+                          SizedBox(
+                            width: 38,
+                            height: 28,
+                            child: TextField(
+                              controller: _pcCountCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AdminColors.charcoal,
+                              ),
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                filled: true,
+                                fillColor: _yellowBox,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 4,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(5),
+                                  borderSide: const BorderSide(
+                                    color: _yellowBorder,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(5),
+                                  borderSide: const BorderSide(
+                                    color: AdminColors.charcoal,
+                                    width: 1.4,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const Text(' pc = ', style: _rowLabelStyle),
+                          _readOnlyAmtBox(
+                            _fmtClean(
+                              c.qtyTotal /
+                                  ((_d(_pcCountCtrl) <= 0)
+                                      ? 1
+                                      : _d(_pcCountCtrl)),
+                            ),
+                            width: 68,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Text(
+                          '${_fmtClean(c.unitRate)}  X  ',
+                          style: _rowLabelStyle,
+                        ),
+                        _smallPctBox(
+                          _qtyCtrl,
+                          width: 48,
+                          onChanged: (_) => _onPercentEdited(4),
+                        ),
+                        if (widget.isCatalogueMode) ...[
+                          const SizedBox(width: 4),
+                          _unitPicker(),
+                          const Text(' =', style: _rowLabelStyle),
+                        ] else
+                          Text('  $unitLabel =', style: _rowLabelStyle),
+                        const SizedBox(width: 8),
+                        _readOnlyAmtBox(_fmt2(c.qtyTotal), width: 108),
+                      ],
+                    ),
+                  const SizedBox(height: 8),
+
+                  // 11. value addition 2 [ % ] % = [ amt ] (right-aligned)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      const Text('value addition ', style: _rowLabelStyle),
+                      _smallPctBox(
+                        _va2PctCtrl,
+                        width: 44,
+                        onChanged: (_) => _onPercentEdited(5),
+                      ),
+                      const Text(' % =', style: _rowLabelStyle),
+                      const SizedBox(width: 8),
+                      _compactBox(
+                        _va2AmtCtrl,
+                        width: 108,
+                        onChanged: (_) => _onAmountEdited(
+                          stage: 5,
+                          base: c.qtyTotal,
+                          pctCtrl: _va2PctCtrl,
+                          amtCtrl: _va2AmtCtrl,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
-                  _staffRow(
-                    'Assembler =',
-                    _assemblerId,
-                    (val) => setState(() => _assemblerId = val),
+
+                  // 12. SUB TOTAL = (after VA 2)
+                  _summaryRightRow('SUB TOTAL =', _fmt2(c.sub3)),
+                  const SizedBox(height: 8),
+
+                  // 13. Round off [ % ] % = [ -amt ] (Yellow highlight, right-aligned)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      const Text('Round off ', style: _rowLabelStyle),
+                      _smallPctBox(
+                        _roundPctCtrl,
+                        width: 44,
+                        yellow: true,
+                        onChanged: (_) => _onPercentEdited(6),
+                      ),
+                      const Text(' % =', style: _rowLabelStyle),
+                      const SizedBox(width: 8),
+                      _compactBox(
+                        _roundAmtCtrl,
+                        width: 108,
+                        yellow: true,
+                        allowMinus: true,
+                        onChanged: (_) => _onAmountEdited(
+                          stage: 6,
+                          base: c.sub3,
+                          pctCtrl: _roundPctCtrl,
+                          amtCtrl: _roundAmtCtrl,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+
+                  // 13b. Bill level off [ % ] % small checkbox + calculated amount
+                  if (!widget.isCatalogueMode)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: Transform.scale(
+                            scale: 0.85,
+                            child: Checkbox(
+                              value: _billLevelOff,
+                              activeColor: _accentGreen,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: VisualDensity.compact,
+                              onChanged: (v) {
+                                setState(() => _billLevelOff = v ?? true);
+                                _onPercentEdited(6);
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Text(
+                          'Bill level off ',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                        _smallPctBox(
+                          _billOffPctCtrl,
+                          width: 42,
+                          onChanged: (_) => _onPercentEdited(6),
+                        ),
+                        const Text(
+                          ' %',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 108,
+                          child: Text(
+                            (_billLevelOff &&
+                                    c.sub3 * _d(_billOffPctCtrl) / 100 > 0)
+                                ? '- ${_fmt2(c.sub3 * _d(_billOffPctCtrl) / 100)}'
+                                : '0.00',
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: AdminColors.muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  const SizedBox(height: 8),
+
+                  // 14. SUB TOTAL = (taxable value)
+                  _summaryRightRow('SUB TOTAL =', _fmt2(c.taxableSub)),
+                  const SizedBox(height: 4),
+
+                  // 15. igst
+                  _summaryRightRow(
+                    'igst ${_fmtClean(c.halfGstPct)}% =',
+                    _fmt2(c.igstAmt),
+                  ),
+                  const SizedBox(height: 4),
+
+                  // 16. utgst
+                  _summaryRightRow(
+                    'utgst ${_fmtClean(c.halfGstPct)}% =',
+                    _fmt2(c.utgstAmt),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // 17. TOTAL = [ amt ] (Yellow highlight, bold, right-aligned)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      const Text(
+                        'TOTAL =',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 132,
+                        height: 42,
+                        child: TextField(
+                          controller: _totalCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'^\d*\.?\d{0,2}'),
+                            ),
+                          ],
+                          textAlign: TextAlign.right,
+                          onChanged: _onTotalEdited,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                            color: AdminColors.charcoal,
+                          ),
+                          decoration: InputDecoration(
+                            filled: true,
+                            fillColor: _yellowBox,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: const BorderSide(
+                                color: _yellowBorder,
+                                width: 1.5,
+                              ),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: const BorderSide(
+                                color: AdminColors.charcoal,
+                                width: 1.6,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
+
+            if (widget.isCatalogueMode) ...[
+              const SizedBox(height: 12),
+              _buildCatalogueIncentiveCard(),
+            ] else ...[
+              const SizedBox(height: 14),
+
+              // Staff dropdowns: salesman, helper, Assembler
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AdminColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AdminColors.border),
+                ),
+                child: Column(
+                  children: [
+                    _staffRow(
+                      'salesman =',
+                      _salesmanId,
+                      (val) => setState(() => _salesmanId = val),
+                    ),
+                    const SizedBox(height: 8),
+                    _staffRow(
+                      'helper =',
+                      _helperId,
+                      (val) => setState(() => _helperId = val),
+                    ),
+                    const SizedBox(height: 8),
+                    _staffRow(
+                      'Assembler =',
+                      _assemblerId,
+                      (val) => setState(() => _assemblerId = val),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
-        ],
-      ),
+        ),
       ),
       bottomNavigationBar: SafeArea(
         child: Container(
@@ -836,6 +1054,286 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  void _syncRoleAmountsFromPool() {
+    final pool = _d(_incentivePerPcCtrl);
+    for (final r in _defaultIncentiveRoles) {
+      final pct = _d(_rolePctCtrls[r.code]!);
+      _roleAmtCtrls[r.code]!.text = (pool * pct / 100).toStringAsFixed(2);
+    }
+    setState(() {});
+  }
+
+  void _onRolePctChanged(String code) {
+    final pool = _d(_incentivePerPcCtrl);
+    final pct = _d(_rolePctCtrls[code]!);
+    _roleAmtCtrls[code]!.text = (pool * pct / 100).toStringAsFixed(2);
+    setState(() {});
+  }
+
+  void _onRoleAmtChanged(String code) {
+    double sum = 0;
+    for (final r in _defaultIncentiveRoles) {
+      sum += _d(_roleAmtCtrls[r.code]!);
+    }
+    _incentivePerPcCtrl.text = _fmtClean(sum);
+    setState(() {});
+  }
+
+  Widget _buildCatalogueIncentiveCard() {
+    double totalPct = 0;
+    double totalAmt = 0;
+    for (final r in _defaultIncentiveRoles) {
+      totalPct += _d(_rolePctCtrls[r.code]!);
+      totalAmt += _d(_roleAmtCtrls[r.code]!);
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AdminColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AdminColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'incentive per piece',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+                _compactBox(
+                  _incentivePerPcCtrl,
+                  width: 84,
+                  yellow: true,
+                  onChanged: (_) => _syncRoleAmountsFromPool(),
+                ),
+                const SizedBox(width: 4),
+                const Text(
+                  '₹',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AdminColors.charcoal,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Header: roles | percentage | amt
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: const BoxDecoration(
+              color: AdminColors.background,
+              border: Border(
+                top: BorderSide(color: AdminColors.border),
+                bottom: BorderSide(color: AdminColors.charcoal, width: 1.2),
+              ),
+            ),
+            child: const Row(
+              children: [
+                Expanded(
+                  flex: 4,
+                  child: Text(
+                    'roles',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    'percentage',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+                SizedBox(width: 8),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    'amt',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          for (final r in _defaultIncentiveRoles)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: const BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: AdminColors.border, width: 0.6),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 4,
+                    child: Text(
+                      r.label,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AdminColors.charcoal,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 3,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Flexible(
+                          child: _compactBox(
+                            _rolePctCtrls[r.code]!,
+                            width: 58,
+                            onChanged: (_) => _onRolePctChanged(r.code),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        const Text(
+                          '%',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 3,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Flexible(
+                          child: _compactBox(
+                            _roleAmtCtrls[r.code]!,
+                            width: 64,
+                            onChanged: (_) => _onRoleAmtChanged(r.code),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        const Text(
+                          '₹',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          // Footer: total | <sum %> | ₹ <sum amt>
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: const BoxDecoration(
+              color: AdminColors.surfaceAlt,
+              border: Border(
+                top: BorderSide(color: AdminColors.charcoal, width: 1.2),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Expanded(
+                  flex: 4,
+                  child: Text(
+                    'total',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    '${totalPct.toStringAsFixed(2)}%',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    '${totalAmt.toStringAsFixed(2)} ₹',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _unitPicker() {
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: AdminColors.surface,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AdminColors.border),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: _unit,
+          isDense: true,
+          style: _rowLabelStyle,
+          items: const [
+            DropdownMenuItem(value: 'pc', child: Text('pc')),
+            DropdownMenuItem(value: 'gr', child: Text('gr')),
+          ],
+          onChanged: (val) {
+            if (val != null) setState(() => _unit = val);
+          },
         ),
       ),
     );

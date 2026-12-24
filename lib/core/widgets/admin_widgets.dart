@@ -291,6 +291,7 @@ class AdminLoadingView extends StatelessWidget {
   Widget build(BuildContext context) {
     return AdminShimmer(
       child: ListView.separated(
+        shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
         itemCount: itemCount,

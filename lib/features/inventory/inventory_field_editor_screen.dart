@@ -184,20 +184,8 @@ class _InventoryFieldEditorScreenState
       child: Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(widget.fieldType.title, style: const TextStyle(fontSize: 18)),
-              Text(
-                'Inventory › ${widget.fieldType.title}',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AdminColors.goldDark,
-                ),
-              ),
-            ],
-          ),
+          leading: const BackButton(),
+          title: Text('Inventory › ${widget.fieldType.title}'),
           actions: [
             IconButton(
               tooltip: 'Refresh',

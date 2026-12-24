@@ -114,21 +114,8 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Employees'),
-            if (widget.breadcrumb != null)
-              Text(
-                widget.breadcrumb!,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AdminColors.goldDark,
-                ),
-              ),
-          ],
-        ),
+        leading: const BackButton(),
+        title: Text(widget.breadcrumb ?? 'Employees'),
         actions: const [AdminDrawerMenuButton()],
       ),
       floatingActionButton: canAdd

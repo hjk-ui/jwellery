@@ -201,6 +201,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
+        leading: const BackButton(),
         title: const Text('Notifications'),
         actions: [
           IconButton(

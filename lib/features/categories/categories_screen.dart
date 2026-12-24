@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,21 +12,45 @@ class CategoryModel {
   final String id;
   final String name;
   final String description;
+  final String hsnCode;
+  final double gstPercent;
   final bool isActive;
 
   const CategoryModel({
     required this.id,
     required this.name,
     this.description = '',
+    this.hsnCode = '',
+    this.gstPercent = 3.0,
     this.isActive = true,
   });
 
-  factory CategoryModel.fromJson(Map<String, dynamic> json) => CategoryModel(
-        id: json['id'] as String,
-        name: json['name'] as String? ?? '',
-        description: json['description'] as String? ?? '',
-        isActive: json['is_active'] as bool? ?? true,
-      );
+  factory CategoryModel.fromJson(Map<String, dynamic> json) {
+    final rawDesc = json['description'] as String? ?? '';
+    String parsedHsn = (json['hsn_code'] as String? ?? '').trim();
+    double parsedGst = (json['gst_percent'] as num?)?.toDouble() ?? 3.0;
+    if (rawDesc.trim().startsWith('{')) {
+      try {
+        final decoded = jsonDecode(rawDesc);
+        if (decoded is Map<String, dynamic>) {
+          if (parsedHsn.isEmpty) {
+            parsedHsn = (decoded['hsn'] as String? ?? '').trim();
+          }
+          if (decoded['gst'] != null) {
+            parsedGst = (decoded['gst'] as num).toDouble();
+          }
+        }
+      } catch (_) {}
+    }
+    return CategoryModel(
+      id: json['id'] as String,
+      name: json['name'] as String? ?? '',
+      description: rawDesc,
+      hsnCode: parsedHsn,
+      gstPercent: parsedGst,
+      isActive: json['is_active'] as bool? ?? true,
+    );
+  }
 }
 
 class CategoriesRepository {
@@ -43,12 +69,18 @@ class CategoriesRepository {
   Future<void> save({
     String? id,
     required String name,
-    required String description,
+    String description = '',
+    String hsnCode = '',
+    double gstPercent = 3.0,
     required bool isActive,
   }) async {
+    final encodedMeta = jsonEncode({
+      'hsn': hsnCode.trim(),
+      'gst': gstPercent,
+    });
     final payload = {
       'name': name.trim(),
-      'description': description.trim(),
+      'description': encodedMeta,
       'is_active': isActive,
     };
     if (id == null) {
@@ -94,6 +126,7 @@ class CategoriesAdminScreen extends ConsumerWidget {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
+        leading: const BackButton(),
         title: const Text('Category Master'),
         actions: const [AdminDrawerMenuButton()],
       ),
@@ -166,7 +199,10 @@ class CategoriesAdminScreen extends ConsumerWidget {
   }) {
     final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final descCtrl = TextEditingController(text: existing?.description ?? '');
+    final hsnCtrl = TextEditingController(text: existing?.hsnCode ?? '');
+    final gstCtrl = TextEditingController(
+      text: (existing?.gstPercent ?? 3.0).toString(),
+    );
     bool active = existing?.isActive ?? true;
 
     showDialog(
@@ -187,9 +223,22 @@ class CategoriesAdminScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
-                  controller: descCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'Description'),
+                  controller: hsnCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'HSN Code',
+                    hintText: 'e.g. 7114',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: gstCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'GST Rate (%)',
+                    hintText: 'e.g. 3',
+                  ),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -212,7 +261,8 @@ class CategoriesAdminScreen extends ConsumerWidget {
                   await ref.read(categoriesRepositoryProvider).save(
                         id: existing?.id,
                         name: nameCtrl.text,
-                        description: descCtrl.text,
+                        hsnCode: hsnCtrl.text,
+                        gstPercent: double.tryParse(gstCtrl.text.trim()) ?? 3.0,
                         isActive: active,
                       );
                   ref.invalidate(categoriesListProvider);
