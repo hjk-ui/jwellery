@@ -57,7 +57,7 @@ class AdminDashboardScreen extends ConsumerWidget {
         ],
       ),
       body: snapAsync.when(
-        loading: () => const AdminLoadingView(),
+        loading: () => const AdminDashboardSkeleton(),
         error: (err, _) => AdminErrorView(
           error: err.toString(),
           onRetry: () => ref.invalidate(dashboardProvider),

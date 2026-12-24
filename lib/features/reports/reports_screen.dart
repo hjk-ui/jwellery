@@ -351,43 +351,92 @@ class _ReportsAdminScreenState extends ConsumerState<ReportsAdminScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(14),
+      body: RefreshIndicator(
+        color: AdminColors.goldDark,
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(14),
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: AdminReportKind.values.map((k) {
-              final sel = k == _kind;
-              return ChoiceChip(
-                label: Text(k.label, style: const TextStyle(fontSize: 12)),
-                selected: sel,
-                selectedColor: AdminColors.goldSoft,
-                onSelected: (_) {
-                  setState(() => _kind = k);
-                  _load();
-                },
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.date_range_outlined,
-                  color: AdminColors.goldDark),
-              title: Text(
-                '${AppFormat.date(_start)}  →  ${AppFormat.date(_end)}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
+          // Compact single-row filter bar: Report dropdown + Date range button
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: DropdownButtonFormField<AdminReportKind>(
+                  initialValue: _kind,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Report Type',
+                    prefixIcon: Icon(Icons.filter_list_rounded, size: 18),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                  ),
+                  items: AdminReportKind.values
+                      .map(
+                        (k) => DropdownMenuItem(
+                          value: k,
+                          child: Text(
+                            k.label,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (k) {
+                    if (k != null) {
+                      setState(() => _kind = k);
+                      _load();
+                    }
+                  },
+                ),
               ),
-              trailing: TextButton(
-                onPressed: _pickDates,
-                child: const Text('Change'),
+              const SizedBox(width: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: _pickDates,
+                child: Container(
+                  height: 48,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: AdminColors.goldSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AdminColors.gold.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.date_range_outlined,
+                        size: 17,
+                        color: AdminColors.goldDark,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${AppFormat.dateShort(_start)}–${AppFormat.dateShort(_end)}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AdminColors.goldDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
           const SizedBox(height: 12),
           if (_loading)
-            const AdminLoadingView()
+            const SizedBox(height: 360, child: AdminLoadingView(itemCount: 4))
           else if (_error != null)
             AdminErrorView(error: _error!, onRetry: _load)
           else if (_rows.isEmpty)
@@ -451,6 +500,7 @@ class _ReportsAdminScreenState extends ConsumerState<ReportsAdminScreen> {
             ),
           ],
         ],
+        ),
       ),
     );
   }

@@ -21,7 +21,12 @@ import 'employees_repository.dart';
 /// Left side & Right side phone numbers.
 class EmployeeFormScreen extends ConsumerStatefulWidget {
   final EmployeeModel? existing;
-  const EmployeeFormScreen({super.key, this.existing});
+  final bool isSelfSignup;
+  const EmployeeFormScreen({
+    super.key,
+    this.existing,
+    this.isSelfSignup = false,
+  });
 
   @override
   ConsumerState<EmployeeFormScreen> createState() => _EmployeeFormScreenState();
@@ -360,6 +365,52 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
 
     setState(() => _saving = true);
     try {
+      final cleanPhone = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+      final pass = _passwordCtrl.text.trim();
+
+      if (widget.isSelfSignup) {
+        if (cleanPhone.length != 10) {
+          throw Exception('Please enter a 10-digit phone number.');
+        }
+        if (pass.length < 6) {
+          throw Exception('Password must be at least 6 characters.');
+        }
+        await SupabaseService.client.rpc(
+          'submit_staff_signup',
+          params: {
+            'p_full_name': _nameCtrl.text.trim(),
+            'p_phone': cleanPhone,
+            'p_password': pass,
+            'p_username': _futureUserCtrl.text.trim(),
+            'p_present_address': _presentAddrCtrl.text.trim(),
+            'p_present_state': _presentState,
+            'p_permanent_address': _permAddrCtrl.text.trim(),
+            'p_aadhaar_number': _aadhaarCtrl.text.trim(),
+            'p_pan_number': _panCtrl.text.trim().toUpperCase(),
+            'p_extra_json': extraJson,
+          },
+        );
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Account Submitted'),
+              content: const Text(
+                'Your account has been sent to the Admin for review. Once approved and assigned an Access Type, you can sign in with your 10-digit phone number and password.',
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+          if (mounted) Navigator.of(context).pop();
+        }
+        return;
+      }
+
       final savedId = await ref
           .read(employeesRepositoryProvider)
           .save(
@@ -390,8 +441,6 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
           );
 
       // Provision Staff login (Phone + Password) when Admin enters 10-digit phone & >=6 char password
-      final cleanPhone = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
-      final pass = _passwordCtrl.text.trim();
       if (cleanPhone.length == 10 && pass.length >= 6) {
         await SupabaseService.client.rpc(
           'sync_staff_auth_login',
@@ -537,9 +586,10 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    if (adminRoles.isNotEmpty)
-                      DropdownButtonFormField<String?>(
+                    if (!widget.isSelfSignup) ...[
+                      const SizedBox(height: 10),
+                      if (adminRoles.isNotEmpty)
+                        DropdownButtonFormField<String?>(
                         initialValue: adminRoles.any((r) => r.id == _roleId)
                             ? _roleId
                             : null,
@@ -599,6 +649,7 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
                           if (v != null) setState(() => _accessType = v);
                         },
                       ),
+                    ],
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: _passwordCtrl,
@@ -646,12 +697,13 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
                         icon: Icons.photo_camera_outlined,
                       ),
                     ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Account Active'),
-                      value: _isActive,
-                      onChanged: (v) => setState(() => _isActive = v),
-                    ),
+                    if (!widget.isSelfSignup)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Account Active'),
+                        value: _isActive,
+                        onChanged: (v) => setState(() => _isActive = v),
+                      ),
                   ],
                 ),
               ),

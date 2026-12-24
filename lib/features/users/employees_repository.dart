@@ -38,6 +38,20 @@ class EmployeesRepository {
         .from('employees')
         .update({'is_active': isActive}).eq('id', id);
   }
+
+  Future<void> approveEmployee({
+    required String id,
+    required String? roleId,
+  }) async {
+    await SupabaseService.client.from('employees').update({
+      'is_active': true,
+      'role_id': roleId,
+    }).eq('id', id);
+  }
+
+  Future<void> deleteEmployee(String id) async {
+    await SupabaseService.client.from('employees').delete().eq('id', id);
+  }
 }
 
 final employeesRepositoryProvider = Provider<EmployeesRepository>(

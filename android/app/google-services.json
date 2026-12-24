@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "981504564932",
+    "project_id": "shubash-jwellers",
+    "storage_bucket": "shubash-jwellers.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:981504564932:android:2a147bdc2ec27903617391",
+        "android_client_info": {
+          "package_name": "com.vishal.jewelllary"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyChxKf9act4n9OUUHFsX44Vw9JicwkR-cc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

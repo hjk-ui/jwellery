@@ -67,7 +67,11 @@ class AdminBillingCalculator {
     final taxable = (baseBeforeDisc - discAmt).clamp(0.0, double.infinity);
     final gst = taxable * (gstPercent.clamp(0, 100) / 100.0);
     final total = taxable + gst;
-    final incPool = incentivePerPiece * safeQty;
+    // Gram/weight items: (incentivePerGram * weightGrams) / pieceCount
+    // Fixed/piece items: incentivePerPiece * pieceCount
+    final incPool = (pricingMode == 'weight' && weightGrams > 0)
+        ? (incentivePerPiece * weightGrams) / safeQty
+        : incentivePerPiece * safeQty;
 
     return CalculatedBillLine(
       grossAmount: _r2(gross),

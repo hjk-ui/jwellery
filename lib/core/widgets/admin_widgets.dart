@@ -183,26 +183,265 @@ class AdminStatusBadge extends StatelessWidget {
   }
 }
 
-class AdminLoadingView extends StatelessWidget {
-  final String message;
-  const AdminLoadingView({super.key, this.message = 'Loading from Supabase...'});
+/// Smooth sweeping shimmer wrapper (zero external dependencies).
+class AdminShimmer extends StatefulWidget {
+  final Widget child;
+  const AdminShimmer({super.key, required this.child});
+
+  @override
+  State<AdminShimmer> createState() => _AdminShimmerState();
+}
+
+class _AdminShimmerState extends State<AdminShimmer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1250),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(color: AdminColors.goldDark),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              style: const TextStyle(color: AdminColors.muted, fontSize: 13),
+    return AnimatedBuilder(
+      animation: _ctrl,
+      child: widget.child,
+      builder: (_, child) {
+        final slide = -1.5 + (_ctrl.value * 3.0);
+        return ShaderMask(
+          blendMode: BlendMode.srcATop,
+          shaderCallback: (bounds) => LinearGradient(
+            begin: Alignment(slide - 0.6, -0.2),
+            end: Alignment(slide + 0.6, 0.2),
+            colors: const [
+              Color(0xFFE7E2D8),
+              Color(0xFFFBF9F4),
+              Color(0xFFE7E2D8),
+            ],
+            stops: const [0.1, 0.5, 0.9],
+          ).createShader(bounds),
+          child: child,
+        );
+      },
+    );
+  }
+}
+
+class AdminSkeletonBox extends StatelessWidget {
+  final double? width;
+  final double height;
+  final double radius;
+
+  const AdminSkeletonBox({
+    super.key,
+    this.width,
+    required this.height,
+    this.radius = 8,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: const Color(0xFFE7E2D8),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+    );
+  }
+}
+
+/// Default shimmer skeleton used across all list screens (Leads, Employees,
+/// Roles, Billing, Inventory, Categories, Items, Teams, Payments, Incentives, Reports).
+class AdminLoadingView extends StatelessWidget {
+  final String message;
+  final int itemCount;
+  const AdminLoadingView({
+    super.key,
+    this.message = 'Loading...',
+    this.itemCount = 6,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AdminShimmer(
+      child: ListView.separated(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+        itemCount: itemCount,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (_, _) => Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const AdminSkeletonBox(width: 40, height: 40, radius: 12),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AdminSkeletonBox(width: 150, height: 14),
+                          SizedBox(height: 7),
+                          AdminSkeletonBox(width: 210, height: 11),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const AdminSkeletonBox(width: 58, height: 22, radius: 8),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Row(
+                  children: [
+                    Expanded(child: AdminSkeletonBox(height: 10)),
+                    SizedBox(width: 10),
+                    Expanded(child: AdminSkeletonBox(height: 10)),
+                    SizedBox(width: 10),
+                    Expanded(child: AdminSkeletonBox(height: 10)),
+                  ],
+                ),
+              ],
             ),
-          ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+/// Home / Dashboard shimmer skeleton matching the hero card + KPI grid + list.
+class AdminDashboardSkeleton extends StatelessWidget {
+  const AdminDashboardSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return AdminShimmer(
+      child: ListView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(14),
+        children: [
+          // Hero summary card placeholder
+          Container(
+            height: 138,
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE7E2D8),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    AdminSkeletonBox(width: 34, height: 34, radius: 10),
+                    SizedBox(width: 10),
+                    AdminSkeletonBox(width: 160, height: 16),
+                  ],
+                ),
+                AdminSkeletonBox(width: 200, height: 28, radius: 10),
+                Row(
+                  children: [
+                    AdminSkeletonBox(width: 90, height: 12),
+                    SizedBox(width: 16),
+                    AdminSkeletonBox(width: 90, height: 12),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // 2x2 KPI grid placeholders
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 1.5,
+            children: List.generate(
+              4,
+              (_) => const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(child: AdminSkeletonBox(height: 11)),
+                          SizedBox(width: 8),
+                          AdminSkeletonBox(width: 30, height: 30, radius: 10),
+                        ],
+                      ),
+                      AdminSkeletonBox(width: 86, height: 22),
+                      AdminSkeletonBox(width: 110, height: 10),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Section header + quick action pills
+          const AdminSkeletonBox(width: 130, height: 15),
+          const SizedBox(height: 10),
+          const Row(
+            children: [
+              Expanded(child: AdminSkeletonBox(height: 44, radius: 12)),
+              SizedBox(width: 10),
+              Expanded(child: AdminSkeletonBox(height: 44, radius: 12)),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Recent items list placeholders
+          const AdminSkeletonBox(width: 150, height: 15),
+          const SizedBox(height: 10),
+          for (var i = 0; i < 3; i++) ...[
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    AdminSkeletonBox(width: 38, height: 38, radius: 10),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AdminSkeletonBox(width: 140, height: 13),
+                          SizedBox(height: 6),
+                          AdminSkeletonBox(width: 190, height: 10),
+                        ],
+                      ),
+                    ),
+                    AdminSkeletonBox(width: 56, height: 18, radius: 6),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ],
       ),
     );
   }

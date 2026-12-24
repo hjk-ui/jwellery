@@ -70,11 +70,18 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       );
       return;
     }
-    setState(() => _moduleIndex = mapped);
+    if (mapped <= 3) {
+      setState(() => _moduleIndex = mapped);
+    } else {
+      final page = _buildScreenForIndex(mapped);
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => page),
+      );
+    }
   }
 
-  Widget _buildActiveScreen() {
-    return switch (_moduleIndex) {
+  Widget _buildScreenForIndex(int index) {
+    return switch (index) {
       0 => AdminDashboardScreen(
           onNavigateModule: _navigate,
           onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
@@ -93,17 +100,19 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     };
   }
 
+  Widget _buildActiveScreen() => _buildScreenForIndex(_moduleIndex);
+
   @override
   Widget build(BuildContext context) {
     final admin = ref.watch(adminAuthProvider).admin;
 
-    // Quick bottom nav maps to top 5 daily admin screens
+    // Quick bottom nav maps to top 4 daily admin screens
     final bottomIndex = switch (_moduleIndex) {
       0 => 0, // Home / Dashboard
       1 => 1, // Leads
       2 => 2, // Billing
       3 => 3, // Reports
-      _ => 4, // Menu
+      _ => 0,
     };
 
     return Scaffold(
@@ -182,8 +191,16 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             ),
                           ),
                           onTap: () {
-                            setState(() => _moduleIndex = idx);
                             Navigator.of(context).pop();
+                            if (idx <= 3) {
+                              setState(() => _moduleIndex = idx);
+                            } else {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => _buildScreenForIndex(idx),
+                                ),
+                              );
+                            }
                           },
                         ),
                   ],
@@ -219,8 +236,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
               _navigate(9); // Billing
             case 3:
               _navigate(12); // Reports
-            case 4:
-              _scaffoldKey.currentState?.openDrawer();
           }
         },
         destinations: const [
@@ -243,10 +258,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
             icon: Icon(Icons.bar_chart_outlined),
             selectedIcon: Icon(Icons.bar_chart_rounded),
             label: 'Reports',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.menu_rounded),
-            label: 'Menu',
           ),
         ],
       ),

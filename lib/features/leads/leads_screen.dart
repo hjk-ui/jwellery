@@ -5,6 +5,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../auth/auth_provider.dart';
 import 'lead_editor_screen.dart';
 
 class LeadModel {
@@ -208,7 +209,7 @@ class LeadsRepository {
       final inserted = await c
           .from('leads')
           .insert({
-            if (custId != null) 'customer_id': custId,
+            'customer_id': ?custId,
             'customer_name': customerName.trim(),
             'customer_phone': phone,
             'requirement': requirement.trim(),
@@ -275,15 +276,19 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
   @override
   Widget build(BuildContext context) {
     final leadsAsync = ref.watch(leadsListProvider);
+    final admin = ref.watch(adminAuthProvider).admin;
+    final canAddLead = admin == null || admin.permissions.canAdd('leads');
     final q = _searchCtrl.text.trim().toLowerCase();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Lead Management')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openLeadForm(context),
-        icon: const Icon(Icons.person_add_alt_1_rounded),
-        label: const Text('New Lead'),
-      ),
+      floatingActionButton: canAddLead
+          ? FloatingActionButton.extended(
+              onPressed: () => _openLeadForm(context),
+              icon: const Icon(Icons.person_add_alt_1_rounded),
+              label: const Text('New Lead'),
+            )
+          : null,
       body: Column(
         children: [
           Padding(
@@ -357,8 +362,8 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                     title: 'No leads found',
                     subtitle:
                         'Capture walk-in enquiries and assign RM, Receptionist, Consultant, Salesman, Helper, Assembler & Team.',
-                    actionLabel: 'Create Lead',
-                    onAction: () => _openLeadForm(context),
+                    actionLabel: canAddLead ? 'Create Lead' : null,
+                    onAction: canAddLead ? () => _openLeadForm(context) : null,
                   );
                 }
 

@@ -17,7 +17,6 @@ import '../items/item_models.dart';
 import '../items/items_repository.dart';
 import '../leads/leads_screen.dart';
 import '../payments/payments_screen.dart';
-import '../teams/teams_screen.dart';
 import '../users/employees_repository.dart';
 import 'bill_line_editor_screen.dart';
 
@@ -237,7 +236,7 @@ class BillingRepository {
         .from('bills')
         .insert({
           'lead_id': leadId,
-          if (custId != null) 'customer_id': custId,
+          'customer_id': ?custId,
           'customer_name': customerName.trim(),
           'customer_phone': phone,
           'rm_id': rmId,
@@ -290,7 +289,13 @@ class BillingRepository {
 
     // Insert bill_items, deduct inventory, generate incentive_transactions
     for (final line in lines) {
-      final incentivePool = line.variant.incentivePerPiece * line.effectiveQty;
+      final isGramItem = line.variant.pricingMode == 'weight' ||
+          line.unit.toLowerCase() == 'gm' ||
+          line.unit.toLowerCase() == 'gr';
+      final incentivePool = (isGramItem && line.weightGrams > 0)
+          ? (line.variant.incentivePerPiece * line.weightGrams) /
+              line.effectiveQty
+          : line.variant.incentivePerPiece * line.effectiveQty;
       final itemRow = await c
           .from('bill_items')
           .insert({
@@ -518,29 +523,29 @@ class BillingAdminScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
+    // When opened from a Lead's "Create Bill" button, go straight to the POS Bill editor.
+    if (initialLead != null) {
+      return Scaffold(
         appBar: AppBar(
-          title: const Text('Quick Billing & Bills'),
-          bottom: const TabBar(
-            indicatorColor: AdminColors.goldDark,
-            labelColor: AdminColors.charcoal,
-            unselectedLabelColor: AdminColors.muted,
-            labelStyle: TextStyle(fontWeight: FontWeight.w700),
-            tabs: [
-              Tab(text: 'Quick Bill'),
-              Tab(text: 'All Bills'),
-            ],
+          title: Text('Create Bill — ${initialLead!.leadNumber}'),
+        ),
+        body: _QuickBillTab(initialLead: initialLead),
+      );
+    }
+
+    // From Billing tab / Drawer: show only All Bills.
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('All Bills'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh Bills',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(billsListProvider),
           ),
-        ),
-        body: TabBarView(
-          children: [
-            _QuickBillTab(initialLead: initialLead),
-            const _BillsListTab(),
-          ],
-        ),
+        ],
       ),
+      body: const _BillsListTab(),
     );
   }
 }
@@ -1305,12 +1310,12 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                 children: [
                   Expanded(
                     flex: 15,
-                    child: Text('ITEM @', style: _tableHdrStyle),
+                    child: Text('ITEM', style: _tableHdrStyle),
                   ),
                   Expanded(
                     flex: 8,
                     child: Text(
-                      'PC',
+                      'QTY',
                       style: _tableHdrStyle,
                       textAlign: TextAlign.center,
                     ),
@@ -1318,7 +1323,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                   Expanded(
                     flex: 11,
                     child: Text(
-                      'TOTAL',
+                      'AMT',
                       style: _tableHdrStyle,
                       textAlign: TextAlign.right,
                     ),
@@ -1326,7 +1331,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                   Expanded(
                     flex: 10,
                     child: Text(
-                      'LESS',
+                      '+/-',
                       style: _tableHdrStyle,
                       textAlign: TextAlign.right,
                     ),
@@ -1360,17 +1365,17 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
               SizedBox(height: 2),
               Row(
                 children: [
-                  Expanded(child: Text('SALESMAN', style: _tableSubHdrStyle)),
+                  Expanded(child: Text('Salesman', style: _tableSubHdrStyle)),
                   Expanded(
                     child: Text(
-                      'HELPER',
+                      'Helper',
                       style: _tableSubHdrStyle,
                       textAlign: TextAlign.center,
                     ),
                   ),
                   Expanded(
                     child: Text(
-                      'ASSEMBLER',
+                      'Assembler',
                       style: _tableSubHdrStyle,
                       textAlign: TextAlign.right,
                     ),
@@ -1407,29 +1412,84 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                   itemBuilder: (_, idx) {
                     final l = _lines[idx];
                     final hsn = l.variant.hsnCode.trim().isNotEmpty
-                        ? ' · HSN ${l.variant.hsnCode}'
+                        ? ' ${l.variant.hsnCode}'
                         : '';
+                    final unitUpper = l.unit.trim().isEmpty
+                        ? 'PC'
+                        : l.unit.toUpperCase();
+                    final isGram = l.variant.pricingMode == 'weight' ||
+                        unitUpper == 'GM' ||
+                        unitUpper == 'GR';
+
+                    // Build inline formula title exactly like the invoice preview
+                    final formulaBuf = StringBuffer(
+                      '${l.variant.itemName.toUpperCase()} @ ${_fmtNum(l.effectiveRate)}',
+                    );
+                    if (isGram && l.weightGrams > 0) {
+                      if (l.va1Percent > 0) {
+                        formulaBuf.write(
+                          '+VA ${_fmtNum(l.va1Percent)}%=${_fmtNum(l.itemAt)}',
+                        );
+                      }
+                      final gramGross = l.itemAt * l.weightGrams;
+                      formulaBuf.write(
+                        ' X ${_fmtNum(l.weightGrams)} gr =${_fmtNum(gramGross)}',
+                      );
+                      if (l.va2Percent > 0) {
+                        formulaBuf.write(
+                          '+VA${_fmtNum(l.va2Amt)}=${_fmtNum(gramGross + l.va2Amt)}',
+                        );
+                      }
+                      final pp = (gramGross + l.va2Amt) / l.effectiveQty;
+                      formulaBuf.write(
+                        ' / ${_fmtNum(l.effectiveQty)}pc =${_fmtNum(pp)} pp',
+                      );
+                    } else {
+                      if (l.less1Percent > 0) {
+                        formulaBuf.write(
+                          '-${_fmtNum(l.less1Percent)}%=${_fmtNum(l.afterLess1)}',
+                        );
+                      }
+                      if (l.less2Percent > 0) {
+                        formulaBuf.write(
+                          '-${_fmtNum(l.less2Percent)}%=${_fmtNum(l.afterLess2)}',
+                        );
+                      }
+                      if (l.va1Percent > 0) {
+                        formulaBuf.write(
+                          '+VA ${_fmtNum(l.va1Percent)}%=${_fmtNum(l.itemAt)}',
+                        );
+                      }
+                    }
+
+                    final netDelta = l.taxableValue - l.totalBeforeLess;
+                    final deltaText = netDelta >= 0
+                        ? '+${netDelta.toStringAsFixed(0)}'
+                        : '-${netDelta.abs().toStringAsFixed(0)}';
+
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${l.variant.categoryName.toUpperCase()}$hsn · GST ${_fmtNum(l.variant.gstPercent)}%',
+                          'CATEGORY : ${l.variant.categoryName.toUpperCase()}$hsn  GST ${_fmtNum(l.variant.gstPercent)}%',
                           style: const TextStyle(
                             fontSize: 9.5,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                             color: AdminColors.muted,
                           ),
                         ),
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Expanded(
                               child: Text(
-                                '${idx + 1}> ${l.variant.itemName.toUpperCase()}',
+                                formulaBuf.toString(),
                                 style: const TextStyle(
-                                  fontSize: 13,
+                                  fontSize: 12.5,
                                   fontWeight: FontWeight.w800,
                                   color: AdminColors.charcoal,
                                 ),
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -1466,27 +1526,41 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                             ),
                           ],
                         ),
+                        if (l.note.trim().isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Text(
+                              'Notes: ${l.note.trim()}',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontStyle: FontStyle.italic,
+                                color: AdminColors.muted,
+                              ),
+                            ),
+                          ),
                         Row(
                           children: [
                             Expanded(
                               flex: 15,
                               child: Text(
-                                _fmtNum(l.effectiveRate),
+                                l.effectiveRate.toStringAsFixed(2),
                                 style: _tableValStyle,
                               ),
                             ),
                             Expanded(
                               flex: 8,
                               child: Text(
-                                'x ${_fmtNum(l.effectiveQty)}',
-                                style: _tableValStyle,
+                                'X ${_fmtNum(l.effectiveQty)} $unitUpper',
+                                style: _tableValStyle.copyWith(fontSize: 10.5),
                                 textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             Expanded(
                               flex: 11,
                               child: Text(
-                                '=${_fmtNum(l.totalBeforeLess)}',
+                                '=${l.totalBeforeLess.toStringAsFixed(0)}',
                                 style: _tableValStyle,
                                 textAlign: TextAlign.right,
                               ),
@@ -1494,8 +1568,14 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                             Expanded(
                               flex: 10,
                               child: Text(
-                                '-${_fmtNum(l.lessTotal)}',
-                                style: _tableValStyle,
+                                deltaText,
+                                style: _tableValStyle.copyWith(
+                                  color: netDelta < 0
+                                      ? AdminColors.danger
+                                      : (netDelta > 0
+                                          ? AdminColors.success
+                                          : AdminColors.muted),
+                                ),
                                 textAlign: TextAlign.right,
                               ),
                             ),
@@ -1961,6 +2041,10 @@ class _BillsListTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final billsAsync = ref.watch(billsListProvider);
+    final leads = ref.watch(leadsListProvider).value ?? [];
+    final leadNumById = {
+      for (final l in leads) l.id: l.leadNumber,
+    };
 
     return billsAsync.when(
       loading: () => const AdminLoadingView(),
@@ -1973,11 +2057,14 @@ class _BillsListTab extends ConsumerWidget {
           return const AdminEmptyView(
             icon: Icons.receipt_long_outlined,
             title: 'No bills yet',
-            subtitle: 'Create a bill from the Quick Bill tab.',
+            subtitle: 'Open a Lead and tap Create Bill to generate a bill.',
           );
         }
         return RefreshIndicator(
-          onRefresh: () async => ref.invalidate(billsListProvider),
+          onRefresh: () async {
+            ref.invalidate(billsListProvider);
+            ref.invalidate(leadsListProvider);
+          },
           child: ListView.separated(
             padding: const EdgeInsets.all(14),
             itemCount: bills.length,
@@ -1987,6 +2074,17 @@ class _BillsListTab extends ConsumerWidget {
               final items = List<Map<String, dynamic>>.from(
                 b['bill_items'] as List? ?? const [],
               );
+              final leadId = b['lead_id'] as String?;
+              final leadNumber = leadId != null ? leadNumById[leadId] : null;
+              final itemNames = items
+                  .map((it) => (it['item_name'] as String? ?? '').trim())
+                  .where((s) => s.isNotEmpty)
+                  .toSet()
+                  .join(', ');
+              final customerName = (b['customer_name'] as String? ?? '').trim();
+              final showCustomer = customerName.isNotEmpty &&
+                  customerName.toLowerCase() != 'walk-in';
+
               final subtotal = (b['subtotal'] as num?)?.toDouble() ?? 0;
               final totalLess = (b['total_discount'] as num?)?.toDouble() ?? 0;
               final totalVa =
@@ -2003,18 +2101,42 @@ class _BillsListTab extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // 1. Lead # (or Bill # if walk-in) + Status + PDF
                       Row(
                         children: [
-                          Expanded(
-                            child: Text(
-                              '${b['bill_number']} • ${b['customer_name']}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AdminColors.goldSoft,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: AdminColors.gold.withValues(alpha: 0.55),
                               ),
-                              overflow: TextOverflow.ellipsis,
+                            ),
+                            child: Text(
+                              leadNumber ?? '${b['bill_number'] ?? 'Bill'}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: AdminColors.goldDark,
+                              ),
                             ),
                           ),
+                          if (leadNumber != null) ...[
+                            const SizedBox(width: 6),
+                            Text(
+                              '${b['bill_number'] ?? ''}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AdminColors.muted,
+                              ),
+                            ),
+                          ],
+                          const Spacer(),
                           AdminStatusBadge.payment(
                             b['payment_status'] as String? ?? 'unpaid',
                           ),
@@ -2032,6 +2154,36 @@ class _BillsListTab extends ConsumerWidget {
                           ),
                         ],
                       ),
+
+                      // 2. Item name(s)
+                      if (itemNames.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          itemNames,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: AdminColors.charcoal,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+
+                      // 3. Customer name (only if exists)
+                      if (showCustomer) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          customerName,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AdminColors.muted,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 6,
@@ -2196,36 +2348,6 @@ class _LeadMetaCol extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Row extends StatelessWidget {
-  final String label;
-  final String value;
-  final bool bold;
-  const _Row(this.label, this.value, {this.bold = false});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2.5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label,
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
-                color: bold ? AdminColors.charcoal : AdminColors.muted,
-              )),
-          Text(value,
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
-                fontSize: bold ? 16 : 13.5,
-                color: bold ? AdminColors.goldDark : AdminColors.charcoal,
-              )),
         ],
       ),
     );

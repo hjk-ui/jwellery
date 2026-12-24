@@ -5,6 +5,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../auth/auth_provider.dart';
 import '../items/items_repository.dart';
 
 class IncentivesRepository {
@@ -117,13 +118,17 @@ class _RulesTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(incentiveSettingsProvider);
+    final admin = ref.watch(adminAuthProvider).admin;
+    final canAddRule = admin == null || admin.permissions.canAdd('incentive');
 
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showRuleDialog(context, ref),
-        icon: const Icon(Icons.add),
-        label: const Text('Add Rule'),
-      ),
+      floatingActionButton: canAddRule
+          ? FloatingActionButton.extended(
+              onPressed: () => _showRuleDialog(context, ref),
+              icon: const Icon(Icons.add),
+              label: const Text('Add Rule'),
+            )
+          : null,
       body: async.when(
         loading: () => const AdminLoadingView(),
         error: (e, _) => AdminErrorView(
@@ -348,6 +353,11 @@ class _TransactionsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(incentiveTxListProvider);
+    final admin = ref.watch(adminAuthProvider).admin;
+    final selfOnly = admin != null &&
+        !admin.isAdmin &&
+        !admin.permissions.incentiveAll &&
+        admin.permissions.incentiveSelfOnly;
 
     return async.when(
       loading: () => const AdminLoadingView(),
@@ -355,7 +365,12 @@ class _TransactionsTab extends ConsumerWidget {
         error: e.toString(),
         onRetry: () => ref.invalidate(incentiveTxListProvider),
       ),
-      data: (rows) {
+      data: (allRows) {
+        final rows = selfOnly
+            ? allRows
+                .where((r) => r['employee_id'] == admin.employeeId)
+                .toList()
+            : allRows;
         if (rows.isEmpty) {
           return const AdminEmptyView(
             icon: Icons.workspace_premium_outlined,
@@ -439,11 +454,21 @@ class _SummaryTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(incentiveTxListProvider);
+    final admin = ref.watch(adminAuthProvider).admin;
+    final selfOnly = admin != null &&
+        !admin.isAdmin &&
+        !admin.permissions.incentiveAll &&
+        admin.permissions.incentiveSelfOnly;
 
     return async.when(
       loading: () => const AdminLoadingView(),
       error: (e, _) => AdminErrorView(error: e.toString()),
-      data: (rows) {
+      data: (allRows) {
+        final rows = selfOnly
+            ? allRows
+                .where((r) => r['employee_id'] == admin.employeeId)
+                .toList()
+            : allRows;
         final byEmp = <String, ({double pending, double paid})>{};
         final byTeam = <String, double>{};
         for (final r in rows) {

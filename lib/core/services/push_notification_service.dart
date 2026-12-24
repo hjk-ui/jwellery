@@ -1,0 +1,125 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
+
+import 'supabase_service.dart';
+
+/// Handles background FCM messages when the app is terminated or in background.
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  await Firebase.initializeApp();
+  debugPrint('FCM background message: ${message.messageId} — ${message.notification?.title}');
+}
+
+/// Complete Firebase Cloud Messaging (FCM) push notification service.
+///
+/// Setup steps before calling `PushNotificationService.initialize()`:
+/// 1. Run `flutter pub add firebase_core firebase_messaging`
+/// 2. Run `dart pub global activate flutterfire_cli && flutterfire configure`
+///    (or manually add `android/app/google-services.json` and
+///    `ios/Runner/GoogleService-Info.plist`)
+/// 3. Run `supabase/push_notifications_migration.sql` in Supabase SQL Editor.
+class PushNotificationService {
+  PushNotificationService._();
+
+  static final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+  static bool _initialized = false;
+  static String? _fcmToken;
+
+  static String? get fcmToken => _fcmToken;
+
+  static Future<void> initialize({
+    void Function(RemoteMessage message)? onForegroundMessage,
+    void Function(RemoteMessage message)? onNotificationTap,
+  }) async {
+    if (_initialized) return;
+
+    await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+
+    // Request notification permission (Android 13+ & iOS)
+    final settings = await _messaging.requestPermission(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+    debugPrint('FCM permission status: ${settings.authorizationStatus}');
+
+    // iOS foreground display options
+    await _messaging.setForegroundNotificationPresentationOptions(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+
+    // Fetch current FCM device token
+    _fcmToken = await _messaging.getToken();
+    debugPrint('========================================');
+    debugPrint('FCM TOKEN: $_fcmToken');
+    debugPrint('========================================');
+    if (_fcmToken != null) {
+      await saveTokenToSupabase(_fcmToken!);
+    }
+
+    // Keep token synced whenever Firebase refreshes it
+    _messaging.onTokenRefresh.listen((newToken) async {
+      _fcmToken = newToken;
+      debugPrint('========================================');
+      debugPrint('FCM TOKEN REFRESHED: $newToken');
+      debugPrint('========================================');
+      await saveTokenToSupabase(newToken);
+    });
+
+    // Foreground messages
+    FirebaseMessaging.onMessage.listen((message) {
+      debugPrint(
+        'FCM foreground: ${message.notification?.title} — ${message.notification?.body}',
+      );
+      onForegroundMessage?.call(message);
+    });
+
+    // App opened by tapping a notification from background
+    FirebaseMessaging.onMessageOpenedApp.listen((message) {
+      onNotificationTap?.call(message);
+    });
+
+    // App opened by tapping a notification from terminated state
+    final initialMessage = await _messaging.getInitialMessage();
+    if (initialMessage != null) {
+      onNotificationTap?.call(initialMessage);
+    }
+
+    _initialized = true;
+  }
+
+  /// Stores the device's FCM token in Supabase for the currently signed-in
+  /// Admin or Staff member.
+  static Future<void> saveTokenToSupabase(String token) async {
+    try {
+      if (!SupabaseService.isReady) return;
+      final user = SupabaseService.client.auth.currentUser;
+      if (user == null) return;
+
+      await SupabaseService.client
+          .from('admin_users')
+          .update({'fcm_token': token}).eq('auth_user_id', user.id);
+
+      await SupabaseService.client
+          .from('employees')
+          .update({'fcm_token': token}).eq('auth_user_id', user.id);
+    } catch (e) {
+      debugPrint('Failed to save FCM token to Supabase: $e');
+    }
+  }
+
+  static Future<void> subscribeToAdminAlerts() async {
+    await _messaging.subscribeToTopic('admin_alerts');
+  }
+
+  static Future<void> subscribeToRole(String roleCode) async {
+    final topic = roleCode.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '_');
+    if (topic.isNotEmpty) {
+      await _messaging.subscribeToTopic('role_$topic');
+    }
+  }
+}

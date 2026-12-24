@@ -2,14 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/constants/app_constants.dart';
+import 'core/services/push_notification_service.dart';
 import 'core/theme/admin_theme.dart';
 import 'core/widgets/admin_widgets.dart';
 import 'features/auth/admin_login_screen.dart';
 import 'features/auth/auth_provider.dart';
 import 'shared/admin_shell.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await PushNotificationService.initialize();
+  } catch (e) {
+    debugPrint('PushNotificationService init error: $e');
+  }
   runApp(const ProviderScope(child: SubhashJewellersAdminApp()));
 }
 

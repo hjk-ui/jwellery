@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../auth/auth_provider.dart';
 import 'role_editor_screen.dart';
 import 'role_model.dart';
 import 'roles_repository.dart';
@@ -84,6 +87,10 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
   @override
   Widget build(BuildContext context) {
     final rolesAsync = ref.watch(rolesListProvider);
+    final admin = ref.watch(adminAuthProvider).admin;
+    final canAdd = admin == null || admin.permissions.canAdd('roles');
+    final canEdit = admin == null || admin.permissions.canEdit('roles');
+    final canDelete = admin == null || admin.permissions.canDelete('roles');
     final isZoomed = (_scale - 1.0).abs() > 0.03;
 
     return Scaffold(
@@ -91,7 +98,13 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
         title: const Text('Role Management'),
         actions: [
           IconButton(
-            tooltip: 'Delete All Roles',
+            tooltip: 'Refresh Roles',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(rolesListProvider),
+          ),
+          if (canDelete)
+            IconButton(
+              tooltip: 'Delete All Roles',
             icon: const Icon(
               Icons.delete_sweep_outlined,
               color: AdminColors.danger,
@@ -139,13 +152,15 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const RoleEditorScreen()),
-        ),
-        icon: const Icon(Icons.add),
-        label: const Text('Add Role'),
-      ),
+      floatingActionButton: canAdd
+          ? FloatingActionButton.extended(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RoleEditorScreen()),
+              ),
+              icon: const Icon(Icons.add),
+              label: const Text('Add Role'),
+            )
+          : null,
       body: rolesAsync.when(
         loading: () => const AdminLoadingView(),
         error: (e, _) => AdminErrorView(
@@ -158,10 +173,14 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
               icon: Icons.admin_panel_settings_outlined,
               title: 'No roles configured',
               subtitle: 'Add roles like Salesman, Consultant, Helper, Cashier.',
-              actionLabel: 'Add Role',
-              onAction: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const RoleEditorScreen()),
-              ),
+              actionLabel: canAdd ? 'Add Role' : null,
+              onAction: canAdd
+                  ? () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const RoleEditorScreen(),
+                        ),
+                      )
+                  : null,
             );
           }
 
@@ -211,11 +230,15 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                       ),
                     ),
                     Expanded(
-                      child: ReorderableListView.builder(
-                        physics: _isPinching
-                            ? const NeverScrollableScrollPhysics()
-                            : null,
-                        padding: EdgeInsets.fromLTRB(14, 8, 14, 90),
+                      child: RefreshIndicator(
+                        color: AdminColors.goldDark,
+                        onRefresh: () async =>
+                            ref.invalidate(rolesListProvider),
+                        child: ReorderableListView.builder(
+                          physics: _isPinching
+                              ? const NeverScrollableScrollPhysics()
+                              : const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 90),
                         buildDefaultDragHandles: false,
                         itemCount: roles.length,
                         onReorderStart: (_) => HapticFeedback.mediumImpact(),
@@ -368,7 +391,9 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                                 ),
                                               ),
                                               Text(
-                                                r.description,
+                                                _formatRoleSummary(
+                                                  r.description,
+                                                ),
                                                 style: TextStyle(
                                                   fontSize: subSize,
                                                   color: AdminColors.muted,
@@ -422,27 +447,30 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                           }
                                         },
                                         itemBuilder: (_) => [
-                                          const PopupMenuItem(
-                                            value: 'edit',
-                                            child: Text('Edit & Permissions'),
-                                          ),
-                                          PopupMenuItem(
-                                            value: 'toggle',
-                                            child: Text(
-                                              r.isActive
-                                                  ? 'Deactivate'
-                                                  : 'Activate',
+                                          if (canEdit)
+                                            const PopupMenuItem(
+                                              value: 'edit',
+                                              child: Text('Edit & Permissions'),
                                             ),
-                                          ),
-                                          const PopupMenuItem(
-                                            value: 'delete',
-                                            child: Text(
-                                              'Delete',
-                                              style: TextStyle(
-                                                color: AdminColors.danger,
+                                          if (canEdit)
+                                            PopupMenuItem(
+                                              value: 'toggle',
+                                              child: Text(
+                                                r.isActive
+                                                    ? 'Deactivate'
+                                                    : 'Activate',
                                               ),
                                             ),
-                                          ),
+                                          if (canDelete)
+                                            const PopupMenuItem(
+                                              value: 'delete',
+                                              child: Text(
+                                                'Delete',
+                                                style: TextStyle(
+                                                  color: AdminColors.danger,
+                                                ),
+                                              ),
+                                            ),
                                         ],
                                       ),
                                     ],
@@ -452,6 +480,7 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                             ),
                           );
                         },
+                        ),
                       ),
                     ),
                   ],
@@ -677,5 +706,32 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
         ),
       ),
     );
+  }
+}
+
+String _formatRoleSummary(String raw) {
+  if (raw.trim().isEmpty) return '';
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) return raw;
+    final enabled = <String>[];
+    final m = decoded['matrix'];
+    if (m is Map<String, dynamic>) {
+      for (final entry in m.entries) {
+        if (entry.value is Map<String, dynamic>) {
+          final anyTrue = (entry.value as Map<String, dynamic>).values.any(
+            (v) => v == true,
+          );
+          if (anyTrue) {
+            enabled.add(entry.key.replaceAll('_', ' ').toUpperCase());
+          }
+        }
+      }
+    }
+    if (decoded['notification_view'] == true) enabled.add('NOTIFICATION');
+    if (decoded['reports_view'] == true) enabled.add('REPORTS');
+    return enabled.isEmpty ? 'No permissions granted yet' : enabled.join(' · ');
+  } catch (_) {
+    return raw;
   }
 }

@@ -175,6 +175,38 @@ class AdminTheme {
         thickness: 1,
         space: 1,
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: const Color(0xFFFCFAF4),
+        surfaceTintColor: Colors.transparent,
+        elevation: 10,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: AdminColors.gold.withValues(alpha: 0.45),
+            width: 1.2,
+          ),
+        ),
+        titleTextStyle: const TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          color: AdminColors.charcoal,
+        ),
+        contentTextStyle: const TextStyle(
+          fontSize: 13.5,
+          color: AdminColors.charcoalSoft,
+          height: 1.4,
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Color(0xFFFCFAF4),
+        surfaceTintColor: Colors.transparent,
+        elevation: 12,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: AdminColors.charcoal,

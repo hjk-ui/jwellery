@@ -388,7 +388,9 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                               onPressed: () {
                                 Navigator.of(context).push(
                                   MaterialPageRoute(
-                                    builder: (_) => const EmployeeFormScreen(),
+                                    builder: (_) => const EmployeeFormScreen(
+                                      isSelfSignup: true,
+                                    ),
                                   ),
                                 );
                               },
