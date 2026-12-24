@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.vishal.jewelllary"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
