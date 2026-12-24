@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
+import '../auth/auth_models.dart';
+import '../notifications/notifications_screen.dart';
 import 'role_model.dart';
 import 'roles_screen.dart';
 
@@ -132,6 +134,76 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
         : slug;
   }
 
+  String _describeChanges(RolePermissions prev) {
+    final changes = <String>[];
+    for (final mod in _matrix.keys) {
+      final added = <String>[];
+      final removed = <String>[];
+      for (final col in _cols) {
+        final before = prev.can(mod, col);
+        final after = _matrix[mod]?[col] ?? false;
+        if (!before && after) added.add(col.toUpperCase());
+        if (before && !after) removed.add(col.toUpperCase());
+      }
+      final label = mod.toUpperCase().replaceAll('_', ' ');
+      if (added.isNotEmpty) changes.add('$label: +${added.join(", ")}');
+      if (removed.isNotEmpty) changes.add('$label: -${removed.join(", ")}');
+    }
+    if (prev.notificationView != _notificationView) {
+      changes.add(
+        'NOTIFICATION: ${_notificationView ? "VIEW ON" : "VIEW OFF"}',
+      );
+    }
+    if (prev.reportsView != _reportsView) {
+      changes.add('REPORTS: ${_reportsView ? "VIEW ON" : "VIEW OFF"}');
+    }
+    if (changes.isEmpty) return 'Permissions updated for your Access Type.';
+    return changes.take(4).join(' • ');
+  }
+
+  Future<void> _notifyRoleUsers({
+    required String roleId,
+    required String roleName,
+    required String roleCode,
+    required String summary,
+  }) async {
+    try {
+      final rows = await SupabaseService.client
+          .from('employees')
+          .select('auth_user_id')
+          .eq('role_id', roleId)
+          .eq('is_active', true);
+
+      final authIds = List<Map<String, dynamic>>.from(rows as List)
+          .map((r) => r['auth_user_id'] as String?)
+          .whereType<String>()
+          .toSet()
+          .toList();
+
+      final repo = ref.read(notificationsRepositoryProvider);
+      if (authIds.isEmpty) {
+        await repo.createNotification(
+          title: '$roleName Permissions Updated',
+          body: summary,
+          eventType: 'role',
+          targetRole: roleCode,
+        );
+      } else {
+        for (final uid in authIds) {
+          await repo.createNotification(
+            title: '$roleName Permissions Updated',
+            body: summary,
+            eventType: 'role',
+            targetRole: roleCode,
+            targetUserId: uid,
+          );
+        }
+      }
+    } catch (_) {
+      // Non-blocking
+    }
+  }
+
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
@@ -151,6 +223,11 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
       'notification_view': _notificationView,
     });
 
+    final prevPerms = widget.existing != null
+        ? RolePermissions.fromRoleDescription(widget.existing!.description)
+        : null;
+    final roleCode = widget.existing?.code ?? _slugCode(name);
+
     setState(() => _saving = true);
     try {
       await ref
@@ -160,12 +237,20 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
             role: RoleModel(
               id: widget.existing?.id ?? '',
               name: name,
-              code: widget.existing?.code ?? _slugCode(name),
+              code: roleCode,
               accessType: widget.existing?.accessType ?? 'staff',
               description: payloadJson,
               isActive: _isActive,
             ),
           );
+      if (widget.existing != null && prevPerms != null) {
+        await _notifyRoleUsers(
+          roleId: widget.existing!.id,
+          roleName: name,
+          roleCode: roleCode,
+          summary: _describeChanges(prevPerms),
+        );
+      }
       ref.invalidate(rolesListProvider);
       if (mounted) {
         ScaffoldMessenger.of(

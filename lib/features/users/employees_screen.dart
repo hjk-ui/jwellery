@@ -4,13 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import '../roles/roles_screen.dart';
 import 'employee_form_screen.dart';
 import 'employees_repository.dart';
 
 class EmployeesScreen extends ConsumerStatefulWidget {
-  const EmployeesScreen({super.key});
+  final String? breadcrumb;
+  const EmployeesScreen({super.key, this.breadcrumb});
 
   @override
   ConsumerState<EmployeesScreen> createState() => _EmployeesScreenState();
@@ -110,7 +112,25 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
     final q = _searchCtrl.text.trim().toLowerCase();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Employees')),
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Employees'),
+            if (widget.breadcrumb != null)
+              Text(
+                widget.breadcrumb!,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AdminColors.goldDark,
+                ),
+              ),
+          ],
+        ),
+        actions: const [AdminDrawerMenuButton()],
+      ),
       floatingActionButton: canAdd
           ? FloatingActionButton.extended(
               onPressed: () => Navigator.of(context).push(

@@ -5,6 +5,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../items/items_repository.dart';
 
 class InventoryRepository {
@@ -65,7 +66,8 @@ final inventoryTxProvider = FutureProvider<List<Map<String, dynamic>>>((ref) {
 });
 
 class InventoryAdminScreen extends ConsumerStatefulWidget {
-  const InventoryAdminScreen({super.key});
+  final String? breadcrumb;
+  const InventoryAdminScreen({super.key, this.breadcrumb});
 
   @override
   ConsumerState<InventoryAdminScreen> createState() =>
@@ -91,8 +93,24 @@ class _InventoryAdminScreenState extends ConsumerState<InventoryAdminScreen> {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
+        drawer: const AdminDrawer(),
         appBar: AppBar(
-          title: const Text('Inventory Management'),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Inventory Management'),
+              if (widget.breadcrumb != null)
+                Text(
+                  widget.breadcrumb!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AdminColors.goldDark,
+                  ),
+                ),
+            ],
+          ),
+          actions: const [AdminDrawerMenuButton()],
           bottom: const TabBar(
             indicatorColor: AdminColors.goldDark,
             labelColor: AdminColors.charcoal,

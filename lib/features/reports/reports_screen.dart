@@ -10,6 +10,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 
 enum AdminReportKind {
   dailySales('Daily Sales'),
@@ -337,6 +338,7 @@ class _ReportsAdminScreenState extends ConsumerState<ReportsAdminScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const AdminDrawerMenuButton(),
         title: const Text('Reports & Exports'),
         actions: [
           IconButton(

@@ -116,6 +116,53 @@ class ItemsRepository {
       }, onConflict: 'variant_id');
     }
   }
+
+  Future<bool> isVariantUsedInBill(String variantId) async {
+    final rows = await SupabaseService.client
+        .from('bill_items')
+        .select('id')
+        .eq('variant_id', variantId)
+        .limit(1);
+    return (rows as List).isNotEmpty;
+  }
+
+  Future<bool> isItemUsedInBill(String itemId) async {
+    final rows = await SupabaseService.client
+        .from('bill_items')
+        .select('id')
+        .eq('item_id', itemId)
+        .limit(1);
+    return (rows as List).isNotEmpty;
+  }
+
+  Future<bool> isCategoryUsedInBill(String categoryId) async {
+    final rows = await SupabaseService.client
+        .from('bill_items')
+        .select('id')
+        .eq('category_id', categoryId)
+        .limit(1);
+    return (rows as List).isNotEmpty;
+  }
+
+  Future<void> deleteVariant(String id) async {
+    final c = SupabaseService.client;
+    await c.from('inventory_transactions').delete().eq('variant_id', id);
+    await c.from('inventory').delete().eq('variant_id', id);
+    await c.from('item_variants').delete().eq('id', id);
+  }
+
+  Future<void> deleteItem(String id) async {
+    final c = SupabaseService.client;
+    final vars =
+        await c.from('item_variants').select('id').eq('item_id', id);
+    for (final v in (vars as List)) {
+      final vid = v['id'] as String;
+      await c.from('inventory_transactions').delete().eq('variant_id', vid);
+      await c.from('inventory').delete().eq('variant_id', vid);
+    }
+    await c.from('item_variants').delete().eq('item_id', id);
+    await c.from('items').delete().eq('id', id);
+  }
 }
 
 final itemsRepositoryProvider = Provider<ItemsRepository>(

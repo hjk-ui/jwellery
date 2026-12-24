@@ -9,6 +9,7 @@ class RolePermissions {
   final bool incentiveSelfOnly;
   final bool incentiveAll;
   final bool notificationView;
+  final String rawSignature;
 
   const RolePermissions({
     this.isFullAdmin = false,
@@ -19,6 +20,7 @@ class RolePermissions {
     this.incentiveSelfOnly = false,
     this.incentiveAll = false,
     this.notificationView = false,
+    this.rawSignature = '',
   });
 
   factory RolePermissions.full() => const RolePermissions(
@@ -27,6 +29,7 @@ class RolePermissions {
         salesAll: true,
         incentiveAll: true,
         notificationView: true,
+        rawSignature: '__FULL_ADMIN__',
       );
 
   factory RolePermissions.fromRoleDescription(String? raw) {
@@ -59,6 +62,7 @@ class RolePermissions {
         incentiveSelfOnly: decoded['incentive_self_only'] == true,
         incentiveAll: decoded['incentive_all'] == true,
         notificationView: decoded['notification_view'] == true,
+        rawSignature: raw.trim(),
       );
     } catch (_) {
       return const RolePermissions();

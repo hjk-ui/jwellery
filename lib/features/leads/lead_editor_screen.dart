@@ -8,6 +8,7 @@ import '../../core/utils/responsive.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../auth/auth_provider.dart';
 import '../billing/billing_admin_screen.dart';
 import '../items/items_repository.dart';
 import '../teams/teams_screen.dart';
@@ -157,6 +158,24 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
   }
 
   Future<void> _save() async {
+    final admin = ref.read(adminAuthProvider).admin;
+    final canSave = admin == null ||
+        admin.isAdmin ||
+        (_isEdit
+            ? admin.permissions.canEdit('leads')
+            : admin.permissions.canAdd('leads'));
+    if (!canSave) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _isEdit
+                ? 'View only: you do not have Leads Edit permission.'
+                : 'You do not have Leads Add permission.',
+          ),
+        ),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
@@ -205,8 +224,75 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     }
   }
 
+  Future<void> _deleteCurrentLead() async {
+    final lead = widget.existing;
+    if (lead == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Lead'),
+        content: Text(
+          'Delete ${lead.leadNumber}'
+          '${lead.customerName.trim().isNotEmpty ? " (${lead.customerName})" : ""}? '
+          'This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await ref.read(leadsRepositoryProvider).deleteLead(lead.id);
+      ref.invalidate(leadsListProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${lead.leadNumber} deleted')),
+        );
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(SupabaseService.readableError(e))),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final admin = ref.watch(adminAuthProvider).admin;
+    final canSave = admin == null ||
+        admin.isAdmin ||
+        (_isEdit
+            ? admin.permissions.canEdit('leads')
+            : admin.permissions.canAdd('leads'));
+    final canDeleteLead = _isEdit &&
+        (admin == null ||
+            admin.isAdmin ||
+            admin.permissions.canDelete('leads'));
+    final canCreateBill = admin == null ||
+        admin.isAdmin ||
+        admin.permissions.canAdd('billing');
+    final canEditBill = admin == null ||
+        admin.isAdmin ||
+        admin.permissions.canEdit('billing');
+    final existingLeadBill = _isEdit
+        ? (ref.watch(billsListProvider).value ?? const [])
+            .where((b) => b['lead_id'] == widget.existing!.id)
+            .firstOrNull
+        : null;
+    final showBillBtn =
+        existingLeadBill != null ? canEditBill : canCreateBill;
     final employees = ref.watch(employeesListProvider).value ?? [];
     final teams = ref.watch(teamsListProvider).value ?? [];
     final suggestions = _allSuggestions();
@@ -317,8 +403,17 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
         actions: [
           if (_isEdit)
             Padding(
-              padding: const EdgeInsets.only(right: 12),
+              padding: EdgeInsets.only(right: canDeleteLead ? 4 : 12),
               child: Center(child: AdminStatusBadge.lead(_status)),
+            ),
+          if (canDeleteLead)
+            IconButton(
+              tooltip: 'Delete Lead',
+              icon: const Icon(
+                Icons.delete_outline_rounded,
+                color: AdminColors.danger,
+              ),
+              onPressed: _deleteCurrentLead,
             ),
         ],
       ),
@@ -334,6 +429,39 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               20,
             ),
           children: [
+            if (_isEdit && !canSave)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AdminColors.surfaceAlt,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AdminColors.border),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.visibility_outlined,
+                      size: 16,
+                      color: AdminColors.muted,
+                    ),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'View only — you do not have Edit permission for Leads.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AdminColors.muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (_isEdit) ...[
               Container(
                 margin: const EdgeInsets.only(bottom: 8),
@@ -372,6 +500,11 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
             ],
 
             // 1. Customer Requirement (AT TOP) with Searchable Dropdown & Payal Suggestions
+            AbsorbPointer(
+              absorbing: !canSave,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(10),
@@ -725,7 +858,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     TextFormField(
                       controller: _nameCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'Customer Name *',
+                        labelText: 'Customer Name (Optional)',
                         isDense: true,
                         contentPadding: EdgeInsets.symmetric(
                           horizontal: 10,
@@ -733,8 +866,6 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         ),
                         prefixIcon: Icon(Icons.person_outline_rounded, size: 19),
                       ),
-                      validator: (v) =>
-                          AppValidators.requiredField(v, 'Customer name'),
                     ),
                     const SizedBox(height: 6),
                     TextFormField(
@@ -745,7 +876,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         LengthLimitingTextInputFormatter(10),
                       ],
                       decoration: const InputDecoration(
-                        labelText: 'Customer Phone *',
+                        labelText: 'Customer Phone (Optional)',
                         hintText: '10-digit mobile number',
                         isDense: true,
                         contentPadding: EdgeInsets.symmetric(
@@ -754,7 +885,10 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         ),
                         prefixIcon: Icon(Icons.phone_outlined, size: 19),
                       ),
-                      validator: AppValidators.phone,
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) return null;
+                        return AppValidators.phone(v);
+                      },
                     ),
                   ],
                 ),
@@ -931,6 +1065,9 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     ),
                   ],
                 ),
+              ),
+            ),
+                ],
               ),
             ),
 
@@ -1253,44 +1390,55 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
             ],
 
             const SizedBox(height: 12),
-            if (_isEdit)
+            if (_isEdit && (showBillBtn || canSave))
               Row(
                 children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 46,
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => BillingAdminScreen(
-                                initialLead: widget.existing,
+                  if (showBillBtn)
+                    Expanded(
+                      child: SizedBox(
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => BillingAdminScreen(
+                                  initialLead: widget.existing,
+                                  existingBill: existingLeadBill,
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.receipt_long_outlined),
-                        label: const Text('Create Bill'),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: SizedBox(
-                      height: 46,
-                      child: FilledButton.icon(
-                        onPressed: _saving ? null : _save,
-                        icon: const Icon(Icons.check_circle_outline_rounded),
-                        label: Text(
-                          _saving ? 'Saving...' : 'Save Lead Changes',
-                          overflow: TextOverflow.ellipsis,
+                            );
+                          },
+                          icon: Icon(
+                            existingLeadBill != null
+                                ? Icons.edit_document
+                                : Icons.receipt_long_outlined,
+                          ),
+                          label: Text(
+                            existingLeadBill != null
+                                ? 'Update Bill'
+                                : 'Create Bill',
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  if (showBillBtn && canSave) const SizedBox(width: 8),
+                  if (canSave)
+                    Expanded(
+                      child: SizedBox(
+                        height: 46,
+                        child: FilledButton.icon(
+                          onPressed: _saving ? null : _save,
+                          icon: const Icon(Icons.check_circle_outline_rounded),
+                          label: Text(
+                            _saving ? 'Saving...' : 'Save Lead Changes',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               )
-            else
+            else if (!_isEdit && canSave)
               SizedBox(
                 height: 46,
                 child: FilledButton.icon(

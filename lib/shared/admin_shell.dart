@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
@@ -10,6 +11,8 @@ import '../features/billing/billing_admin_screen.dart';
 import '../features/categories/categories_screen.dart';
 import '../features/dashboard/admin_dashboard_screen.dart';
 import '../features/incentives/incentives_screen.dart';
+import '../features/inventory/inventory_catalogue_screen.dart';
+import '../features/inventory/inventory_field_editor_screen.dart';
 import '../features/inventory/inventory_screen.dart';
 import '../features/items/items_screen.dart';
 import '../features/leads/leads_screen.dart';
@@ -20,6 +23,93 @@ import '../features/roles/roles_screen.dart';
 import '../features/teams/teams_screen.dart';
 import '../features/users/employees_screen.dart';
 
+class AdminShellTabNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void setTab(int idx) => state = idx;
+}
+
+final adminShellTabProvider = NotifierProvider<AdminShellTabNotifier, int>(
+  AdminShellTabNotifier.new,
+);
+
+class AdminDrawerMenuButton extends StatelessWidget {
+  const AdminDrawerMenuButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Builder(
+      builder: (ctx) => IconButton(
+        tooltip: 'Menu',
+        icon: const Icon(Icons.menu_rounded),
+        onPressed: () {
+          final scaffold = Scaffold.maybeOf(ctx);
+          if (scaffold != null && scaffold.hasDrawer) {
+            scaffold.openDrawer();
+            return;
+          }
+          ctx.findRootAncestorStateOfType<_AdminShellState>()?.openRootDrawer();
+        },
+      ),
+    );
+  }
+}
+
+class AdminDrawer extends ConsumerWidget {
+  final int? activeIndex;
+  final bool closeOnTap;
+
+  const AdminDrawer({super.key, this.activeIndex, this.closeOnTap = true});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final admin = ref.watch(adminAuthProvider).admin;
+    final int currentTab = activeIndex ?? ref.watch(adminShellTabProvider);
+
+    Widget buildScreenForIndex(int index) {
+      return switch (index) {
+        0 => AdminDashboardScreen(
+          onNavigateModule: (t) =>
+              ref.read(adminShellTabProvider.notifier).setTab(t),
+          onOpenDrawer: () => Scaffold.maybeOf(context)?.openDrawer(),
+        ),
+        1 => const LeadsAdminScreen(),
+        2 => const BillingAdminScreen(),
+        3 => const ReportsAdminScreen(),
+        4 => const InventoryAdminScreen(
+          breadcrumb: 'Inventory › All Inventory',
+        ),
+        5 => const EmployeesScreen(breadcrumb: 'Staff › User'),
+        6 => const RolesScreen(breadcrumb: 'Staff › Roles'),
+        7 => const TeamsAdminScreen(breadcrumb: 'Staff › Teams'),
+        8 => const CategoriesAdminScreen(),
+        9 => const ItemsAdminScreen(),
+        10 => const PaymentsAdminScreen(),
+        11 => const IncentivesAdminScreen(breadcrumb: 'Staff › Incentive'),
+        _ => const NotificationsScreen(),
+      };
+    }
+
+    return Drawer(
+      child: SafeArea(
+        child: _AdminShellState._buildDrawerMenu(
+          context: context,
+          ref: ref,
+          admin: admin,
+          moduleIndex: currentTab,
+          closeDrawerOnTap: closeOnTap,
+          onSelectRootTab: (idx) {
+            Navigator.of(context).popUntil((r) => r.isFirst);
+            ref.read(adminShellTabProvider.notifier).setTab(idx);
+          },
+          buildScreenForIndex: buildScreenForIndex,
+        ),
+      ),
+    );
+  }
+}
+
 class AdminShell extends ConsumerStatefulWidget {
   const AdminShell({super.key});
 
@@ -29,23 +119,58 @@ class AdminShell extends ConsumerStatefulWidget {
 
 class _AdminShellState extends ConsumerState<AdminShell> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
-  int _moduleIndex = 0;
   String? _lastSyncedNotifKey;
+
+  void openRootDrawer() => _scaffoldKey.currentState?.openDrawer();
+
+  int get _moduleIndex => ref.read(adminShellTabProvider);
 
   static const _menuItems = <({String label, IconData icon, String? permKey})>[
     (label: 'Dashboard', icon: Icons.dashboard_outlined, permKey: null), // 0
     (label: 'Leads', icon: Icons.people_outline_rounded, permKey: 'leads'), // 1
-    (label: 'Billing', icon: Icons.receipt_long_outlined, permKey: 'billing'), // 2
+    (
+      label: 'Billing',
+      icon: Icons.receipt_long_outlined,
+      permKey: 'billing',
+    ), // 2
     (label: 'Reports', icon: Icons.bar_chart_outlined, permKey: 'reports'), // 3
-    (label: 'Inventory', icon: Icons.inventory_2_outlined, permKey: 'inventory'), // 4
+    (
+      label: 'Inventory',
+      icon: Icons.inventory_2_outlined,
+      permKey: 'inventory',
+    ), // 4
     (label: 'Staff', icon: Icons.badge_outlined, permKey: 'users'), // 5
-    (label: 'Roles', icon: Icons.admin_panel_settings_outlined, permKey: 'roles'), // 6
+    (
+      label: 'Roles',
+      icon: Icons.admin_panel_settings_outlined,
+      permKey: 'roles',
+    ), // 6
     (label: 'Teams', icon: Icons.groups_outlined, permKey: 'users'), // 7
-    (label: 'Categories', icon: Icons.category_outlined, permKey: 'inventory'), // 8
-    (label: 'Items & Variants', icon: Icons.diamond_outlined, permKey: 'inventory'), // 9
-    (label: 'Payments', icon: Icons.payments_outlined, permKey: 'billing'), // 10
-    (label: 'Incentives', icon: Icons.workspace_premium_outlined, permKey: 'incentive'), // 11
-    (label: 'Notifications', icon: Icons.notifications_outlined, permKey: 'notification'), // 12
+    (
+      label: 'Categories',
+      icon: Icons.category_outlined,
+      permKey: 'inventory',
+    ), // 8
+    (
+      label: 'Items & Variants',
+      icon: Icons.diamond_outlined,
+      permKey: 'inventory',
+    ), // 9
+    (
+      label: 'Payments',
+      icon: Icons.payments_outlined,
+      permKey: 'billing',
+    ), // 10
+    (
+      label: 'Incentives',
+      icon: Icons.workspace_premium_outlined,
+      permKey: 'incentive',
+    ), // 11
+    (
+      label: 'Notifications',
+      icon: Icons.notifications_outlined,
+      permKey: 'notification',
+    ), // 12
   ];
 
   bool _canAccess(dynamic perms, String? permKey) {
@@ -78,54 +203,63 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       return;
     }
     if (mapped <= 3) {
-      setState(() => _moduleIndex = mapped);
+      ref.read(adminShellTabProvider.notifier).setTab(mapped);
     } else {
       final page = _buildScreenForIndex(mapped);
-      Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => page),
-      );
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
     }
   }
 
   Widget _buildScreenForIndex(int index) {
     return switch (index) {
       0 => AdminDashboardScreen(
-          onNavigateModule: _navigate,
-          onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
-        ),
+        onNavigateModule: _navigate,
+        onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
+      ),
       1 => const LeadsAdminScreen(),
       2 => const BillingAdminScreen(),
       3 => const ReportsAdminScreen(),
-      4 => const InventoryAdminScreen(),
-      5 => const EmployeesScreen(),
-      6 => const RolesScreen(),
-      7 => const TeamsAdminScreen(),
+      4 => const InventoryAdminScreen(breadcrumb: 'Inventory › All Inventory'),
+      5 => const EmployeesScreen(breadcrumb: 'Staff › User'),
+      6 => const RolesScreen(breadcrumb: 'Staff › Roles'),
+      7 => const TeamsAdminScreen(breadcrumb: 'Staff › Teams'),
       8 => const CategoriesAdminScreen(),
       9 => const ItemsAdminScreen(),
       10 => const PaymentsAdminScreen(),
-      11 => const IncentivesAdminScreen(),
+      11 => const IncentivesAdminScreen(breadcrumb: 'Staff › Incentive'),
       _ => const NotificationsScreen(),
     };
   }
 
-  Widget _buildActiveScreen() => _buildScreenForIndex(_moduleIndex);
+  Widget _buildActiveScreen() =>
+      _buildScreenForIndex(ref.watch(adminShellTabProvider));
 
-  Widget _buildMenuContent(
-    BuildContext context,
-    dynamic admin, {
+  static bool _canAccessStatic(dynamic perms, String? permKey) {
+    if (permKey == null) return true;
+    if (permKey == 'reports') return perms.canViewReports as bool;
+    if (permKey == 'notification') return perms.canViewNotifications as bool;
+    return perms.canView(permKey) as bool;
+  }
+
+  static Widget _buildDrawerMenu({
+    required BuildContext context,
+    required WidgetRef ref,
+    required dynamic admin,
+    required int moduleIndex,
     required bool closeDrawerOnTap,
+    required ValueChanged<int> onSelectRootTab,
+    required Widget Function(int) buildScreenForIndex,
   }) {
     return Column(
       children: [
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           color: AdminColors.charcoal,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(9),
                 decoration: BoxDecoration(
                   color: AdminColors.gold,
                   borderRadius: BorderRadius.circular(10),
@@ -135,75 +269,232 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                   color: AdminColors.charcoal,
                 ),
               ),
-              const SizedBox(height: 10),
-              const Text(
-                AppConstants.shopName,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      AppConstants.shopName,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      admin == null
+                          ? AppConstants.phaseLabel
+                          : (admin.isAdmin
+                                ? admin.email
+                                : '${admin.fullName} (${admin.roleName ?? "Staff"})'),
+                      style: const TextStyle(
+                        color: AdminColors.goldLight,
+                        fontSize: 12,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
-              ),
-              Text(
-                admin == null
-                    ? AppConstants.phaseLabel
-                    : (admin.isAdmin
-                        ? admin.email
-                        : '${admin.fullName} (${admin.roleName ?? "Staff"})'),
-                style: const TextStyle(
-                  color: AdminColors.goldLight,
-                  fontSize: 12,
-                ),
-                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),
         ),
         Expanded(
           child: ListView(
+            padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
               for (var idx = 0; idx < _menuItems.length; idx++)
-                if (admin == null ||
-                    admin.isAdmin ||
-                    _canAccess(admin.permissions, _menuItems[idx].permKey))
-                  ListTile(
-                    selected: idx == _moduleIndex,
-                    selectedTileColor: AdminColors.goldSoft,
-                    leading: Icon(
-                      _menuItems[idx].icon,
-                      color: idx == _moduleIndex
-                          ? AdminColors.goldDark
-                          : AdminColors.charcoalSoft,
-                    ),
-                    title: Text(
-                      _menuItems[idx].label,
-                      style: TextStyle(
-                        fontWeight: idx == _moduleIndex
-                            ? FontWeight.w800
-                            : FontWeight.w600,
-                        color: idx == _moduleIndex
-                            ? AdminColors.goldDark
-                            : AdminColors.charcoal,
-                      ),
-                    ),
-                    onTap: () {
-                      if (closeDrawerOnTap) Navigator.of(context).pop();
-                      if (idx <= 3) {
-                        setState(() => _moduleIndex = idx);
-                      } else {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => _buildScreenForIndex(idx),
+                if (idx != 6 && idx != 7 && idx != 11)
+                  if (admin == null ||
+                      admin.isAdmin ||
+                      _canAccessStatic(
+                        admin.permissions,
+                        _menuItems[idx].permKey,
+                      ))
+                    if (idx == 4) ...[
+                      ListTile(
+                        dense: true,
+                        minTileHeight: 36,
+                        visualDensity: const VisualDensity(vertical: -3),
+                        leading: Icon(
+                          _menuItems[idx].icon,
+                          size: 20,
+                          color: AdminColors.charcoalSoft,
+                        ),
+                        title: Text(
+                          _menuItems[idx].label,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: AdminColors.charcoal,
                           ),
-                        );
-                      }
-                    },
-                  ),
+                        ),
+                        onTap: () {
+                          if (closeDrawerOnTap) Navigator.of(context).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => buildScreenForIndex(idx),
+                            ),
+                          );
+                        },
+                      ),
+                      for (final ft in InventoryFieldType.values)
+                        _drawerSubItemStatic(
+                          icon: ft.icon,
+                          label: ft.title,
+                          onTap: () {
+                            if (closeDrawerOnTap) {
+                              Navigator.of(context).pop();
+                            }
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    ft == InventoryFieldType.itemIndex
+                                    ? const InventoryCatalogueScreen()
+                                    : InventoryFieldEditorScreen(fieldType: ft),
+                              ),
+                            );
+                          },
+                        ),
+                    ] else if (idx == 5) ...[
+                      ListTile(
+                        dense: true,
+                        minTileHeight: 34,
+                        visualDensity: const VisualDensity(vertical: -3),
+                        leading: Icon(
+                          _menuItems[idx].icon,
+                          size: 20,
+                          color: AdminColors.charcoalSoft,
+                        ),
+                        title: Text(
+                          _menuItems[idx].label,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: AdminColors.charcoal,
+                          ),
+                        ),
+                        onTap: () {
+                          if (closeDrawerOnTap) Navigator.of(context).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => buildScreenForIndex(idx),
+                            ),
+                          );
+                        },
+                      ),
+                      for (final sub
+                          in <
+                            ({
+                              String label,
+                              IconData icon,
+                              int targetIdx,
+                              String permKey,
+                            })
+                          >[
+                            (
+                              label: 'Permission',
+                              icon: Icons.verified_user_outlined,
+                              targetIdx: 6,
+                              permKey: 'roles',
+                            ),
+                            (
+                              label: 'User',
+                              icon: Icons.person_outline_rounded,
+                              targetIdx: 5,
+                              permKey: 'users',
+                            ),
+                            (
+                              label: 'Roles',
+                              icon: Icons.admin_panel_settings_outlined,
+                              targetIdx: 6,
+                              permKey: 'roles',
+                            ),
+                            (
+                              label: 'Incentive',
+                              icon: Icons.workspace_premium_outlined,
+                              targetIdx: 11,
+                              permKey: 'incentive',
+                            ),
+                            (
+                              label: 'Teams',
+                              icon: Icons.groups_outlined,
+                              targetIdx: 7,
+                              permKey: 'users',
+                            ),
+                          ])
+                        if (admin == null ||
+                            admin.isAdmin ||
+                            _canAccessStatic(admin.permissions, sub.permKey))
+                          _drawerSubItemStatic(
+                            icon: sub.icon,
+                            label: sub.label,
+                            onTap: () {
+                              if (closeDrawerOnTap) {
+                                Navigator.of(context).pop();
+                              }
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => sub.label == 'Permission'
+                                      ? const RolesScreen(
+                                          breadcrumb: 'Staff › Permission',
+                                        )
+                                      : buildScreenForIndex(sub.targetIdx),
+                                ),
+                              );
+                            },
+                          ),
+                    ] else
+                      ListTile(
+                        dense: true,
+                        minTileHeight: 38,
+                        visualDensity: const VisualDensity(vertical: -3),
+                        selected: idx == moduleIndex,
+                        selectedTileColor: AdminColors.goldSoft,
+                        leading: Icon(
+                          _menuItems[idx].icon,
+                          size: 20,
+                          color: idx == moduleIndex
+                              ? AdminColors.goldDark
+                              : AdminColors.charcoalSoft,
+                        ),
+                        title: Text(
+                          _menuItems[idx].label,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: idx == moduleIndex
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: idx == moduleIndex
+                                ? AdminColors.goldDark
+                                : AdminColors.charcoal,
+                          ),
+                        ),
+                        onTap: () {
+                          if (closeDrawerOnTap) Navigator.of(context).pop();
+                          if (idx <= 3) {
+                            onSelectRootTab(idx);
+                          } else {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => buildScreenForIndex(idx),
+                              ),
+                            );
+                          }
+                        },
+                      ),
             ],
           ),
         ),
         const Divider(height: 1),
         ListTile(
+          dense: true,
+          minTileHeight: 38,
+          visualDensity: const VisualDensity(vertical: -3),
           leading: const Icon(Icons.logout_rounded, color: AdminColors.danger),
           title: const Text(
             'Logout',
@@ -216,6 +507,82 @@ class _AdminShellState extends ConsumerState<AdminShell> {
         ),
       ],
     );
+  }
+
+  static Widget _drawerSubItemStatic({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(44, 4, 16, 4),
+        child: Row(
+          children: [
+            Icon(icon, size: 15, color: AdminColors.muted),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AdminColors.charcoalSoft,
+                  height: 1.2,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMenuContent(
+    BuildContext context,
+    dynamic admin, {
+    required bool closeDrawerOnTap,
+  }) {
+    return _buildDrawerMenu(
+      context: context,
+      ref: ref,
+      admin: admin,
+      moduleIndex: ref.watch(adminShellTabProvider),
+      closeDrawerOnTap: closeDrawerOnTap,
+      onSelectRootTab: (idx) =>
+          ref.read(adminShellTabProvider.notifier).setTab(idx),
+      buildScreenForIndex: _buildScreenForIndex,
+    );
+  }
+
+  Future<void> _handleRootBack(BuildContext context) async {
+    if (_moduleIndex != 0) {
+      ref.read(adminShellTabProvider.notifier).setTab(0);
+      return;
+    }
+    final exit = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Exit App?'),
+        content: const Text('Are you sure you want to exit Subhash Jewellers?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Stay'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Exit'),
+          ),
+        ],
+      ),
+    );
+    if (exit == true) {
+      await SystemNavigator.pop();
+    }
   }
 
   @override
@@ -238,7 +605,8 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     }
 
     // Quick bottom nav maps to top 4 daily admin screens
-    final bottomIndex = switch (_moduleIndex) {
+    final currentTab = ref.watch(adminShellTabProvider);
+    final bottomIndex = switch (currentTab) {
       0 => 0, // Home / Dashboard
       1 => 1, // Leads
       2 => 2, // Billing
@@ -247,78 +615,86 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     };
 
     if (isWide) {
-      return Scaffold(
-        key: _scaffoldKey,
-        body: Row(
-          children: [
-            Container(
-              width: 248,
-              decoration: const BoxDecoration(
-                color: AdminColors.surface,
-                border: Border(right: BorderSide(color: AdminColors.border)),
-              ),
-              child: SafeArea(
-                child: _buildMenuContent(
-                  context,
-                  admin,
-                  closeDrawerOnTap: false,
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _handleRootBack(context);
+        },
+        child: Scaffold(
+          key: _scaffoldKey,
+          body: Row(
+            children: [
+              Container(
+                width: 248,
+                decoration: const BoxDecoration(
+                  color: AdminColors.surface,
+                  border: Border(right: BorderSide(color: AdminColors.border)),
+                ),
+                child: SafeArea(
+                  child: _buildMenuContent(
+                    context,
+                    admin,
+                    closeDrawerOnTap: false,
+                  ),
                 ),
               ),
-            ),
-            Expanded(child: _buildActiveScreen()),
-          ],
+              Expanded(child: _buildActiveScreen()),
+            ],
+          ),
         ),
       );
     }
 
-    return Scaffold(
-      key: _scaffoldKey,
-      drawer: Drawer(
-        child: SafeArea(
-          child: _buildMenuContent(
-            context,
-            admin,
-            closeDrawerOnTap: true,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleRootBack(context);
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: Drawer(
+          child: SafeArea(
+            child: _buildMenuContent(context, admin, closeDrawerOnTap: true),
           ),
         ),
-      ),
-      body: _buildActiveScreen(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: bottomIndex,
-        onDestinationSelected: (idx) {
-          switch (idx) {
-            case 0:
-              _navigate(0); // Dashboard
-            case 1:
-              _navigate(5); // Leads
-            case 2:
-              _navigate(9); // Billing
-            case 3:
-              _navigate(12); // Reports
-          }
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard_rounded),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline_rounded),
-            selectedIcon: Icon(Icons.people_rounded),
-            label: 'Leads',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long_rounded),
-            label: 'Billing',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            selectedIcon: Icon(Icons.bar_chart_rounded),
-            label: 'Reports',
-          ),
-        ],
+        body: _buildActiveScreen(),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: bottomIndex,
+          onDestinationSelected: (idx) {
+            switch (idx) {
+              case 0:
+                _navigate(0); // Dashboard
+              case 1:
+                _navigate(5); // Leads
+              case 2:
+                _navigate(9); // Billing
+              case 3:
+                _navigate(12); // Reports
+            }
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.dashboard_outlined),
+              selectedIcon: Icon(Icons.dashboard_rounded),
+              label: 'Home',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.people_outline_rounded),
+              selectedIcon: Icon(Icons.people_rounded),
+              label: 'Leads',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.receipt_long_outlined),
+              selectedIcon: Icon(Icons.receipt_long_rounded),
+              label: 'Billing',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.bar_chart_outlined),
+              selectedIcon: Icon(Icons.bar_chart_rounded),
+              label: 'Reports',
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -8,6 +8,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import 'role_editor_screen.dart';
 import 'role_model.dart';
@@ -26,7 +27,8 @@ final permissionsListProvider = FutureProvider<List<PermissionModel>>((ref) {
 });
 
 class RolesScreen extends ConsumerStatefulWidget {
-  const RolesScreen({super.key});
+  final String? breadcrumb;
+  const RolesScreen({super.key, this.breadcrumb});
 
   @override
   ConsumerState<RolesScreen> createState() => _RolesScreenState();
@@ -94,9 +96,25 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
     final isZoomed = (_scale - 1.0).abs() > 0.03;
 
     return Scaffold(
+      drawer: const AdminDrawer(),
       appBar: AppBar(
-        title: const Text('Role Management'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Role Management'),
+            if (widget.breadcrumb != null)
+              Text(
+                widget.breadcrumb!,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AdminColors.goldDark,
+                ),
+              ),
+          ],
+        ),
         actions: [
+          const AdminDrawerMenuButton(),
           IconButton(
             tooltip: 'Refresh Roles',
             icon: const Icon(Icons.refresh_rounded),

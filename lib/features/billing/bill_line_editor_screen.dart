@@ -14,11 +14,17 @@ import 'billing_admin_screen.dart';
 class BillLineEditorScreen extends StatefulWidget {
   final DraftBillLine line;
   final List<EmployeeModel> employees;
+  final bool isCatalogueMode;
+  final String? titleOverride;
+  final Future<void> Function()? onDelete;
 
   const BillLineEditorScreen({
     super.key,
     required this.line,
     required this.employees,
+    this.isCatalogueMode = false,
+    this.titleOverride,
+    this.onDelete,
   });
 
   @override
@@ -79,7 +85,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _salesmanId = l.salesmanId;
     _helperId = l.helperId;
     _assemblerId = l.assemblerId;
-    _billLevelOff = l.applyBillLevelOff;
+    _billLevelOff = widget.isCatalogueMode ? false : l.applyBillLevelOff;
     _manualTotalOverride = l.manualTotalOverride;
 
     _cascadeFromTop(preserveOverride: _manualTotalOverride != null);
@@ -372,9 +378,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           ),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Text(
-          'EDIT ITEM IN CART',
-          style: TextStyle(
+        title: Text(
+          widget.titleOverride ??
+              (widget.isCatalogueMode ? 'EDIT VARIANT' : 'EDIT ITEM IN CART'),
+          style: const TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.4,
@@ -382,6 +389,19 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           ),
         ),
         centerTitle: true,
+        actions: [
+          if (widget.onDelete != null)
+            IconButton(
+              tooltip: 'Delete Variant',
+              icon: const Icon(
+                Icons.delete_outline_rounded,
+                color: AdminColors.danger,
+              ),
+              onPressed: () async {
+                await widget.onDelete!.call();
+              },
+            ),
+        ],
       ),
       body: ResponsiveContainer(
         maxWidth: 680,
@@ -580,66 +600,68 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                 const SizedBox(height: 6),
 
                 // 13b. Bill level off [ % ] % small checkbox + calculated amount
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: Transform.scale(
-                        scale: 0.85,
-                        child: Checkbox(
-                          value: _billLevelOff,
-                          activeColor: _accentGreen,
-                          materialTapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                          visualDensity: VisualDensity.compact,
-                          onChanged: (v) {
-                            setState(() => _billLevelOff = v ?? true);
-                            _onPercentEdited(6);
-                          },
+                if (!widget.isCatalogueMode)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: Transform.scale(
+                          scale: 0.85,
+                          child: Checkbox(
+                            value: _billLevelOff,
+                            activeColor: _accentGreen,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                            onChanged: (v) {
+                              setState(() => _billLevelOff = v ?? true);
+                              _onPercentEdited(6);
+                            },
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    const Text(
-                      'Bill level off ',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: AdminColors.muted,
-                      ),
-                    ),
-                    _smallPctBox(
-                      _billOffPctCtrl,
-                      width: 42,
-                      onChanged: (_) => _onPercentEdited(6),
-                    ),
-                    const Text(
-                      ' %',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: AdminColors.muted,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 108,
-                      child: Text(
-                        (_billLevelOff && c.sub3 * _d(_billOffPctCtrl) / 100 > 0)
-                            ? '- ${_fmt2(c.sub3 * _d(_billOffPctCtrl) / 100)}'
-                            : '0.00',
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(
-                          fontSize: 12.5,
+                      const SizedBox(width: 6),
+                      const Text(
+                        'Bill level off ',
+                        style: TextStyle(
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                           color: AdminColors.muted,
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                      _smallPctBox(
+                        _billOffPctCtrl,
+                        width: 42,
+                        onChanged: (_) => _onPercentEdited(6),
+                      ),
+                      const Text(
+                        ' %',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: AdminColors.muted,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 108,
+                        child: Text(
+                          (_billLevelOff &&
+                                  c.sub3 * _d(_billOffPctCtrl) / 100 > 0)
+                              ? '- ${_fmt2(c.sub3 * _d(_billOffPctCtrl) / 100)}'
+                              : '0.00',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 8),
 
                 // 14. SUB TOTAL = (taxable value)
@@ -723,38 +745,40 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
             ),
           ),
 
-          const SizedBox(height: 14),
+          if (!widget.isCatalogueMode) ...[
+            const SizedBox(height: 14),
 
-          // Staff dropdowns: salesman, helper, Assembler
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AdminColors.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AdminColors.border),
+            // Staff dropdowns: salesman, helper, Assembler
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AdminColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AdminColors.border),
+              ),
+              child: Column(
+                children: [
+                  _staffRow(
+                    'salesman =',
+                    _salesmanId,
+                    (val) => setState(() => _salesmanId = val),
+                  ),
+                  const SizedBox(height: 8),
+                  _staffRow(
+                    'helper =',
+                    _helperId,
+                    (val) => setState(() => _helperId = val),
+                  ),
+                  const SizedBox(height: 8),
+                  _staffRow(
+                    'Assembler =',
+                    _assemblerId,
+                    (val) => setState(() => _assemblerId = val),
+                  ),
+                ],
+              ),
             ),
-            child: Column(
-              children: [
-                _staffRow(
-                  'salesman =',
-                  _salesmanId,
-                  (val) => setState(() => _salesmanId = val),
-                ),
-                const SizedBox(height: 8),
-                _staffRow(
-                  'helper =',
-                  _helperId,
-                  (val) => setState(() => _helperId = val),
-                ),
-                const SizedBox(height: 8),
-                _staffRow(
-                  'Assembler =',
-                  _assemblerId,
-                  (val) => setState(() => _assemblerId = val),
-                ),
-              ],
-            ),
-          ),
+          ],
         ],
       ),
       ),

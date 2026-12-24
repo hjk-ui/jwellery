@@ -5,6 +5,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import 'lead_editor_screen.dart';
 
@@ -246,6 +247,12 @@ class LeadsRepository {
       'assembler_id': assemblerId,
     }, onConflict: 'lead_id');
   }
+
+  Future<void> deleteLead(String id) async {
+    final c = SupabaseService.client;
+    await c.from('lead_assignments').delete().eq('lead_id', id);
+    await c.from('leads').delete().eq('id', id);
+  }
 }
 
 final leadsRepositoryProvider = Provider<LeadsRepository>(
@@ -278,10 +285,14 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
     final leadsAsync = ref.watch(leadsListProvider);
     final admin = ref.watch(adminAuthProvider).admin;
     final canAddLead = admin == null || admin.permissions.canAdd('leads');
+    final canDeleteLead = admin == null || admin.permissions.canDelete('leads');
     final q = _searchCtrl.text.trim().toLowerCase();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Lead Management')),
+      appBar: AppBar(
+        leading: const AdminDrawerMenuButton(),
+        title: const Text('Lead Management'),
+      ),
       floatingActionButton: canAddLead
           ? FloatingActionButton.extended(
               onPressed: () => _openLeadForm(context),
@@ -384,6 +395,8 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(12),
                           onTap: () => _openLeadForm(context, existing: l),
+                          onLongPress: () =>
+                              _confirmDeleteLead(context, l, canDeleteLead),
                           child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: Column(
@@ -581,6 +594,61 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
         builder: (_) => LeadEditorScreen(existing: existing),
       ),
     );
+  }
+
+  Future<void> _confirmDeleteLead(
+    BuildContext context,
+    LeadModel lead,
+    bool canDeleteLead,
+  ) async {
+    if (!canDeleteLead) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You do not have permission to delete leads.'),
+        ),
+      );
+      return;
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Lead'),
+        content: Text(
+          'Delete ${lead.leadNumber}'
+          '${lead.customerName.trim().isNotEmpty ? " (${lead.customerName})" : ""}? '
+          'This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok != true || !context.mounted) return;
+    try {
+      await ref.read(leadsRepositoryProvider).deleteLead(lead.id);
+      ref.invalidate(leadsListProvider);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${lead.leadNumber} deleted')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(SupabaseService.readableError(e))),
+        );
+      }
+    }
   }
 }
 

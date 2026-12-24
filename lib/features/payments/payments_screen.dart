@@ -5,6 +5,7 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../billing/billing_admin_screen.dart';
 
 class PaymentsRepository {
@@ -59,7 +60,11 @@ class PaymentsAdminScreen extends ConsumerWidget {
     final billsAsync = ref.watch(billsListProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Payment Management')),
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        title: const Text('Payment Management'),
+        actions: const [AdminDrawerMenuButton()],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showCollectDialog(context, ref),
         icon: const Icon(Icons.add_card_rounded),

@@ -6,6 +6,7 @@ import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import '../items/items_repository.dart';
 import '../users/employees_repository.dart';
@@ -81,15 +82,31 @@ final incentiveTxListProvider =
 });
 
 class IncentivesAdminScreen extends ConsumerWidget {
-  const IncentivesAdminScreen({super.key});
+  final String? breadcrumb;
+  const IncentivesAdminScreen({super.key, this.breadcrumb});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return DefaultTabController(
       length: 3,
       child: Scaffold(
+        drawer: const AdminDrawer(),
         appBar: AppBar(
-          title: const Text('Incentive Management'),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Incentive Management'),
+              if (breadcrumb != null)
+                Text(
+                  breadcrumb!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AdminColors.goldDark,
+                  ),
+                ),
+            ],
+          ),
           actions: [
             IconButton(
               tooltip: 'Refresh',
@@ -99,6 +116,7 @@ class IncentivesAdminScreen extends ConsumerWidget {
                 ref.invalidate(incentiveSettingsProvider);
               },
             ),
+            const AdminDrawerMenuButton(),
           ],
           bottom: const TabBar(
             indicatorColor: AdminColors.goldDark,
@@ -132,6 +150,7 @@ class _RulesTab extends ConsumerWidget {
     final async = ref.watch(incentiveSettingsProvider);
     final admin = ref.watch(adminAuthProvider).admin;
     final canAddRule = admin == null || admin.permissions.canAdd('incentive');
+    final canEditRule = admin == null || admin.permissions.canEdit('incentive');
 
     return Scaffold(
       floatingActionButton: canAddRule
@@ -199,11 +218,13 @@ class _RulesTab extends ConsumerWidget {
                         'Base: ${r['incentive_base']} • ${item != null ? "Item: ${item['name']}" : "All Items"} • Per pc: ₹${r['per_piece_amount']}',
                         style: const TextStyle(fontSize: 12),
                       ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: () =>
-                            _showRuleDialog(context, ref, existing: r),
-                      ),
+                      trailing: canEditRule
+                          ? IconButton(
+                              icon: const Icon(Icons.edit_outlined),
+                              onPressed: () =>
+                                  _showRuleDialog(context, ref, existing: r),
+                            )
+                          : null,
                     ),
                   ),
                 );
@@ -375,6 +396,8 @@ class _TransactionsTab extends ConsumerWidget {
         !admin.isAdmin &&
         !admin.permissions.incentiveAll &&
         admin.permissions.incentiveSelfOnly;
+    final canEditIncentive =
+        admin == null || admin.isAdmin || admin.permissions.canEdit('incentive');
 
     return async.when(
       loading: () => const AdminLoadingView(),
@@ -439,7 +462,7 @@ class _TransactionsTab extends ConsumerWidget {
                           color: AdminColors.goldDark,
                         ),
                       ),
-                      if (status == 'pending')
+                      if (status == 'pending' && canEditIncentive)
                         InkWell(
                           onTap: () async {
                             await ref

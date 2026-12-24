@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 
 class CategoryModel {
   final String id;
@@ -59,6 +60,20 @@ class CategoriesRepository {
           .eq('id', id);
     }
   }
+
+  Future<void> deleteCategory(String id) async {
+    final c = SupabaseService.client;
+    final vars =
+        await c.from('item_variants').select('id').eq('category_id', id);
+    for (final v in (vars as List)) {
+      final vid = v['id'] as String;
+      await c.from('inventory_transactions').delete().eq('variant_id', vid);
+      await c.from('inventory').delete().eq('variant_id', vid);
+    }
+    await c.from('item_variants').delete().eq('category_id', id);
+    await c.from('items').delete().eq('category_id', id);
+    await c.from('categories').delete().eq('id', id);
+  }
 }
 
 final categoriesRepositoryProvider = Provider<CategoriesRepository>(
@@ -77,7 +92,11 @@ class CategoriesAdminScreen extends ConsumerWidget {
     final async = ref.watch(categoriesListProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Category Master')),
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        title: const Text('Category Master'),
+        actions: const [AdminDrawerMenuButton()],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showDialog(context, ref),
         icon: const Icon(Icons.add),

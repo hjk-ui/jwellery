@@ -128,14 +128,26 @@ class PushNotificationService {
 
   /// Displays a heads-up notification while the app is in the foreground.
   static Future<void> showForegroundNotification(RemoteMessage message) async {
-    if (defaultTargetPlatform != TargetPlatform.android) return;
     final notification = message.notification;
     if (notification == null) return;
-
-    await _localNotifications.show(
+    await showLocalNotification(
       id: notification.hashCode,
-      title: notification.title,
-      body: notification.body,
+      title: notification.title ?? 'Subhash Jewellers',
+      body: notification.body ?? '',
+    );
+  }
+
+  /// Displays a local Android heads-up notification immediately.
+  static Future<void> showLocalNotification({
+    int? id,
+    required String title,
+    required String body,
+  }) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    await _localNotifications.show(
+      id: id ?? DateTime.now().millisecondsSinceEpoch.remainder(100000),
+      title: title,
+      body: body,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           _androidChannel.id,

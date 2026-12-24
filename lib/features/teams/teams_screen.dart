@@ -6,6 +6,7 @@ import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../users/employees_repository.dart';
 
 class TeamModel {
@@ -116,14 +117,33 @@ final teamsListProvider = FutureProvider<List<TeamModel>>((ref) {
 });
 
 class TeamsAdminScreen extends ConsumerWidget {
-  const TeamsAdminScreen({super.key});
+  final String? breadcrumb;
+  const TeamsAdminScreen({super.key, this.breadcrumb});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final teamsAsync = ref.watch(teamsListProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Team Management')),
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Team Management'),
+            if (breadcrumb != null)
+              Text(
+                breadcrumb!,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AdminColors.goldDark,
+                ),
+              ),
+          ],
+        ),
+        actions: const [AdminDrawerMenuButton()],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showTeamDialog(context, ref),
         icon: const Icon(Icons.group_add_outlined),

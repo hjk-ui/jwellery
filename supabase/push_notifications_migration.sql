@@ -123,3 +123,29 @@ drop trigger if exists trg_notify_staff_signup on public.employees;
 create trigger trg_notify_staff_signup
   after insert on public.employees
   for each row execute function public.log_app_notification();
+
+-- Enable Supabase Realtime so open apps get live permission & notification updates
+alter table public.roles replica identity full;
+alter table public.employees replica identity full;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'roles'
+  ) then
+    alter publication supabase_realtime add table public.roles;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'employees'
+  ) then
+    alter publication supabase_realtime add table public.employees;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'notifications'
+  ) then
+    alter publication supabase_realtime add table public.notifications;
+  end if;
+end $$;

@@ -8,6 +8,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../categories/categories_screen.dart';
 import 'item_models.dart';
 import 'items_repository.dart';
@@ -20,8 +21,10 @@ class ItemsAdminScreen extends ConsumerWidget {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
+        drawer: const AdminDrawer(),
         appBar: AppBar(
           title: const Text('Items & Variants'),
+          actions: const [AdminDrawerMenuButton()],
           bottom: const TabBar(
             indicatorColor: AdminColors.goldDark,
             labelColor: AdminColors.charcoal,

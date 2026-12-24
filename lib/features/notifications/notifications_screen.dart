@@ -6,6 +6,7 @@ import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 
 class NotificationModel {
@@ -198,6 +199,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     final pad = Responsive.pagePadding(context);
 
     return Scaffold(
+      drawer: const AdminDrawer(),
       appBar: AppBar(
         title: const Text('Notifications'),
         actions: [
@@ -216,6 +218,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
               ),
             ),
           ),
+          const AdminDrawerMenuButton(),
         ],
       ),
       body: Column(
