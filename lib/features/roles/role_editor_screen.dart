@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
+import '../../core/utils/responsive.dart';
 import 'role_model.dart';
 import 'roles_screen.dart';
 
@@ -193,8 +194,10 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
               : 'Edit Access Type',
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
+      body: ResponsiveContainer(
+        maxWidth: 760,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
         children: [
           // 1. ACCESS NAME card
           Card(
@@ -245,6 +248,7 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
           const SizedBox(height: 10),
           _permissionsSheet(),
         ],
+      ),
       ),
       bottomNavigationBar: SafeArea(
         child: Container(

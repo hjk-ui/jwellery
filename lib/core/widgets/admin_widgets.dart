@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/admin_theme.dart';
+import '../utils/responsive.dart';
 
 class AdminKpiCard extends StatelessWidget {
   final String label;
@@ -26,65 +27,77 @@ class AdminKpiCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = accent ?? AdminColors.goldDark;
     final bg = accentBg ?? AdminColors.goldSoft;
+    final isSmall = Responsive.isSmallPhone(context);
 
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: AdminColors.border),
+      ),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          padding: EdgeInsets.symmetric(
+            horizontal: isSmall ? 8 : 10,
+            vertical: isSmall ? 6 : 8,
+          ),
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
+              Container(
+                width: isSmall ? 30 : 34,
+                height: isSmall ? 30 : 34,
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, size: isSmall ? 16 : 18, color: fg),
+              ),
+              SizedBox(width: isSmall ? 7 : 9),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
                       label,
-                      style: const TextStyle(
-                        fontSize: 12,
+                      style: TextStyle(
+                        fontSize: isSmall ? 10.5 : 11,
                         fontWeight: FontWeight.w600,
                         color: AdminColors.muted,
+                        height: 1.1,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: BorderRadius.circular(10),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        value,
+                        style: TextStyle(
+                          fontSize: isSmall ? 16 : 17.5,
+                          fontWeight: FontWeight.w800,
+                          color: AdminColors.charcoal,
+                          height: 1.1,
+                        ),
+                      ),
                     ),
-                    child: Icon(icon, size: 17, color: fg),
-                  ),
-                ],
-              ),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: AdminColors.charcoal,
-                  ),
+                    if (subtitle != null)
+                      Text(
+                        subtitle!,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          color: AdminColors.muted,
+                          height: 1.1,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
                 ),
               ),
-              if (subtitle != null)
-                Text(
-                  subtitle!,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AdminColors.muted,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
             ],
           ),
         ),
@@ -330,10 +343,13 @@ class AdminDashboardSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pad = Responsive.pagePadding(context);
+    final kpiCols = Responsive.kpiColumns(context);
+    final kpiHeight = Responsive.kpiTileHeight(context);
     return AdminShimmer(
       child: ListView(
         physics: const NeverScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(14),
+        padding: EdgeInsets.all(pad),
         children: [
           // Hero summary card placeholder
           Container(
@@ -367,32 +383,36 @@ class AdminDashboardSkeleton extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // 2x2 KPI grid placeholders
-          GridView.count(
-            crossAxisCount: 2,
+          // Adaptive compact KPI grid placeholders
+          GridView(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: kpiCols,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              mainAxisExtent: kpiHeight,
+            ),
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.5,
             children: List.generate(
               4,
               (_) => const Card(
                 child: Padding(
-                  padding: EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(child: AdminSkeletonBox(height: 11)),
-                          SizedBox(width: 8),
-                          AdminSkeletonBox(width: 30, height: 30, radius: 10),
-                        ],
+                      AdminSkeletonBox(width: 32, height: 32, radius: 9),
+                      SizedBox(width: 9),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AdminSkeletonBox(width: 64, height: 10),
+                            SizedBox(height: 5),
+                            AdminSkeletonBox(width: 44, height: 16),
+                          ],
+                        ),
                       ),
-                      AdminSkeletonBox(width: 86, height: 22),
-                      AdminSkeletonBox(width: 110, height: 10),
                     ],
                   ),
                 ),

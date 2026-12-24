@@ -43,6 +43,18 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
       title: AppConstants.appTitle,
       debugShowCheckedModeBanner: false,
       theme: AdminTheme.light(),
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        return MediaQuery(
+          data: mq.copyWith(
+            textScaler: mq.textScaler.clamp(
+              minScaleFactor: 0.85,
+              maxScaleFactor: 1.2,
+            ),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: home,
     );
   }

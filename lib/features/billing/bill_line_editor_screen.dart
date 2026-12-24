@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/admin_theme.dart';
+import '../../core/utils/responsive.dart';
 import '../users/employee_model.dart';
 import 'billing_admin_screen.dart';
 
@@ -382,8 +383,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         ),
         centerTitle: true,
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      body: ResponsiveContainer(
+        maxWidth: 680,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [
           Container(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
@@ -753,6 +756,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
             ),
           ),
         ],
+      ),
       ),
       bottomNavigationBar: SafeArea(
         child: Container(

@@ -5,6 +5,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/responsive.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../categories/categories_screen.dart';
@@ -365,7 +366,7 @@ class _VariantsTab extends ConsumerWidget {
         builder: (ctx, setLocal) => AlertDialog(
           title: Text(existing == null ? 'Add Variant' : 'Edit Variant'),
           content: SizedBox(
-            width: 440,
+            width: responsiveDialogMaxWidth(ctx, max: 480),
             child: Form(
               key: formKey,
               child: SingleChildScrollView(

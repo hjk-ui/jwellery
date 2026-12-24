@@ -1,6 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'supabase_service.dart';
 
@@ -23,6 +24,15 @@ class PushNotificationService {
   PushNotificationService._();
 
   static final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+  static final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
+  static const AndroidNotificationChannel _androidChannel =
+      AndroidNotificationChannel(
+    'high_importance_channel',
+    'High Importance Notifications',
+    description: 'Used for important Subhash Jewellers notifications.',
+    importance: Importance.max,
+  );
   static bool _initialized = false;
   static String? _fcmToken;
 
@@ -52,6 +62,10 @@ class PushNotificationService {
       sound: true,
     );
 
+    // Initialize local notifications so foreground FCM messages show as
+    // native heads-up popups on Android.
+    await _initLocalNotifications();
+
     // Fetch current FCM device token
     _fcmToken = await _messaging.getToken();
     debugPrint('========================================');
@@ -75,6 +89,7 @@ class PushNotificationService {
       debugPrint(
         'FCM foreground: ${message.notification?.title} — ${message.notification?.body}',
       );
+      showForegroundNotification(message);
       onForegroundMessage?.call(message);
     });
 
@@ -90,6 +105,45 @@ class PushNotificationService {
     }
 
     _initialized = true;
+  }
+
+  static Future<void> _initLocalNotifications() async {
+    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const iosSettings = DarwinInitializationSettings();
+    const initSettings = InitializationSettings(
+      android: androidSettings,
+      iOS: iosSettings,
+    );
+
+    await _localNotifications.initialize(settings: initSettings);
+
+    final androidPlugin = _localNotifications
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+    await androidPlugin?.createNotificationChannel(_androidChannel);
+  }
+
+  /// Displays a heads-up notification while the app is in the foreground.
+  static Future<void> showForegroundNotification(RemoteMessage message) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    final notification = message.notification;
+    if (notification == null) return;
+
+    await _localNotifications.show(
+      id: notification.hashCode,
+      title: notification.title,
+      body: notification.body,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          _androidChannel.id,
+          _androidChannel.name,
+          channelDescription: _androidChannel.description,
+          importance: Importance.max,
+          priority: Priority.high,
+          icon: '@mipmap/ic_launcher',
+        ),
+      ),
+    );
   }
 
   /// Stores the device's FCM token in Supabase for the currently signed-in

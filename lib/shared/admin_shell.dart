@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
 import '../core/theme/admin_theme.dart';
+import '../core/utils/responsive.dart';
 import '../features/auth/auth_provider.dart';
 import '../features/billing/billing_admin_screen.dart';
 import '../features/categories/categories_screen.dart';
@@ -102,9 +103,118 @@ class _AdminShellState extends ConsumerState<AdminShell> {
 
   Widget _buildActiveScreen() => _buildScreenForIndex(_moduleIndex);
 
+  Widget _buildMenuContent(
+    BuildContext context,
+    dynamic admin, {
+    required bool closeDrawerOnTap,
+  }) {
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(18),
+          color: AdminColors.charcoal,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AdminColors.gold,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.diamond_rounded,
+                  color: AdminColors.charcoal,
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                AppConstants.shopName,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                admin == null
+                    ? AppConstants.phaseLabel
+                    : (admin.isAdmin
+                        ? admin.email
+                        : '${admin.fullName} (${admin.roleName ?? "Staff"})'),
+                style: const TextStyle(
+                  color: AdminColors.goldLight,
+                  fontSize: 12,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            children: [
+              for (var idx = 0; idx < _menuItems.length; idx++)
+                if (admin == null ||
+                    admin.isAdmin ||
+                    _canAccess(admin.permissions, _menuItems[idx].permKey))
+                  ListTile(
+                    selected: idx == _moduleIndex,
+                    selectedTileColor: AdminColors.goldSoft,
+                    leading: Icon(
+                      _menuItems[idx].icon,
+                      color: idx == _moduleIndex
+                          ? AdminColors.goldDark
+                          : AdminColors.charcoalSoft,
+                    ),
+                    title: Text(
+                      _menuItems[idx].label,
+                      style: TextStyle(
+                        fontWeight: idx == _moduleIndex
+                            ? FontWeight.w800
+                            : FontWeight.w600,
+                        color: idx == _moduleIndex
+                            ? AdminColors.goldDark
+                            : AdminColors.charcoal,
+                      ),
+                    ),
+                    onTap: () {
+                      if (closeDrawerOnTap) Navigator.of(context).pop();
+                      if (idx <= 3) {
+                        setState(() => _moduleIndex = idx);
+                      } else {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => _buildScreenForIndex(idx),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.logout_rounded, color: AdminColors.danger),
+          title: const Text(
+            'Logout',
+            style: TextStyle(
+              color: AdminColors.danger,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          onTap: () => ref.read(adminAuthProvider.notifier).signOut(),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final admin = ref.watch(adminAuthProvider).admin;
+    final isWide = Responsive.isExpanded(context);
 
     // Quick bottom nav maps to top 4 daily admin screens
     final bottomIndex = switch (_moduleIndex) {
@@ -115,111 +225,39 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       _ => 0,
     };
 
+    if (isWide) {
+      return Scaffold(
+        key: _scaffoldKey,
+        body: Row(
+          children: [
+            Container(
+              width: 248,
+              decoration: const BoxDecoration(
+                color: AdminColors.surface,
+                border: Border(right: BorderSide(color: AdminColors.border)),
+              ),
+              child: SafeArea(
+                child: _buildMenuContent(
+                  context,
+                  admin,
+                  closeDrawerOnTap: false,
+                ),
+              ),
+            ),
+            Expanded(child: _buildActiveScreen()),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
       key: _scaffoldKey,
       drawer: Drawer(
         child: SafeArea(
-          child: Column(
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(18),
-                color: AdminColors.charcoal,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AdminColors.gold,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(
-                        Icons.diamond_rounded,
-                        color: AdminColors.charcoal,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      AppConstants.shopName,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text(
-                      admin == null
-                          ? AppConstants.phaseLabel
-                          : (admin.isAdmin
-                              ? admin.email
-                              : '${admin.fullName} (${admin.roleName ?? "Staff"})'),
-                      style: const TextStyle(
-                        color: AdminColors.goldLight,
-                        fontSize: 12,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  children: [
-                    for (var idx = 0; idx < _menuItems.length; idx++)
-                      if (admin == null ||
-                          admin.isAdmin ||
-                          _canAccess(admin.permissions, _menuItems[idx].permKey))
-                        ListTile(
-                          selected: idx == _moduleIndex,
-                          selectedTileColor: AdminColors.goldSoft,
-                          leading: Icon(
-                            _menuItems[idx].icon,
-                            color: idx == _moduleIndex
-                                ? AdminColors.goldDark
-                                : AdminColors.charcoalSoft,
-                          ),
-                          title: Text(
-                            _menuItems[idx].label,
-                            style: TextStyle(
-                              fontWeight: idx == _moduleIndex
-                                  ? FontWeight.w800
-                                  : FontWeight.w600,
-                              color: idx == _moduleIndex
-                                  ? AdminColors.goldDark
-                                  : AdminColors.charcoal,
-                            ),
-                          ),
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            if (idx <= 3) {
-                              setState(() => _moduleIndex = idx);
-                            } else {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => _buildScreenForIndex(idx),
-                                ),
-                              );
-                            }
-                          },
-                        ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading:
-                    const Icon(Icons.logout_rounded, color: AdminColors.danger),
-                title: const Text(
-                  'Logout',
-                  style: TextStyle(
-                    color: AdminColors.danger,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                onTap: () => ref.read(adminAuthProvider.notifier).signOut(),
-              ),
-            ],
+          child: _buildMenuContent(
+            context,
+            admin,
+            closeDrawerOnTap: true,
           ),
         ),
       ),

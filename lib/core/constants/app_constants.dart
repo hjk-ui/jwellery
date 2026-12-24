@@ -4,7 +4,7 @@ class AppConstants {
   static const String shopName = 'Subhash Jewellers';
   static const String shopAddress = 'SCF 32, Sector 8, Chandigarh';
   static const String appTitle = 'Subhash Jewellers — Admin Panel';
-  static const String phaseLabel = 'Phase 1 • Admin Only';
+  static const String phaseLabel = 'Admin Panel';
   static const String mediaBucket = 'employee-media';
 
   static const List<String> indianStates = [

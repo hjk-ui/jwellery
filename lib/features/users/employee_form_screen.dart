@@ -9,6 +9,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/services/storage_upload_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
+import '../../core/utils/responsive.dart';
 import '../roles/roles_screen.dart';
 import 'employee_model.dart';
 import 'employees_repository.dart';
@@ -526,10 +527,12 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
           widget.existing == null ? 'Create Account' : 'Edit Account',
         ),
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(14),
+      body: ResponsiveContainer(
+        maxWidth: 780,
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: EdgeInsets.all(Responsive.pagePadding(context)),
           children: [
             if (_uploadingLabel != null)
               const Padding(
@@ -1046,6 +1049,7 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
             const SizedBox(height: 24),
           ],
         ),
+      ),
       ),
     );
   }

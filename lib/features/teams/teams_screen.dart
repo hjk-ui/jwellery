@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
+import '../../core/utils/responsive.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../users/employees_repository.dart';
@@ -259,7 +260,7 @@ class TeamsAdminScreen extends ConsumerWidget {
         builder: (ctx, setLocal) => AlertDialog(
           title: Text(existing == null ? 'Create Team' : 'Edit Team'),
           content: SizedBox(
-            width: 420,
+            width: responsiveDialogMaxWidth(ctx, max: 460),
             child: Form(
               key: formKey,
               child: SingleChildScrollView(

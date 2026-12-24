@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
+import '../../core/utils/responsive.dart';
 import '../../core/utils/validators.dart';
 import '../users/employee_form_screen.dart';
 import 'auth_provider.dart';
@@ -65,9 +66,7 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text(
-                      err ?? 'Password reset link sent to $email.',
-                    ),
+                    content: Text(err ?? 'Password reset link sent to $email.'),
                   ),
                 );
               }
@@ -96,7 +95,7 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Enter your Supabase Project URL and Anon Key (run supabase/phase1_admin_schema.sql first).',
+                  'Enter your Supabase Project URL and Anon Key to connect the backend.',
                   style: TextStyle(fontSize: 12.5, color: AdminColors.muted),
                 ),
                 const SizedBox(height: 12),
@@ -115,8 +114,7 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                   decoration: const InputDecoration(
                     labelText: 'Supabase Anon Key',
                   ),
-                  validator: (v) =>
-                      AppValidators.requiredField(v, 'Anon Key'),
+                  validator: (v) => AppValidators.requiredField(v, 'Anon Key'),
                 ),
               ],
             ),
@@ -146,15 +144,16 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
   Widget build(BuildContext context) {
     final auth = ref.watch(adminAuthProvider);
     final needsConfig = auth.status == AuthStatus.needsSupabaseConfig;
+    final isSmall = Responsive.isSmallPhone(context);
 
     return Scaffold(
       backgroundColor: AdminColors.background,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
+            padding: EdgeInsets.all(isSmall ? 12 : 20),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
+              constraints: const BoxConstraints(maxWidth: 460),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -190,36 +189,9 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                   const Text(
                     AppConstants.shopAddress,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: AdminColors.muted,
-                    ),
+                    style: TextStyle(fontSize: 13, color: AdminColors.muted),
                   ),
-                  const SizedBox(height: 8),
-                  Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AdminColors.goldSoft,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: AdminColors.gold.withValues(alpha: 0.6),
-                        ),
-                      ),
-                      child: const Text(
-                        'ADMIN PANEL  •  AUTHORISED ACCESS ONLY',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.8,
-                          color: AdminColors.goldDark,
-                        ),
-                      ),
-                    ),
-                  ),
+
                   const SizedBox(height: 24),
 
                   if (needsConfig) ...[
@@ -273,7 +245,7 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
 
                   Card(
                     child: Padding(
-                      padding: const EdgeInsets.all(22),
+                      padding: EdgeInsets.all(isSmall ? 16 : 22),
                       child: Form(
                         key: _formKey,
                         child: Column(
@@ -288,13 +260,7 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                               ),
                             ),
                             const SizedBox(height: 4),
-                            const Text(
-                              'Staff: use your 10-digit phone number & password.\nAdmin: use your authorised email & password.',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: AdminColors.muted,
-                              ),
-                            ),
+
                             const SizedBox(height: 18),
                             TextFormField(
                               controller: _emailCtrl,
@@ -323,8 +289,9 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                               enabled: !needsConfig && !auth.loading,
                               decoration: InputDecoration(
                                 labelText: 'Password',
-                                prefixIcon:
-                                    const Icon(Icons.lock_outline_rounded),
+                                prefixIcon: const Icon(
+                                  Icons.lock_outline_rounded,
+                                ),
                                 suffixIcon: IconButton(
                                   icon: Icon(
                                     _obscure
@@ -342,8 +309,9 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                             Align(
                               alignment: Alignment.centerRight,
                               child: TextButton(
-                                onPressed:
-                                    needsConfig ? null : _showForgotPasswordDialog,
+                                onPressed: needsConfig
+                                    ? null
+                                    : _showForgotPasswordDialog,
                                 child: const Text(
                                   'Forgot password?',
                                   style: TextStyle(color: AdminColors.goldDark),
@@ -406,15 +374,6 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  if (!needsConfig)
-                    TextButton.icon(
-                      onPressed: _showSupabaseSetupDialog,
-                      icon: const Icon(Icons.cloud_done_outlined, size: 16),
-                      label: const Text(
-                        'Change Supabase Project',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
                 ],
               ),
             ),

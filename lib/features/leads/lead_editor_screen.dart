@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
+import '../../core/utils/responsive.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
@@ -337,10 +338,17 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
             ),
         ],
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 36),
+      body: ResponsiveContainer(
+        maxWidth: 820,
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              Responsive.pagePadding(context),
+              14,
+              Responsive.pagePadding(context),
+              36,
+            ),
           children: [
             if (_isEdit) ...[
               Container(
@@ -1284,6 +1292,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               ),
           ],
         ),
+      ),
       ),
     );
   }

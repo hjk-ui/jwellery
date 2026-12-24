@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/responsive.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../auth/auth_provider.dart';
 import 'dashboard_provider.dart';
@@ -22,24 +23,35 @@ class AdminDashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final snapAsync = ref.watch(dashboardProvider);
     final admin = ref.watch(adminAuthProvider).admin;
+    final isWide = Responsive.isExpanded(context);
+    final isSmall = Responsive.isSmallPhone(context);
+    final pad = Responsive.pagePadding(context);
 
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.menu_rounded),
-          onPressed: onOpenDrawer,
-        ),
-        title: const Column(
+        automaticallyImplyLeading: !isWide,
+        leading: isWide
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.menu_rounded),
+                onPressed: onOpenDrawer,
+              ),
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(AppConstants.shopName, style: TextStyle(fontSize: 17)),
+            Text(
+              AppConstants.shopName,
+              style: TextStyle(fontSize: isSmall ? 15.5 : 17),
+              overflow: TextOverflow.ellipsis,
+            ),
             Text(
               'Admin Dashboard  •  Sector 8, Chandigarh',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: isSmall ? 10 : 11,
                 fontWeight: FontWeight.w500,
                 color: AdminColors.goldDark,
               ),
+              overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
@@ -65,12 +77,17 @@ class AdminDashboardScreen extends ConsumerWidget {
         data: (d) => RefreshIndicator(
           color: AdminColors.goldDark,
           onRefresh: () async => ref.invalidate(dashboardProvider),
-          child: ListView(
-            padding: const EdgeInsets.all(14),
-            children: [
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.all(pad),
+            child: ResponsiveContainer(
+              maxWidth: Responsive.expanded,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
               // Welcome / Sales Summary Card
               Container(
-                padding: const EdgeInsets.all(18),
+                padding: EdgeInsets.all(isSmall ? 14 : 18),
                 decoration: BoxDecoration(
                   color: AdminColors.charcoal,
                   borderRadius: BorderRadius.circular(18),
@@ -127,12 +144,16 @@ class AdminDashboardScreen extends ConsumerWidget {
                       style: TextStyle(color: Colors.white70, fontSize: 12),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      AppFormat.inrExact(d.todaySales),
-                      style: const TextStyle(
-                        color: AdminColors.goldLight,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        AppFormat.inrExact(d.todaySales),
+                        style: TextStyle(
+                          color: AdminColors.goldLight,
+                          fontSize: isSmall ? 24 : 28,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -146,48 +167,17 @@ class AdminDashboardScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 14),
 
-              // Quick Action Buttons
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _QuickBtn(
-                    icon: Icons.receipt_long_rounded,
-                    label: 'Quick Bill',
-                    highlight: true,
-                    onTap: () => onNavigateModule(9), // Billing
-                  ),
-                  _QuickBtn(
-                    icon: Icons.person_add_alt_1_rounded,
-                    label: 'New Lead',
-                    onTap: () => onNavigateModule(5), // Leads
-                  ),
-                  _QuickBtn(
-                    icon: Icons.inventory_2_outlined,
-                    label: 'Inventory',
-                    onTap: () => onNavigateModule(8), // Inventory
-                  ),
-                  _QuickBtn(
-                    icon: Icons.bar_chart_rounded,
-                    label: 'Reports',
-                    onTap: () => onNavigateModule(12), // Reports
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-
               // KPI Grid
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final cols = constraints.maxWidth >= 680 ? 4 : 2;
-                  return GridView.count(
-                    crossAxisCount: cols,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: cols == 4 ? 1.25 : 1.4,
-                    children: [
+              GridView(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: Responsive.kpiColumns(context),
+                  crossAxisSpacing: 8,
+                  mainAxisSpacing: 8,
+                  mainAxisExtent: Responsive.kpiTileHeight(context),
+                ),
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
                       AdminKpiCard(
                         label: 'Total Bills',
                         value: '${d.totalBills}',
@@ -235,129 +225,44 @@ class AdminDashboardScreen extends ConsumerWidget {
                         icon: Icons.workspace_premium_outlined,
                         onTap: () => onNavigateModule(11),
                       ),
-                    ],
-                  );
-                },
+                ],
               ),
               const SizedBox(height: 18),
 
-              AdminSectionHeader(
-                title: 'Recent Bills',
-                actionLabel: 'View All',
-                onAction: () => onNavigateModule(9),
-              ),
-              if (d.recentBills.isEmpty)
-                const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text(
-                      'No bills created yet.',
-                      style: TextStyle(color: AdminColors.muted),
-                    ),
-                  ),
-                )
-              else
-                ...d.recentBills.map(
-                  (b) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Card(
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: AdminColors.goldSoft,
-                          child: const Icon(
-                            Icons.receipt_long_rounded,
-                            color: AdminColors.goldDark,
-                            size: 20,
-                          ),
-                        ),
-                        title: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${b['bill_number']} • ${b['customer_name']}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            AdminStatusBadge.payment(
-                              b['payment_status'] as String? ?? 'unpaid',
-                            ),
-                          ],
-                        ),
-                        subtitle: Text(
-                          AppFormat.dateTime(
-                            DateTime.tryParse(b['bill_date'] as String? ?? '') ??
-                                DateTime.now(),
-                          ),
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        trailing: Text(
-                          AppFormat.inrExact(
-                            (b['final_amount'] as num?)?.toDouble() ?? 0,
-                          ),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: AdminColors.charcoal,
-                          ),
-                        ),
+              if (isWide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _RecentBillsSection(
+                        bills: d.recentBills,
+                        onViewAll: () => onNavigateModule(9),
                       ),
                     ),
-                  ),
-                ),
-
-              const SizedBox(height: 14),
-              AdminSectionHeader(
-                title: 'Recent Leads',
-                actionLabel: 'View All',
-                onAction: () => onNavigateModule(5),
-              ),
-              if (d.recentLeads.isEmpty)
-                const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text(
-                      'No leads recorded yet.',
-                      style: TextStyle(color: AdminColors.muted),
-                    ),
-                  ),
-                )
-              else
-                ...d.recentLeads.map(
-                  (l) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Card(
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: AdminColors.surfaceAlt,
-                          child: const Icon(
-                            Icons.person_outline_rounded,
-                            color: AdminColors.charcoal,
-                            size: 20,
-                          ),
-                        ),
-                        title: Text(
-                          '${l['lead_number']} • ${l['customer_name']}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                          ),
-                        ),
-                        subtitle: Text(
-                          l['requirement'] as String? ?? '',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        trailing: AdminStatusBadge.lead(
-                          l['status'] as String? ?? 'new',
-                        ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: _RecentLeadsSection(
+                        leads: d.recentLeads,
+                        onViewAll: () => onNavigateModule(5),
                       ),
                     ),
-                  ),
+                  ],
+                )
+              else ...[
+                _RecentBillsSection(
+                  bills: d.recentBills,
+                  onViewAll: () => onNavigateModule(9),
                 ),
+                const SizedBox(height: 14),
+                _RecentLeadsSection(
+                  leads: d.recentLeads,
+                  onViewAll: () => onNavigateModule(5),
+                ),
+              ],
               const SizedBox(height: 24),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -365,52 +270,149 @@ class AdminDashboardScreen extends ConsumerWidget {
   }
 }
 
-class _QuickBtn extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool highlight;
-  final VoidCallback onTap;
-
-  const _QuickBtn({
-    required this.icon,
-    required this.label,
-    this.highlight = false,
-    required this.onTap,
-  });
+class _RecentBillsSection extends StatelessWidget {
+  final List<Map<String, dynamic>> bills;
+  final VoidCallback onViewAll;
+  const _RecentBillsSection({required this.bills, required this.onViewAll});
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: highlight ? AdminColors.gold : AdminColors.surface,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: highlight ? AdminColors.gold : AdminColors.border,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AdminSectionHeader(
+          title: 'Recent Bills',
+          actionLabel: 'View All',
+          onAction: onViewAll,
+        ),
+        if (bills.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'No bills created yet.',
+                style: TextStyle(color: AdminColors.muted),
+              ),
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 18, color: AdminColors.charcoal),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: AdminColors.charcoal,
+          )
+        else
+          ...bills.map(
+            (b) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: AdminColors.goldSoft,
+                    child: const Icon(
+                      Icons.receipt_long_rounded,
+                      color: AdminColors.goldDark,
+                      size: 20,
+                    ),
+                  ),
+                  title: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${b['bill_number']} • ${b['customer_name']}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      AdminStatusBadge.payment(
+                        b['payment_status'] as String? ?? 'unpaid',
+                      ),
+                    ],
+                  ),
+                  subtitle: Text(
+                    AppFormat.dateTime(
+                      DateTime.tryParse(b['bill_date'] as String? ?? '') ??
+                          DateTime.now(),
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: Text(
+                    AppFormat.inrExact(
+                      (b['final_amount'] as num?)?.toDouble() ?? 0,
+                    ),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
                 ),
               ),
-            ],
+            ),
           ),
+      ],
+    );
+  }
+}
+
+class _RecentLeadsSection extends StatelessWidget {
+  final List<Map<String, dynamic>> leads;
+  final VoidCallback onViewAll;
+  const _RecentLeadsSection({required this.leads, required this.onViewAll});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AdminSectionHeader(
+          title: 'Recent Leads',
+          actionLabel: 'View All',
+          onAction: onViewAll,
         ),
-      ),
+        if (leads.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'No leads recorded yet.',
+                style: TextStyle(color: AdminColors.muted),
+              ),
+            ),
+          )
+        else
+          ...leads.map(
+            (l) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: AdminColors.surfaceAlt,
+                    child: const Icon(
+                      Icons.person_outline_rounded,
+                      color: AdminColors.charcoal,
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                    '${l['lead_number']} • ${l['customer_name']}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    l['requirement'] as String? ?? '',
+                    style: const TextStyle(fontSize: 12),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: AdminStatusBadge.lead(
+                    l['status'] as String? ?? 'new',
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
