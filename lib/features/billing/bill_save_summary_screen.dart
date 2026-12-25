@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../users/employee_model.dart';
 import 'billing_admin_screen.dart';
@@ -10,6 +11,7 @@ class BillSaveSummaryResult {
   final String buyer;
   final String address;
   final String state;
+  final String gstin;
   final double billLessPercent;
   final double billLessAmount;
   final double cashAmount;
@@ -25,6 +27,7 @@ class BillSaveSummaryResult {
     required this.buyer,
     required this.address,
     required this.state,
+    this.gstin = '',
     required this.billLessPercent,
     required this.billLessAmount,
     required this.cashAmount,
@@ -44,6 +47,7 @@ class BillSaveSummaryScreen extends StatefulWidget {
   final String initialBuyer;
   final String? initialBillerId;
   final String? initialCashierId;
+  final ValueChanged<double>? onBillLessAmountChanged;
 
   const BillSaveSummaryScreen({
     super.key,
@@ -53,6 +57,7 @@ class BillSaveSummaryScreen extends StatefulWidget {
     this.initialBuyer = '',
     this.initialBillerId,
     this.initialCashierId,
+    this.onBillLessAmountChanged,
   });
 
   @override
@@ -65,12 +70,13 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _buyerCtrl;
   final _addr1Ctrl = TextEditingController();
-  final _addr2Ctrl = TextEditingController();
-  final _addr3Ctrl = TextEditingController();
-  final _stateCtrl = TextEditingController(text: '0');
+  final _stateCtrl = TextEditingController();
+  final _gstinCtrl = TextEditingController();
 
   final _lessPctCtrl = TextEditingController(text: '0');
   final _lessAmtCtrl = TextEditingController(text: '0');
+  final _grandTotalCtrl = TextEditingController();
+  final _grandTotalFocus = FocusNode();
 
   final _cashCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
@@ -80,14 +86,40 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   String? _billerId;
   String? _cashierId;
   bool _syncing = false;
+  List<Map<String, dynamic>> _customers = const [];
+  bool _showPhoneSuggestions = false;
 
   @override
   void initState() {
     super.initState();
-    _phoneCtrl = TextEditingController(text: widget.initialPhone);
-    _buyerCtrl = TextEditingController(text: widget.initialBuyer);
+    _phoneCtrl = TextEditingController();
+    _buyerCtrl = TextEditingController();
     _billerId = widget.initialBillerId;
     _cashierId = widget.initialCashierId;
+    final initialBillOffAmt = widget.lines.fold<double>(
+      0,
+      (s, l) => s + l.billLevelOffAmt,
+    );
+    final rawBase = _rawTaxableTotal;
+    final initialPct = rawBase > 0 ? (initialBillOffAmt * 100 / rawBase) : 0.0;
+    _lessAmtCtrl.text =
+        initialBillOffAmt.abs() < 0.005 ? '0' : _fmt(initialBillOffAmt);
+    _lessPctCtrl.text =
+        initialBillOffAmt.abs() < 0.005 ? '0' : _fmt(initialPct);
+    _loadCustomers();
+  }
+
+  Future<void> _loadCustomers() async {
+    try {
+      final rows = await SupabaseService.client
+          .from('customers')
+          .select('id, name, phone, address, notes')
+          .order('name');
+      if (!mounted) return;
+      setState(() {
+        _customers = List<Map<String, dynamic>>.from(rows as List);
+      });
+    } catch (_) {}
   }
 
   @override
@@ -95,11 +127,12 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     _phoneCtrl.dispose();
     _buyerCtrl.dispose();
     _addr1Ctrl.dispose();
-    _addr2Ctrl.dispose();
-    _addr3Ctrl.dispose();
     _stateCtrl.dispose();
+    _gstinCtrl.dispose();
     _lessPctCtrl.dispose();
     _lessAmtCtrl.dispose();
+    _grandTotalCtrl.dispose();
+    _grandTotalFocus.dispose();
     _cashCtrl.dispose();
     _upiCtrl.dispose();
     _bankCtrl.dispose();
@@ -115,8 +148,14 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     return double.parse(v.toStringAsFixed(2)).toString();
   }
 
-  double get _rawTaxableTotal =>
-      widget.lines.fold<double>(0, (s, l) => s + l.taxableValue);
+  double get _rawTaxableTotal => widget.lines.fold<double>(
+    0,
+    (s, l) =>
+        s +
+        (l.subBeforeRoundOff - l.roundOffRupees)
+            .clamp(0.0, double.infinity)
+            .toDouble(),
+  );
 
   void _onLessPctChanged(String val) {
     if (_syncing) return;
@@ -128,6 +167,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     final amt = _rawTaxableTotal * pct / 100;
     _lessAmtCtrl.text = amt == 0 ? '0' : _fmt(amt);
     _syncing = false;
+    widget.onBillLessAmountChanged?.call(amt);
     setState(() {});
   }
 
@@ -141,10 +181,78 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     final pct = _rawTaxableTotal > 0 ? (amt * 100 / _rawTaxableTotal) : 0.0;
     _lessPctCtrl.text = pct == 0 ? '0' : _fmt(pct);
     _syncing = false;
+    widget.onBillLessAmountChanged?.call(amt);
     setState(() {});
   }
 
+  void _onGrandTotalEdited(
+    String val,
+    double rawTaxable,
+    double rawGrandTotal,
+  ) {
+    if (_syncing) return;
+    final parsed = double.tryParse(val.trim());
+    if (parsed == null || parsed < 0 || rawGrandTotal <= 0) return;
+    _syncing = true;
+    final newTaxable = (parsed * rawTaxable / rawGrandTotal).clamp(
+      0.0,
+      rawTaxable,
+    );
+    final newLessAmt = (rawTaxable - newTaxable).clamp(0.0, rawTaxable);
+    final newLessPct = rawTaxable > 0 ? (newLessAmt * 100 / rawTaxable) : 0.0;
+    _lessAmtCtrl.text = newLessAmt == 0 ? '0' : _fmt(newLessAmt);
+    _lessPctCtrl.text = newLessPct == 0 ? '0' : _fmt(newLessPct);
+    _syncing = false;
+    widget.onBillLessAmountChanged?.call(newLessAmt);
+    setState(() {});
+  }
+
+  void _confirmResetAll() {
+    final lessAmt = _d(_lessAmtCtrl);
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 6),
+        content: Row(
+          children: [
+            Expanded(
+              child: Text(
+                lessAmt > 0
+                    ? 'Reset -₹${_fmt(lessAmt)} discount?'
+                    : 'Reset bill amounts?',
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                ScaffoldMessenger.of(context).hideCurrentSnackBar();
+              },
+              child: const Text(
+                'No',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                _resetAll();
+              },
+              child: const Text(
+                'Yes',
+                style: TextStyle(
+                  color: _yellowBtn,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _resetAll() {
+    _grandTotalFocus.unfocus();
+    widget.onBillLessAmountChanged?.call(0.0);
     setState(() {
       _lessPctCtrl.text = '0';
       _lessAmtCtrl.text = '0';
@@ -155,12 +263,27 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     });
   }
 
+  static bool _isValidGstin(String raw) {
+    final g = raw.trim().toUpperCase();
+    if (g.isEmpty) return true;
+    return RegExp(
+      r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$',
+    ).hasMatch(g);
+  }
+
   void _submitUpdate({bool isComplete = false}) {
-    final addr = [
-      _addr1Ctrl.text.trim(),
-      _addr2Ctrl.text.trim(),
-      _addr3Ctrl.text.trim(),
-    ].where((s) => s.isNotEmpty).join(', ');
+    final gstin = _gstinCtrl.text.trim().toUpperCase();
+    if (!_isValidGstin(gstin)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Enter a valid 15-character GSTIN (e.g. 04ABCDE1234F1Z5) or leave empty.',
+          ),
+        ),
+      );
+      return;
+    }
+    final addr = _addr1Ctrl.text.trim();
 
     Navigator.of(context).pop(
       BillSaveSummaryResult(
@@ -168,6 +291,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
         buyer: _buyerCtrl.text.trim(),
         address: addr,
         state: _stateCtrl.text.trim(),
+        gstin: gstin,
         billLessPercent: _d(_lessPctCtrl),
         billLessAmount: _d(_lessAmtCtrl),
         cashAmount: _d(_cashCtrl),
@@ -193,15 +317,39 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     final Map<double, double> slabTaxable = {};
     for (final l in widget.lines) {
       final gst = l.variant.gstPercent;
-      slabTaxable[gst] = (slabTaxable[gst] ?? 0) + (l.taxableValue * scale);
+      final lineBase = (l.subBeforeRoundOff - l.roundOffRupees)
+          .clamp(0.0, double.infinity)
+          .toDouble();
+      slabTaxable[gst] = (slabTaxable[gst] ?? 0) + (lineBase * scale);
     }
     final sortedSlabs = slabTaxable.keys.toList()..sort();
 
     double totalGstAll = 0;
+    double rawGstAll = 0;
     for (final g in sortedSlabs) {
       totalGstAll += (slabTaxable[g] ?? 0) * g / 100;
+      final slabBase = scale > 0
+          ? ((slabTaxable[g] ?? 0) / scale)
+          : widget.lines
+                .where((l) => l.variant.gstPercent == g)
+                .fold<double>(
+                  0,
+                  (s, l) =>
+                      s +
+                      (l.subBeforeRoundOff - l.roundOffRupees)
+                          .clamp(0.0, double.infinity)
+                          .toDouble(),
+                );
+      rawGstAll += slabBase * g / 100;
     }
     final grandTotal = taxableAfterLess + totalGstAll;
+    final rawGrandTotal = rawTaxable + rawGstAll;
+    if (!_grandTotalFocus.hasFocus) {
+      final gtStr = _fmt(grandTotal);
+      if (_grandTotalCtrl.text != gtStr) {
+        _grandTotalCtrl.text = gtStr;
+      }
+    }
 
     final cash = _d(_cashCtrl);
     final upi = _d(_upiCtrl);
@@ -238,15 +386,131 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             const Divider(height: 10),
 
             // Customer / Buyer / Address / State grid
-            _sheetInputRow('phone', _phoneCtrl),
-            _sheetInputRow('BUYER', _buyerCtrl),
+            _sheetInputRow(
+              'phone',
+              _phoneCtrl,
+              keyboardType: TextInputType.phone,
+              onPlusTap: _openCustomerPickerSheet,
+              onChanged: (val) {
+                setState(() {
+                  _showPhoneSuggestions = val.trim().isNotEmpty;
+                });
+              },
+            ),
+            if (_showPhoneSuggestions && _phoneCtrl.text.trim().isNotEmpty)
+              Builder(
+                builder: (_) {
+                  final phoneQ = _phoneCtrl.text.trim().toLowerCase();
+                  final phoneDigits = phoneQ.replaceAll(RegExp(r'\D'), '');
+                  final matches = _customers.where((c) {
+                    final p = (c['phone'] as String? ?? '').toLowerCase();
+                    final pDigits = p.replaceAll(RegExp(r'\D'), '');
+                    if (phoneDigits.isNotEmpty &&
+                        pDigits.contains(phoneDigits)) {
+                      return true;
+                    }
+                    return p.contains(phoneQ);
+                  }).toList();
+                  if (matches.isEmpty) return const SizedBox.shrink();
+                  return Container(
+                    margin: const EdgeInsets.only(top: 4, bottom: 4),
+                    constraints: const BoxConstraints(maxHeight: 168),
+                    decoration: BoxDecoration(
+                      color: AdminColors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AdminColors.border),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.06),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      padding: EdgeInsets.zero,
+                      itemCount: matches.length,
+                      separatorBuilder: (_, _) =>
+                          const Divider(height: 1, thickness: 0.6),
+                      itemBuilder: (_, idx) {
+                        final c = matches[idx];
+                        final name = (c['name'] as String? ?? '').trim();
+                        final phone = (c['phone'] as String? ?? '').trim();
+                        final addr = (c['address'] as String? ?? '').trim();
+                        final meta = _parseCustomerMeta(c['notes'] as String?);
+                        final subParts = <String>[
+                          if (phone.isNotEmpty) phone,
+                          if (addr.isNotEmpty) addr,
+                          if (meta.state.isNotEmpty) meta.state,
+                        ];
+                        return InkWell(
+                          onTap: () {
+                            FocusScope.of(context).unfocus();
+                            _applySelectedCustomer(c);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 18,
+                                  color: AdminColors.muted,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        name.isEmpty ? 'Unnamed Customer' : name,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                      if (subParts.isNotEmpty)
+                                        Text(
+                                          subParts.join(' • '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            color: AdminColors.muted,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+            _sheetInputRow('CUSTOMER NAME', _buyerCtrl),
             _sheetInputRow('ADDRESS', _addr1Ctrl),
-            _sheetInputRow('ADDRESS', _addr2Ctrl),
-            _sheetInputRow('ADDRESS', _addr3Ctrl),
             _sheetInputRow(
               'STATE',
               _stateCtrl,
-              keyboardType: TextInputType.number,
+              readOnly: true,
+              hintText: 'Select State',
+              onRowTap: _openIndianStatePickerSheet,
+            ),
+            _sheetInputRow(
+              'GST NO.',
+              _gstinCtrl,
+              hintText: 'Optional (15-char GSTIN)',
+              textCapitalization: TextCapitalization.characters,
             ),
 
             const Divider(height: 12),
@@ -282,8 +546,31 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             ),
             const SizedBox(height: 4),
             Row(
-              mainAxisAlignment: MainAxisAlignment.end,
               children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: _confirmResetAll,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AdminColors.charcoal,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      'Reset -₹${_fmt(lessAmt)}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                const Spacer(),
                 const Text('-', style: TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(width: 2),
                 _miniBox(
@@ -304,59 +591,201 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             ),
             const Divider(height: 14, color: AdminColors.charcoal),
 
-            // Dynamic GST Slabs (UT GST, IGST, GST)
-            for (final g in sortedSlabs) ...[
-              Builder(
-                builder: (_) {
-                  final taxBase = slabTaxable[g] ?? 0;
-                  final halfBase = taxBase / 2;
-                  final halfPct = g / 2;
-                  final halfTax = taxBase * halfPct / 100;
-                  final fullTax = taxBase * g / 100;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Column(
-                      children: [
-                        _gstRow(halfBase, 'UT GST', halfPct, halfTax),
-                        _gstRow(halfBase, 'IGST', halfPct, halfTax),
-                        _gstRow(taxBase, 'GST', g, fullTax, bold: true),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ],
-
-            // Bottom totals: <sum taxable>   <grand total>
+            // Dynamic GST Slabs (Chandigarh -> UTGST + CGST; Outside -> IGST)
             Container(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              decoration: const BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: AdminColors.charcoal, width: 1.2),
-                ),
+              decoration: BoxDecoration(
+                color: AdminColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AdminColors.border),
               ),
-              child: Row(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
                 children: [
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      _fmt(taxableAfterLess),
-                      textAlign: TextAlign.right,
+                  Container(
+                    decoration: const BoxDecoration(
+                      color: AdminColors.surfaceAlt,
+                      border: Border(
+                        bottom: BorderSide(color: AdminColors.border),
+                      ),
+                    ),
+                    child: _gstGridRow(
+                      c1: 'Taxable Amt',
+                      c2: 'Tax',
+                      c3: 'Tax Rate',
+                      c4: 'Tax Amt',
                       style: const TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 11,
                         fontWeight: FontWeight.w800,
+                        color: AdminColors.muted,
                       ),
                     ),
                   ),
-                  const Expanded(flex: 4, child: SizedBox()),
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      _fmt(grandTotal),
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
+                  for (var i = 0; i < sortedSlabs.length; i++)
+                    Builder(
+                      builder: (_) {
+                        final g = sortedSlabs[i];
+                        final st = _stateCtrl.text.trim().toLowerCase();
+                        final isChandigarh =
+                            st.isEmpty || st == '0' || st.contains('chandigarh');
+                        final taxBase = slabTaxable[g] ?? 0;
+                        final halfBase = taxBase / 2;
+                        final halfPct = g / 2;
+                        final halfTax = taxBase * halfPct / 100;
+                        final fullTax = taxBase * g / 100;
+                        return Container(
+                          decoration: i > 0
+                              ? const BoxDecoration(
+                                  border: Border(
+                                    top: BorderSide(
+                                      color: AdminColors.border,
+                                      width: 0.9,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                          child: Column(
+                            children: [
+                              if (isChandigarh) ...[
+                                _gstRow(halfBase, 'UT GST', halfPct, halfTax),
+                                _gstRow(halfBase, 'CGST', halfPct, halfTax),
+                                _gstRow(taxBase, 'GST', g, fullTax, bold: true),
+                              ] else ...[
+                                _gstRow(
+                                  taxBase,
+                                  'IGST',
+                                  g,
+                                  fullTax,
+                                  bold: true,
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  // Bottom totals: <sum taxable> | Total Amount = [ editable grandTotal ]
+                  Container(
+                    decoration: const BoxDecoration(
+                      color: AdminColors.surfaceAlt,
+                      border: Border(
+                        top: BorderSide(color: AdminColors.charcoal, width: 1.2),
+                      ),
+                    ),
+                    child: IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              decoration: const BoxDecoration(
+                                border: Border(
+                                  right: BorderSide(
+                                    color: AdminColors.border,
+                                    width: 0.7,
+                                  ),
+                                ),
+                              ),
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                _fmt(taxableAfterLess),
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 8,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 5,
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  const Text(
+                                    'Total Amount =',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: AdminColors.charcoal,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _grandTotalCtrl,
+                                      focusNode: _grandTotalFocus,
+                                      textAlign: TextAlign.right,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.allow(
+                                          RegExp(r'^\d*\.?\d{0,2}'),
+                                        ),
+                                      ],
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                      decoration: InputDecoration(
+                                        isDense: true,
+                                        filled: true,
+                                        fillColor: _yellowBtn.withValues(
+                                          alpha: 0.45,
+                                        ),
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 6,
+                                            ),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          borderSide: const BorderSide(
+                                            color: AdminColors.border,
+                                          ),
+                                        ),
+                                        enabledBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          borderSide: const BorderSide(
+                                            color: AdminColors.border,
+                                          ),
+                                        ),
+                                      ),
+                                      onChanged: (v) => _onGrandTotalEdited(
+                                        v,
+                                        rawTaxable,
+                                        rawGrandTotal,
+                                      ),
+                                      onTapOutside: (_) {
+                                        if (_grandTotalFocus.hasFocus) {
+                                          _grandTotalFocus.unfocus();
+                                          setState(() {});
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -366,27 +795,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
 
             const SizedBox(height: 6),
 
-            // Yellow reset & update buttons
+            // Yellow update button
             Row(
               children: [
-                const SizedBox(width: 48),
-                InkWell(
-                  onTap: _resetAll,
-                  child: Container(
-                    width: 84,
-                    padding: const EdgeInsets.symmetric(vertical: 7),
-                    color: _yellowBtn,
-                    alignment: Alignment.center,
-                    child: const Text(
-                      'reset',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: AdminColors.charcoal,
-                      ),
-                    ),
-                  ),
-                ),
                 const Spacer(),
                 InkWell(
                   onTap: _submitUpdate,
@@ -412,9 +823,21 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             const SizedBox(height: 12),
 
             // Payments & Staff: CASH, UPI, BANK, BALANCE, PROMISE DATE, biller, Cashier
-            _paymentInputRow('CASH =', _cashCtrl),
-            _paymentInputRow('UPI =', _upiCtrl),
-            _paymentInputRow('BANK =', _bankCtrl),
+            _paymentInputRow(
+              'CASH =',
+              _cashCtrl,
+              onTap: () => _autoFillRemainingPayment(_cashCtrl, grandTotal),
+            ),
+            _paymentInputRow(
+              'UPI =',
+              _upiCtrl,
+              onTap: () => _autoFillRemainingPayment(_upiCtrl, grandTotal),
+            ),
+            _paymentInputRow(
+              'BANK =',
+              _bankCtrl,
+              onTap: () => _autoFillRemainingPayment(_bankCtrl, grandTotal),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
@@ -462,7 +885,13 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             _paymentInputRow(
               'PROMISE DATE =',
               _promiseCtrl,
-              keyboardType: TextInputType.text,
+              keyboardType: TextInputType.number,
+              inputFormatters: [_DateSlashInputFormatter()],
+              onTap: () {
+                if (_promiseCtrl.text.trim().toLowerCase() == 'nil') {
+                  _promiseCtrl.clear();
+                }
+              },
             ),
             _staffDropdownRow(
               'biller =',
@@ -496,11 +925,434 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     );
   }
 
+  Future<void> _openCustomerPickerSheet() async {
+    final nameC = TextEditingController();
+    final phoneC = TextEditingController(text: _phoneCtrl.text.trim());
+    final addrC = TextEditingController();
+    final gstinC = TextEditingController(text: _gstinCtrl.text.trim());
+    final stateC = TextEditingController(
+      text: _stateCtrl.text.trim() == '0' ? '' : _stateCtrl.text.trim(),
+    );
+    bool showStateList = false;
+
+    final added = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AdminColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) {
+          final sq = stateC.text.trim().toLowerCase();
+          final stateMatches = _indianStatesAndUTs
+              .where((st) => sq.isEmpty || st.toLowerCase().contains(sq))
+              .toList();
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              14,
+              16,
+              MediaQuery.viewInsetsOf(sheetCtx).bottom + 16,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Add Customer',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AdminColors.charcoal,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: nameC,
+                    decoration: const InputDecoration(
+                      labelText: 'Customer Name *',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: phoneC,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Phone Number *',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: addrC,
+                    minLines: 2,
+                    maxLines: 3,
+                    decoration: const InputDecoration(labelText: 'Address'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: gstinC,
+                    textCapitalization: TextCapitalization.characters,
+                    maxLength: 15,
+                    decoration: const InputDecoration(
+                      labelText: 'GST Number (Optional)',
+                      hintText: 'e.g. 04ABCDE1234F1Z5',
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: stateC,
+                    onTap: () => setSheet(() => showStateList = true),
+                    onChanged: (_) => setSheet(() => showStateList = true),
+                    decoration: InputDecoration(
+                      labelText: 'State',
+                      hintText: 'Select State',
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          showStateList
+                              ? Icons.arrow_drop_up_rounded
+                              : Icons.arrow_drop_down_rounded,
+                        ),
+                        onPressed: () =>
+                            setSheet(() => showStateList = !showStateList),
+                      ),
+                    ),
+                  ),
+                  if (showStateList && stateMatches.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      constraints: const BoxConstraints(maxHeight: 140),
+                      width: double.maxFinite,
+                      decoration: BoxDecoration(
+                        color: AdminColors.background,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AdminColors.border),
+                      ),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final st in stateMatches)
+                              InkWell(
+                                onTap: () => setSheet(() {
+                                  stateC.text = st;
+                                  showStateList = false;
+                                }),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  child: Text(
+                                    st,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: AdminColors.charcoal,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () async {
+                          final n = nameC.text.trim();
+                          final p = phoneC.text.trim();
+                          final a = addrC.text.trim();
+                          final g = gstinC.text.trim().toUpperCase();
+                          final s = stateC.text.trim();
+                          if (n.isEmpty || p.isEmpty) {
+                            ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Customer name and phone number are required.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          if (!_isValidGstin(g)) {
+                            ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Enter a valid 15-character GSTIN (e.g. 04ABCDE1234F1Z5) or leave empty.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          final noteParts = [
+                            if (s.isNotEmpty && s != '0') 'State: $s',
+                            if (g.isNotEmpty) 'GSTIN: $g',
+                          ];
+                          try {
+                            final inserted = await SupabaseService.client
+                                .from('customers')
+                                .insert({
+                                  'name': n,
+                                  'phone': p,
+                                  'address': a,
+                                  if (noteParts.isNotEmpty)
+                                    'notes': noteParts.join(' | '),
+                                })
+                                .select('id, name, phone, address, notes')
+                                .single();
+                            if (mounted) {
+                              setState(() {
+                                _customers = [..._customers, inserted];
+                                _stateCtrl.text = s == '0' ? '' : s;
+                                _gstinCtrl.text = g;
+                              });
+                            }
+                            if (sheetCtx.mounted) {
+                              Navigator.of(sheetCtx).pop(inserted);
+                            }
+                          } catch (e) {
+                            if (sheetCtx.mounted) {
+                              ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    SupabaseService.readableError(e),
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                        child: const Text('Save'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 400), () {
+      nameC.dispose();
+      phoneC.dispose();
+      addrC.dispose();
+      gstinC.dispose();
+      stateC.dispose();
+    });
+    if (added != null && mounted) {
+      _applySelectedCustomer(added);
+    }
+  }
+
+  ({String state, String gstin}) _parseCustomerMeta(String? notes) {
+    var state = '';
+    var gstin = '';
+    final raw = (notes ?? '').trim();
+    if (raw.isEmpty) return (state: state, gstin: gstin);
+    for (final part in raw.split('|')) {
+      final p = part.trim();
+      final lower = p.toLowerCase();
+      if (lower.startsWith('state:')) {
+        final v = p.substring(6).trim();
+        if (v.isNotEmpty && v != '0') state = v;
+      } else if (lower.startsWith('gstin:')) {
+        gstin = p.substring(6).trim().toUpperCase();
+      }
+    }
+    return (state: state, gstin: gstin);
+  }
+
+  void _applySelectedCustomer(Map<String, dynamic> c) {
+    final meta = _parseCustomerMeta(c['notes'] as String?);
+    setState(() {
+      _phoneCtrl.text = (c['phone'] as String? ?? '').trim();
+      _buyerCtrl.text = (c['name'] as String? ?? '').trim();
+      final addr = (c['address'] as String? ?? '').trim();
+      _addr1Ctrl.text = addr;
+      _stateCtrl.text = meta.state;
+      _gstinCtrl.text = meta.gstin;
+      _showPhoneSuggestions = false;
+    });
+  }
+
+  static const List<String> _indianStatesAndUTs = [
+    'Andhra Pradesh',
+    'Arunachal Pradesh',
+    'Assam',
+    'Bihar',
+    'Chhattisgarh',
+    'Goa',
+    'Gujarat',
+    'Haryana',
+    'Himachal Pradesh',
+    'Jharkhand',
+    'Karnataka',
+    'Kerala',
+    'Madhya Pradesh',
+    'Maharashtra',
+    'Manipur',
+    'Meghalaya',
+    'Mizoram',
+    'Nagaland',
+    'Odisha',
+    'Punjab',
+    'Rajasthan',
+    'Sikkim',
+    'Tamil Nadu',
+    'Telangana',
+    'Tripura',
+    'Uttar Pradesh',
+    'Uttarakhand',
+    'West Bengal',
+    'Andaman and Nicobar Islands',
+    'Chandigarh',
+    'Dadra and Nagar Haveli and Daman and Diu',
+    'Delhi',
+    'Jammu and Kashmir',
+    'Ladakh',
+    'Lakshadweep',
+    'Puducherry',
+  ];
+
+  Future<void> _openIndianStatePickerSheet() async {
+    final searchCtrl = TextEditingController();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AdminColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) {
+          final q = searchCtrl.text.trim().toLowerCase();
+          final filtered = _indianStatesAndUTs
+              .where((s) => q.isEmpty || s.toLowerCase().contains(q))
+              .toList();
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.65,
+            minChildSize: 0.4,
+            maxChildSize: 0.9,
+            builder: (_, scrollCtrl) => Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                12,
+                16,
+                MediaQuery.viewInsetsOf(sheetCtx).bottom + 14,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Select State / UT',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: searchCtrl,
+                    autofocus: true,
+                    onChanged: (_) => setSheet(() {}),
+                    decoration: const InputDecoration(
+                      hintText: 'Search state...',
+                      prefixIcon: Icon(Icons.search_rounded, size: 18),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'No matching state found.',
+                              style: TextStyle(color: AdminColors.muted),
+                            ),
+                          )
+                        : ListView.separated(
+                            controller: scrollCtrl,
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, _) =>
+                                const Divider(height: 1),
+                            itemBuilder: (_, idx) {
+                              final st = filtered[idx];
+                              final selected =
+                                  _stateCtrl.text.trim().toLowerCase() ==
+                                  st.toLowerCase();
+                              return ListTile(
+                                dense: true,
+                                title: Text(
+                                  st,
+                                  style: TextStyle(
+                                    fontWeight: selected
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                    color: AdminColors.charcoal,
+                                  ),
+                                ),
+                                trailing: selected
+                                    ? const Icon(
+                                        Icons.check_rounded,
+                                        color: AdminColors.goldDark,
+                                        size: 18,
+                                      )
+                                    : null,
+                                onTap: () {
+                                  setState(() => _stateCtrl.text = st);
+                                  Navigator.of(sheetCtx).pop();
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 400), searchCtrl.dispose);
+  }
+
   Widget _sheetInputRow(
     String label,
     TextEditingController ctrl, {
     bool trailingPlus = false,
+    bool readOnly = false,
+    VoidCallback? onPlusTap,
+    VoidCallback? onRowTap,
+    ValueChanged<String>? onChanged,
     TextInputType keyboardType = TextInputType.text,
+    String? hintText,
+    TextCapitalization textCapitalization = TextCapitalization.none,
   }) {
     return Container(
       height: 36,
@@ -510,7 +1362,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       child: Row(
         children: [
           SizedBox(
-            width: 84,
+            width: 114,
             child: Text(
               label,
               style: const TextStyle(
@@ -523,24 +1375,52 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
           Expanded(
             child: TextField(
               controller: ctrl,
+              readOnly: readOnly,
+              onTap: onRowTap,
+              onChanged: onChanged,
               keyboardType: keyboardType,
+              textCapitalization: textCapitalization,
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
+                hintText: hintText,
+                hintStyle: const TextStyle(
+                  fontSize: 12,
+                  color: AdminColors.muted,
+                  fontWeight: FontWeight.w400,
+                ),
                 border: InputBorder.none,
-                contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 6,
+                ),
+                suffixIcon: onRowTap != null
+                    ? const Icon(
+                        Icons.arrow_drop_down_rounded,
+                        size: 20,
+                        color: AdminColors.muted,
+                      )
+                    : null,
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: 24,
+                  minHeight: 24,
+                ),
               ),
             ),
           ),
-          if (trailingPlus)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Text(
-                '+',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: AdminColors.charcoal,
+          if (trailingPlus || onPlusTap != null)
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: onPlusTap,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Text(
+                  '+',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AdminColors.charcoal,
+                  ),
                 ),
               ),
             ),
@@ -580,6 +1460,70 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     );
   }
 
+  Widget _gstGridRow({
+    required String c1,
+    required String c2,
+    required String c3,
+    required String c4,
+    Widget? c4Widget,
+    required TextStyle style,
+    bool bottomBorder = false,
+  }) {
+    const vBorder = BorderSide(color: AdminColors.border, width: 0.7);
+    return Container(
+      decoration: bottomBorder
+          ? const BoxDecoration(
+              border: Border(bottom: vBorder),
+            )
+          : null,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              flex: 3,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: const BoxDecoration(border: Border(right: vBorder)),
+                alignment: Alignment.centerRight,
+                child: Text(c1, textAlign: TextAlign.right, style: style),
+              ),
+            ),
+            Expanded(
+              flex: 3,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: const BoxDecoration(border: Border(right: vBorder)),
+                alignment: Alignment.centerLeft,
+                child: Text(c2, style: style),
+              ),
+            ),
+            Expanded(
+              flex: 3,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: const BoxDecoration(border: Border(right: vBorder)),
+                alignment: Alignment.centerRight,
+                child: Text(c3, textAlign: TextAlign.right, style: style),
+              ),
+            ),
+            Expanded(
+              flex: 2,
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: c4Widget != null ? 4 : 8,
+                  vertical: c4Widget != null ? 3 : 6,
+                ),
+                alignment: Alignment.centerRight,
+                child: c4Widget ?? Text(c4, textAlign: TextAlign.right, style: style),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _gstRow(
     double baseAmt,
     String label,
@@ -592,36 +1536,47 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
       color: AdminColors.charcoal,
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 3,
-            child: Text(_fmt(baseAmt), textAlign: TextAlign.right, style: style),
-          ),
-          const SizedBox(width: 8),
-          Expanded(flex: 3, child: Text(label, style: style)),
-          Expanded(
-            flex: 3,
-            child: Text(
-              '${pct.toStringAsFixed(2)}% =',
-              textAlign: TextAlign.right,
-              style: style,
-            ),
-          ),
-          Expanded(
-            flex: 2,
-            child: Text(_fmt(taxAmt), textAlign: TextAlign.right, style: style),
-          ),
-        ],
-      ),
+    return _gstGridRow(
+      c1: _fmt(baseAmt),
+      c2: label,
+      c3: '${pct.toStringAsFixed(2)}% =',
+      c4: _fmt(taxAmt),
+      style: style,
+      bottomBorder: true,
     );
+  }
+
+  void _autoFillRemainingPayment(
+    TextEditingController targetCtrl,
+    double grandTotal,
+  ) {
+    if (targetCtrl.text.trim().isNotEmpty) return;
+    final otherPaid =
+        (targetCtrl != _cashCtrl ? _d(_cashCtrl) : 0.0) +
+        (targetCtrl != _upiCtrl ? _d(_upiCtrl) : 0.0) +
+        (targetCtrl != _bankCtrl ? _d(_bankCtrl) : 0.0);
+    final remaining = (grandTotal - otherPaid)
+        .clamp(0.0, double.infinity)
+        .toDouble();
+    if (remaining <= 0) return;
+    final txt = (remaining - remaining.roundToDouble()).abs() < 0.005
+        ? remaining.round().toString()
+        : remaining.toStringAsFixed(2);
+    setState(() {
+      targetCtrl.text = txt;
+      targetCtrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: txt.length,
+      );
+    });
   }
 
   Widget _paymentInputRow(
     String label,
     TextEditingController ctrl, {
+    bool readOnly = false,
+    VoidCallback? onTap,
+    List<TextInputFormatter>? inputFormatters,
     TextInputType keyboardType = const TextInputType.numberWithOptions(
       decimal: true,
     ),
@@ -649,19 +1604,33 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
               height: 32,
               child: TextField(
                 controller: ctrl,
+                readOnly: readOnly,
+                onTap: onTap,
+                inputFormatters: inputFormatters,
                 textAlign: TextAlign.right,
                 keyboardType: keyboardType,
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  contentPadding: EdgeInsets.symmetric(
+                  contentPadding: const EdgeInsets.symmetric(
                     horizontal: 8,
                     vertical: 6,
                   ),
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
+                  prefixIcon: readOnly && onTap != null
+                      ? const Icon(
+                          Icons.calendar_today_rounded,
+                          size: 14,
+                          color: AdminColors.muted,
+                        )
+                      : null,
+                  prefixIconConstraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
                 ),
                 onChanged: (_) => setState(() {}),
               ),
@@ -729,6 +1698,27 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _DateSlashInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    final clipped = digits.length > 8 ? digits.substring(0, 8) : digits;
+    final buf = StringBuffer();
+    for (var i = 0; i < clipped.length; i++) {
+      if (i == 2 || i == 4) buf.write('/');
+      buf.write(clipped[i]);
+    }
+    final formatted = buf.toString();
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
     );
   }
 }

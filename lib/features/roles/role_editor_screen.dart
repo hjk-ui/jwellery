@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
+import '../../shared/admin_shell.dart';
 import '../auth/auth_models.dart';
 import '../notifications/notifications_screen.dart';
 import 'role_model.dart';
@@ -272,12 +273,15 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: const AdminDrawer(),
       appBar: AppBar(
+        leading: const AdminDrawerMenuButton(),
         title: Text(
           widget.existing == null
               ? 'Add Role / Access Type'
               : 'Edit Access Type',
         ),
+        actions: const [BackButton()],
       ),
       body: ResponsiveContainer(
         maxWidth: 760,

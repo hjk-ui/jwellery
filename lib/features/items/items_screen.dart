@@ -23,9 +23,9 @@ class ItemsAdminScreen extends ConsumerWidget {
       child: Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
-          leading: const BackButton(),
+          leading: const AdminDrawerMenuButton(),
           title: const Text('Items & Variants'),
-          actions: const [AdminDrawerMenuButton()],
+          actions: const [BackButton()],
           bottom: const TabBar(
             indicatorColor: AdminColors.goldDark,
             labelColor: AdminColors.charcoal,

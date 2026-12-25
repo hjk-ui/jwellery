@@ -8,6 +8,7 @@ import '../../core/utils/responsive.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
+import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import '../billing/billing_admin_screen.dart';
 import '../items/items_repository.dart';
@@ -396,7 +397,9 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     }
 
     return Scaffold(
+      drawer: const AdminDrawer(),
       appBar: AppBar(
+        leading: const AdminDrawerMenuButton(),
         title: Text(
           _isEdit ? widget.existing!.leadNumber : 'New Customer Lead',
         ),
@@ -415,6 +418,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               ),
               onPressed: _deleteCurrentLead,
             ),
+          const BackButton(),
         ],
       ),
       body: ResponsiveContainer(

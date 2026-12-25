@@ -62,9 +62,9 @@ class PaymentsAdminScreen extends ConsumerWidget {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: const Text('Payment Management'),
-        actions: const [AdminDrawerMenuButton()],
+        actions: const [BackButton()],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showCollectDialog(context, ref),

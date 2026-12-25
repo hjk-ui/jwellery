@@ -93,7 +93,7 @@ class IncentivesAdminScreen extends ConsumerWidget {
       child: Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
-          leading: const BackButton(),
+          leading: const AdminDrawerMenuButton(),
           title: Text(breadcrumb ?? 'Incentive Management'),
           actions: [
             IconButton(
@@ -104,7 +104,7 @@ class IncentivesAdminScreen extends ConsumerWidget {
                 ref.invalidate(incentiveSettingsProvider);
               },
             ),
-            const AdminDrawerMenuButton(),
+            const BackButton(),
           ],
           bottom: const TabBar(
             indicatorColor: AdminColors.goldDark,
@@ -135,7 +135,7 @@ class IncentiveRulesEditorScreen extends ConsumerWidget {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: Text(breadcrumb ?? 'Staff › Incentive Rules'),
         actions: [
           IconButton(
@@ -143,7 +143,7 @@ class IncentiveRulesEditorScreen extends ConsumerWidget {
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () => ref.invalidate(incentiveSettingsProvider),
           ),
-          const AdminDrawerMenuButton(),
+          const BackButton(),
         ],
       ),
       body: const _RulesTab(),

@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
+import '../../shared/admin_shell.dart';
 import '../items/item_models.dart';
+import '../rates/rates_screen.dart';
 import '../users/employee_model.dart';
 import 'billing_admin_screen.dart';
 
@@ -70,6 +72,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   late String _unit;
   late String _rateSource;
   late VariantModel _selectedVariant;
+  List<RateEntry> _dailyRates = const [];
+  String? _selectedRateCategory;
+  String? _selectedCommodityName;
   final Map<String, TextEditingController> _rolePctCtrls = {};
   final Map<String, TextEditingController> _roleAmtCtrls = {};
 
@@ -121,7 +126,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     final rawUnit = l.unit.toLowerCase();
     _unit = (rawUnit == 'gr' || rawUnit == 'gm') ? 'gr' : 'pc';
     final pm = l.variant.pricingMode;
-    _rateSource = (pm == 'dynamic_gold' || pm == 'dynamic_silver')
+    _rateSource =
+        (pm == 'dynamic_gold' ||
+            pm == 'dynamic_silver' ||
+            pm.startsWith('dynamic:'))
         ? pm
         : (l.rateSource ?? 'static');
     _pcCountCtrl = TextEditingController(
@@ -148,6 +156,59 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     }
 
     _cascadeFromTop(preserveOverride: _manualTotalOverride != null);
+    _loadDailyRates();
+  }
+
+  bool get _isDynamicRate =>
+      _rateSource == 'dynamic' ||
+      _rateSource == 'dynamic_gold' ||
+      _rateSource == 'dynamic_silver' ||
+      _rateSource.startsWith('dynamic:');
+
+  Future<void> _loadDailyRates() async {
+    await DynamicRateVariantStore.ensureLoaded();
+    final storedSource = DynamicRateVariantStore.get(_selectedVariant.id);
+    if (storedSource != null && !_isDynamicRate) {
+      _rateSource = storedSource;
+    }
+    final rates = await const RatesRepository().fetchRates();
+    if (!mounted) return;
+    _dailyRates = rates;
+    if (_isDynamicRate) {
+      final match = resolveDynamicRateEntry(_dailyRates, _rateSource);
+      final dyn = match?.todayRate;
+      setState(() {
+        if (match != null) {
+          _selectedRateCategory = match.category;
+          _selectedCommodityName = match.commodity;
+        }
+        if (dyn != null && dyn > 0) {
+          _rateCtrl.text = _fmtClean(dyn);
+          _cascadeFromTop(fromStage: 0);
+        }
+      });
+    }
+  }
+
+  Future<void> _pickDynamicRate() async {
+    final currentId = _rateSource.startsWith('dynamic:')
+        ? _rateSource.substring('dynamic:'.length)
+        : null;
+    final picked = await Navigator.of(context).push<RateEntry>(
+      MaterialPageRoute(
+        builder: (_) =>
+            RatesScreen(pickMode: true, initialSelectedRateId: currentId),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _rateSource = 'dynamic:${picked.id}';
+        _selectedRateCategory = picked.category;
+        _selectedCommodityName = picked.commodity;
+        _rateCtrl.text = _fmtClean(picked.todayRate);
+        _cascadeFromTop(fromStage: 0);
+      });
+    }
   }
 
   @override
@@ -452,17 +513,11 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
     return Scaffold(
       backgroundColor: AdminColors.background,
+      drawer: const AdminDrawer(),
       appBar: AppBar(
         backgroundColor: AdminColors.surfaceAlt,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_circle_left_rounded,
-            size: 28,
-            color: AdminColors.charcoal,
-          ),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
+        leading: const AdminDrawerMenuButton(),
         title: Text(
           widget.titleOverride ??
               (widget.isCatalogueMode ? 'EDIT VARIANT' : 'EDIT ITEM IN CART'),
@@ -486,6 +541,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                 await widget.onDelete!.call();
               },
             ),
+          const BackButton(),
         ],
       ),
       body: ResponsiveContainer(
@@ -559,61 +615,113 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                       _compactBox(
                         _rateCtrl,
                         width: 112,
-                        onChanged: (_) => _onPercentEdited(1),
+                        onChanged: (_) {
+                          if (_isDynamicRate) {
+                            _rateSource = 'static';
+                            _selectedRateCategory = null;
+                            _selectedCommodityName = null;
+                          }
+                          _onPercentEdited(1);
+                        },
                       ),
                       const SizedBox(width: 8),
                       const Text('= RATE', style: _rowLabelStyle),
                       if (widget.isCatalogueMode) ...[
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Container(
-                            height: 30,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            decoration: BoxDecoration(
-                              color: AdminColors.surface,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: AdminColors.border),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: _rateSource,
-                                isExpanded: true,
-                                isDense: true,
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AdminColors.charcoal,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                height: 30,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
                                 ),
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: 'static',
-                                    child: Text(
-                                      'Static Rate',
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                                decoration: BoxDecoration(
+                                  color: AdminColors.surface,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: AdminColors.border,
                                   ),
-                                  DropdownMenuItem(
-                                    value: 'dynamic_gold',
-                                    child: Text(
-                                      'Dynamic Gold Rate',
-                                      overflow: TextOverflow.ellipsis,
+                                ),
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<String>(
+                                    value: _isDynamicRate ? 'dynamic' : 'static',
+                                    isExpanded: true,
+                                    isDense: true,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AdminColors.charcoal,
                                     ),
+                                    items: const [
+                                      DropdownMenuItem(
+                                        value: 'static',
+                                        child: Text(
+                                          'Static Rate',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'dynamic',
+                                        child: Text(
+                                          'Dynamic',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                    onChanged: (val) async {
+                                      if (val == null) return;
+                                      if (val == 'static') {
+                                        setState(() {
+                                          _rateSource = 'static';
+                                          _selectedRateCategory = null;
+                                          _selectedCommodityName = null;
+                                        });
+                                      } else {
+                                        await _pickDynamicRate();
+                                      }
+                                    },
                                   ),
-                                  DropdownMenuItem(
-                                    value: 'dynamic_silver',
-                                    child: Text(
-                                      'Dynamic Silver Rate',
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                                onChanged: (val) {
-                                  if (val != null) {
-                                    setState(() => _rateSource = val);
-                                  }
-                                },
+                                ),
                               ),
-                            ),
+                              if (_isDynamicRate &&
+                                  _selectedCommodityName != null &&
+                                  _selectedCommodityName!.isNotEmpty)
+                                InkWell(
+                                  onTap: _pickDynamicRate,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 3),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'cat = ${_selectedRateCategory ?? ''}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: AdminColors.goldDark,
+                                          ),
+                                        ),
+                                        Text(
+                                          'com = ${_selectedCommodityName!}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: AdminColors.goldDark,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ],
@@ -803,27 +911,34 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                       ),
                     ),
                   ] else
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Text(
-                          '${_fmtClean(c.unitRate)}  X  ',
-                          style: _rowLabelStyle,
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Text(
+                              '${_fmtClean(c.unitRate)}  X  ',
+                              style: _rowLabelStyle,
+                            ),
+                            _smallPctBox(
+                              _qtyCtrl,
+                              width: 48,
+                              onChanged: (_) => _onPercentEdited(4),
+                            ),
+                            if (widget.isCatalogueMode) ...[
+                              const SizedBox(width: 4),
+                              _unitPicker(),
+                              const Text(' =', style: _rowLabelStyle),
+                            ] else
+                              Text('  $unitLabel =', style: _rowLabelStyle),
+                            const SizedBox(width: 8),
+                            _readOnlyAmtBox(_fmt2(c.qtyTotal), width: 108),
+                          ],
                         ),
-                        _smallPctBox(
-                          _qtyCtrl,
-                          width: 48,
-                          onChanged: (_) => _onPercentEdited(4),
-                        ),
-                        if (widget.isCatalogueMode) ...[
-                          const SizedBox(width: 4),
-                          _unitPicker(),
-                          const Text(' =', style: _rowLabelStyle),
-                        ] else
-                          Text('  $unitLabel =', style: _rowLabelStyle),
-                        const SizedBox(width: 8),
-                        _readOnlyAmtBox(_fmt2(c.qtyTotal), width: 108),
-                      ],
+                      ),
                     ),
                   const SizedBox(height: 8),
 

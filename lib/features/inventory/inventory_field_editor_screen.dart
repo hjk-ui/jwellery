@@ -184,7 +184,7 @@ class _InventoryFieldEditorScreenState
       child: Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
-          leading: const BackButton(),
+          leading: const AdminDrawerMenuButton(),
           title: Text('Inventory › ${widget.fieldType.title}'),
           actions: [
             IconButton(
@@ -195,7 +195,7 @@ class _InventoryFieldEditorScreenState
                 ref.invalidate(variantsListProvider);
               },
             ),
-            const AdminDrawerMenuButton(),
+            const BackButton(),
           ],
         ),
         body: Column(

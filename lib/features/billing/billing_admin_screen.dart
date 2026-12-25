@@ -22,7 +22,9 @@ import '../items/item_models.dart';
 import '../items/items_repository.dart';
 import '../leads/leads_screen.dart';
 import '../payments/payments_screen.dart';
+import '../rates/rates_screen.dart';
 import '../users/employees_repository.dart';
+import 'bill_complete_incentive_screen.dart';
 import 'bill_line_editor_screen.dart';
 import 'bill_save_summary_screen.dart';
 
@@ -386,6 +388,7 @@ class BillingRepository {
     };
 
     // Insert bill_items, deduct inventory, generate incentive_transactions
+    final allInsertedShares = <Map<String, dynamic>>[];
     for (final line in lines) {
       final isGramItem =
           line.variant.pricingMode == 'weight' ||
@@ -480,33 +483,31 @@ class BillingRepository {
       );
 
       if (shares.isNotEmpty) {
-        await c
-            .from('incentive_transactions')
-            .insert(
-              shares
-                  .map(
-                    (s) => {
-                      'bill_id': billId,
-                      'bill_item_id': itemRow['id'],
-                      'bill_number': billNo,
-                      'employee_id': s.employeeId,
-                      'employee_name': s.employeeName,
-                      'role_code': s.roleCode,
-                      'role_name': s.roleName,
-                      'team_id': line.teamId,
-                      'team_name': teamNames[line.teamId] ?? '',
-                      'item_id': line.variant.itemId,
-                      'item_name': line.variant.itemName,
-                      'category_id': line.variant.categoryId,
-                      'category_name': line.variant.categoryName,
-                      'base_amount': s.baseAmount,
-                      'percentage_applied': s.percentageApplied,
-                      'amount': s.amount,
-                      'status': 'pending',
-                    },
-                  )
-                  .toList(),
-            );
+        final shareRows = shares
+            .map(
+              (s) => {
+                'bill_id': billId,
+                'bill_item_id': itemRow['id'],
+                'bill_number': billNo,
+                'employee_id': s.employeeId,
+                'employee_name': s.employeeName,
+                'role_code': s.roleCode,
+                'role_name': s.roleName,
+                'team_id': line.teamId,
+                'team_name': teamNames[line.teamId] ?? '',
+                'item_id': line.variant.itemId,
+                'item_name': line.variant.itemName,
+                'category_id': line.variant.categoryId,
+                'category_name': line.variant.categoryName,
+                'base_amount': s.baseAmount,
+                'percentage_applied': s.percentageApplied,
+                'amount': s.amount,
+                'status': 'pending',
+              },
+            )
+            .toList();
+        allInsertedShares.addAll(shareRows);
+        await c.from('incentive_transactions').insert(shareRows);
       }
     }
 
@@ -526,7 +527,7 @@ class BillingRepository {
       await c.from('leads').update({'status': 'won'}).eq('id', leadId);
     }
 
-    return billRow;
+    return {...billRow, 'incentive_shares': allInsertedShares};
   }
 
   Future<void> printBillPdf(Map<String, dynamic> bill) async {
@@ -688,6 +689,7 @@ class BillingAdminScreen extends ConsumerWidget {
 
     // From Billing tab / Drawer: show only All Bills.
     return Scaffold(
+      drawer: const AdminDrawer(),
       appBar: AppBar(
         leading: const AdminDrawerMenuButton(),
         title: const Text('All Bills'),
@@ -697,6 +699,7 @@ class BillingAdminScreen extends ConsumerWidget {
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () => ref.invalidate(billsListProvider),
           ),
+          const BackButton(),
         ],
       ),
       body: const _BillsListTab(),
@@ -892,6 +895,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
   Future<void> _initDraftOrLead() async {
     await _QuickBillDraftStore.ensureLoaded();
+    await DynamicRateVariantStore.ensureLoaded();
     if (!mounted) return;
     final l = widget.initialLead;
     if (l != null) {
@@ -1073,6 +1077,83 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     return '-';
   }
 
+  void _showDuplicateLineSheet(int idx) {
+    final l = _lines[idx];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AdminColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l.variant.itemName.toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: AdminColors.charcoal,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const CircleAvatar(
+                  backgroundColor: AdminColors.goldSoft,
+                  child: Icon(
+                    Icons.copy_all_rounded,
+                    color: AdminColors.goldDark,
+                  ),
+                ),
+                title: const Text(
+                  'Create Add More',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: const Text(
+                  'Copy this item with all rates, VA, less, staff & notes',
+                  style: TextStyle(fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  setState(() {
+                    for (var i = 0; i < _lines.length; i++) {
+                      if (_lines[i].billLevelOffPercent != 0 ||
+                          _lines[i].manualTotalOverride != null) {
+                        _lines[i] = _lines[i].copyWith(
+                          billLevelOffPercent: 0,
+                          clearManualTotal: true,
+                        );
+                      }
+                    }
+                    _lines.insert(
+                      idx + 1,
+                      l.copyWith(
+                        billLevelOffPercent: 0,
+                        clearManualTotal: true,
+                      ),
+                    );
+                  });
+                  _saveDraft();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('${l.variant.itemName} copied & added'),
+                      duration: const Duration(seconds: 1),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _editLine(int index) async {
     final employees = ref.read(employeesListProvider).value ?? [];
     final allVariants = ref.read(variantsListProvider).value ?? [];
@@ -1104,66 +1185,68 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     if (_recentVariants.length > 12) {
       _recentVariants.removeRange(12, _recentVariants.length);
     }
+    await DynamicRateVariantStore.ensureLoaded();
+    await VariantCalcMetaStore.ensureLoaded();
+    final meta = VariantCalcMetaStore.get(v.id);
+    final pm = DynamicRateVariantStore.get(v.id) ?? v.pricingMode;
+    final isDynamic =
+        pm == 'dynamic_gold' ||
+        pm == 'dynamic_silver' ||
+        pm.startsWith('dynamic:');
+    double? resolvedRate;
+    if (isDynamic) {
+      final rates =
+          ref.read(ratesListProvider).value ??
+          await ref.read(ratesRepositoryProvider).fetchRates();
+      resolvedRate = resolveDynamicRate(rates, pm);
+    }
     final newLine = DraftBillLine(
       variant: v,
       quantity: 1,
       weightGrams: v.weightGrams,
       discountPercent: v.discountPercent,
       valueAdditionPercent: v.valueAdditionPercent,
-      less1Percent: v.discountPercent,
-      va1Percent: v.valueAdditionPercent,
+      customRate: resolvedRate,
+      rateSource: isDynamic ? pm : null,
+      less1Percent: meta?.less1 ?? v.discountPercent,
+      less2Percent: meta?.less2 ?? 0,
+      va1Percent: meta?.va1 ?? v.valueAdditionPercent,
+      va2Percent: meta?.va2 ?? 0,
+      roundOffPercent: meta?.roundPct ?? 0,
+      roundOffRupees: meta?.roundRs ?? 0,
       unit: v.unit.toLowerCase().isEmpty ? 'pc' : v.unit.toLowerCase(),
       salesmanId: _salesId,
       helperId: _helpId,
       assemblerId: _asmId,
       teamId: _teamId,
     );
-    setState(() => _lines.add(newLine));
+    setState(() {
+      for (var i = 0; i < _lines.length; i++) {
+        if (_lines[i].billLevelOffPercent != 0 ||
+            _lines[i].manualTotalOverride != null) {
+          _lines[i] = _lines[i].copyWith(
+            billLevelOffPercent: 0,
+            clearManualTotal: true,
+          );
+        }
+      }
+      _lines.add(newLine);
+    });
     _saveDraft();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_cartScrollCtrl.hasClients) {
-        _cartScrollCtrl.animateTo(
-          _cartScrollCtrl.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
-      }
+      Future.delayed(const Duration(milliseconds: 50), () {
+        if (mounted && _cartScrollCtrl.hasClients) {
+          _cartScrollCtrl.animateTo(
+            _cartScrollCtrl.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          );
+        }
+      });
     });
     if (v.rate <= 0) {
       await _editLine(_lines.length - 1);
     }
-  }
-
-  Widget _posBarButton({
-    required String label,
-    required Color bg,
-    required Color fg,
-    VoidCallback? onTap,
-  }) {
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(9),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(9),
-        onTap: onTap,
-        child: Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              style: TextStyle(
-                color: fg,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _posBarIconButton({
@@ -1304,8 +1387,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     final targetEligibleTotal = (newTotal - fixedTotal)
         .clamp(0, double.infinity)
         .toDouble();
-    final equalDeltaPerLine =
-        (baseEligibleTotal - targetEligibleTotal) / eligibleIndices.length;
+    final discountFraction = baseEligibleTotal > 0
+        ? ((baseEligibleTotal - targetEligibleTotal) / baseEligibleTotal)
+        : 0.0;
 
     setState(() {
       for (final i in eligibleIndices) {
@@ -1314,10 +1398,11 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             .clamp(0, double.infinity)
             .toDouble();
         final baseLineFinal = baseTaxable * (1 + l.variant.gstPercent / 100);
-        final targetLineFinal = (baseLineFinal - equalDeltaPerLine)
+        final targetLineFinal = (baseLineFinal * (1 - discountFraction))
             .clamp(0, double.infinity)
             .toDouble();
-        final requiredTaxable = targetLineFinal / (1 + l.variant.gstPercent / 100);
+        final requiredTaxable =
+            targetLineFinal / (1 + l.variant.gstPercent / 100);
         final neededBillOffAmt = baseTaxable - requiredTaxable;
         final billOffPct = l.subBeforeRoundOff > 0
             ? (neededBillOffAmt * 100 / l.subBeforeRoundOff)
@@ -1340,21 +1425,84 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     _applyGrandTotal(newTotal);
   }
 
-  void _resetBillAmounts() {
-    if (_lines.isEmpty) return;
-    setState(() {
+  void _applyBillLessAmount(double lessAmt) {
+    if (_lines.isEmpty || !mounted) return;
+    final eligibleIndices = <int>[];
+    double eligibleSubTotal = 0;
+    for (var i = 0; i < _lines.length; i++) {
+      if (_lines[i].applyBillLevelOff) {
+        eligibleIndices.add(i);
+        eligibleSubTotal += _lines[i].subBeforeRoundOff;
+      }
+    }
+    if (eligibleIndices.isEmpty) {
       for (var i = 0; i < _lines.length; i++) {
+        eligibleIndices.add(i);
+        eligibleSubTotal += _lines[i].subBeforeRoundOff;
+      }
+    }
+    final pct = eligibleSubTotal > 0 ? (lessAmt * 100 / eligibleSubTotal) : 0.0;
+    setState(() {
+      for (final i in eligibleIndices) {
         _lines[i] = _lines[i].copyWith(
-          billLevelOffPercent: 0,
+          applyBillLevelOff: true,
+          billLevelOffPercent: pct,
           clearManualTotal: true,
         );
       }
     });
     _saveDraft();
+  }
+
+  void _resetBillAmounts() {
+    if (_lines.isEmpty) return;
+    final billOffTotal = _lines.fold<double>(
+      0,
+      (s, l) => s + l.billLevelOffAmt,
+    );
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Reset to real amount'),
-        duration: Duration(seconds: 1),
+      SnackBar(
+        duration: const Duration(seconds: 6),
+        content: Row(
+          children: [
+            Expanded(
+              child: Text(
+                billOffTotal.abs() >= 0.01
+                    ? 'Reset -₹${_fmtNum(billOffTotal)} discount?'
+                    : 'Reset bill amount?',
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                ScaffoldMessenger.of(context).hideCurrentSnackBar();
+              },
+              child: const Text('No', style: TextStyle(color: Colors.white70)),
+            ),
+            TextButton(
+              onPressed: () {
+                ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                if (!mounted) return;
+                setState(() {
+                  for (var i = 0; i < _lines.length; i++) {
+                    _lines[i] = _lines[i].copyWith(
+                      billLevelOffPercent: 0,
+                      clearManualTotal: true,
+                    );
+                  }
+                });
+                _saveDraft();
+              },
+              child: const Text(
+                'Yes',
+                style: TextStyle(
+                  color: Color(0xFFFFEA00),
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1377,6 +1525,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           initialBuyer: _nameCtrl.text.trim(),
           initialBillerId: currentAdmin?.id,
           initialCashierId: _cashierId,
+          onBillLessAmountChanged: _applyBillLessAmount,
         ),
       ),
     );
@@ -1417,17 +1566,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       return;
     }
 
-    final linesToSave = (summary != null && summary.billLessPercent > 0)
-        ? _lines
-              .map(
-                (l) => l.copyWith(
-                  billLevelOffPercent: summary.billLessPercent,
-                  applyBillLevelOff: true,
-                  clearManualTotal: true,
-                ),
-              )
-              .toList()
-        : _lines;
+    final linesToSave = _lines;
 
     final List<({String method, double amount, String ref})> paymentsToSave;
     if (summary != null) {
@@ -1460,11 +1599,150 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         'Address: ${summary.address}',
       if (summary != null && summary.state.isNotEmpty && summary.state != '0')
         'State: ${summary.state}',
+      if (summary != null && summary.gstin.isNotEmpty)
+        'GSTIN: ${summary.gstin}',
       if (summary != null &&
           summary.promiseDate.isNotEmpty &&
           summary.promiseDate.toLowerCase() != 'nil')
         'Promise Date: ${summary.promiseDate}',
     ].join(' | ');
+
+    final resolvedName = effectiveName.isEmpty ? 'Walk-in' : effectiveName;
+    final resolvedCashierId = summary?.cashierId ?? _cashierId;
+
+    if (summary?.isComplete == true) {
+      final savedItemCount = linesToSave.length;
+      final savedLeadId = _leadId;
+      final rawTotal = linesToSave.fold<double>(
+        0,
+        (s, l) => s + l.lineFinalAmount,
+      );
+      final previewFinalAmt = _roundOff ? rawTotal.roundToDouble() : rawTotal;
+
+      // Compute instant preview incentive shares from cached rules & employees
+      final employees = ref.read(employeesListProvider).value ?? const [];
+      final empNames = {for (final e in employees) e.id: e.fullName};
+      final rawRules = ref.read(incentiveSettingsProvider).value ?? const [];
+      final rules = rawRules
+          .where((r) => (r['is_active'] as bool? ?? true))
+          .map(
+            (r) => IncentiveRuleInput(
+              roleCode: r['role_code'] as String? ?? '',
+              roleName: r['role_name'] as String? ?? '',
+              itemId: r['item_id'] as String?,
+              percentage: (r['percentage'] as num?)?.toDouble() ?? 0,
+              perPieceAmount: (r['per_piece_amount'] as num?)?.toDouble() ?? 0,
+              incentiveBase: r['incentive_base'] as String? ?? 'variant_pool',
+              isActive: r['is_active'] as bool? ?? true,
+            ),
+          )
+          .toList();
+
+      final previewShares = <Map<String, dynamic>>[];
+      for (final line in linesToSave) {
+        final isGramItem =
+            line.variant.pricingMode == 'weight' ||
+            line.unit.toLowerCase() == 'gm' ||
+            line.unit.toLowerCase() == 'gr';
+        final incentivePool = (isGramItem && line.weightGrams > 0)
+            ? (line.variant.incentivePerPiece * line.weightGrams) /
+                  line.effectiveQty
+            : line.variant.incentivePerPiece * line.effectiveQty;
+        final assigned = <String, ({String id, String name})>{};
+        void addRole(String code, String? id) {
+          if (id != null && empNames.containsKey(id)) {
+            assigned[code] = (id: id, name: empNames[id]!);
+          }
+        }
+
+        addRole('rm', _rmId);
+        addRole('receptionist', _recId);
+        addRole('consultant', _consId);
+        addRole('cashier', resolvedCashierId);
+        addRole('salesman', line.salesmanId);
+        addRole('helper', line.helperId);
+        addRole('assembler', line.assemblerId);
+
+        final shares = AdminIncentiveCalculator.distributeForBillItem(
+          rules: rules,
+          assignedByRole: assigned,
+          itemId: line.variant.itemId,
+          quantity: line.effectiveQty,
+          incentivePool: incentivePool,
+          taxableAmount: line.taxableValue,
+          finalAmount: line.lineFinalAmount,
+        );
+        for (final s in shares) {
+          previewShares.add({
+            'item_name': line.variant.itemName,
+            'employee_name': s.employeeName,
+            'role_name': s.roleName,
+            'percentage_applied': s.percentageApplied,
+            'amount': s.amount,
+          });
+        }
+      }
+
+      final previewBill = <String, dynamic>{
+        'bill_number':
+            (widget.existingBill?['bill_number'] as String?) ?? 'SAVING...',
+        'customer_name': resolvedName,
+        'final_amount': previewFinalAmt,
+      };
+
+      final saveFuture = ref
+          .read(billingRepositoryProvider)
+          .createBill(
+            existingBillId: widget.existingBill?['id'] as String?,
+            customerName: resolvedName,
+            customerPhone: effectivePhone,
+            leadId: savedLeadId,
+            rmId: _rmId,
+            receptionistId: _recId,
+            consultantId: _consId,
+            cashierId: resolvedCashierId,
+            lines: linesToSave,
+            roundToNearestRupee: _roundOff,
+            payments: paymentsToSave,
+            notes: extraNotes,
+          )
+          .then((saved) {
+            ref.invalidate(billsListProvider);
+            ref.invalidate(inventoryListProvider);
+            ref.invalidate(inventoryTxProvider);
+            ref.invalidate(variantsListProvider);
+            ref.invalidate(incentiveTxListProvider);
+            ref.invalidate(paymentsListProvider);
+            ref.invalidate(leadsListProvider);
+            return saved;
+          });
+
+      _QuickBillDraftStore.clear(savedLeadId);
+      setState(() {
+        _nameCtrl.clear();
+        _phoneCtrl.clear();
+        _payAmtCtrl.clear();
+        _payRefCtrl.clear();
+        _notesCtrl.clear();
+        _leadId = null;
+        _lines.clear();
+      });
+
+      final anotherBill = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => BillCompleteIncentiveScreen(
+            bill: previewBill,
+            incentiveShares: previewShares,
+            itemCount: savedItemCount,
+            saveFuture: saveFuture,
+          ),
+        ),
+      );
+      if (anotherBill != true && mounted) {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
 
     setState(() => _saving = true);
     try {
@@ -1472,13 +1750,13 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           .read(billingRepositoryProvider)
           .createBill(
             existingBillId: widget.existingBill?['id'] as String?,
-            customerName: effectiveName.isEmpty ? 'Walk-in' : effectiveName,
+            customerName: resolvedName,
             customerPhone: effectivePhone,
             leadId: _leadId,
             rmId: _rmId,
             receptionistId: _recId,
             consultantId: _consId,
-            cashierId: summary?.cashierId ?? _cashierId,
+            cashierId: resolvedCashierId,
             lines: linesToSave,
             roundToNearestRupee: _roundOff,
             payments: paymentsToSave,
@@ -1506,15 +1784,13 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              summary?.isComplete == true
-                  ? 'Bill completed successfully!'
-                  : (widget.existingBill != null
-                        ? 'Bill updated & saved!'
-                        : 'Bill saved, stock updated & incentives calculated!'),
+              widget.existingBill != null
+                  ? 'Bill updated & saved!'
+                  : 'Bill saved, stock updated & incentives calculated!',
             ),
           ),
         );
-        if (widget.existingBill != null || summary?.isComplete == true) {
+        if (widget.existingBill != null) {
           Navigator.of(context).pop();
         }
       }
@@ -1536,6 +1812,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     final items = ref.watch(itemsListProvider).value ?? [];
     final variants = ref.watch(variantsListProvider).value ?? [];
     final employees = ref.watch(employeesListProvider).value ?? [];
+    final rates = ref.watch(ratesListProvider).value ?? [];
 
     // Ensure valid category & item selections for quick picker
     final activeCategoryId = categories.any((c) => c.id == _selectedCategoryId)
@@ -1552,7 +1829,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
     final filteredVariants = activeItemId == null
         ? <VariantModel>[]
-        : (variants.where((v) => v.itemId == activeItemId).toList()
+        : (variants
+              .where((v) => v.itemId == activeItemId && v.isActive)
+              .toList()
             ..sort((a, b) => a.rate.compareTo(b.rate)));
 
     final selectedLead =
@@ -1709,511 +1988,616 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           ),
         ),
 
-        // Zoomable Cart Table Header + Scrollable Cart Lines
-        Expanded(
-          child: InteractiveViewer(
-            minScale: 1.0,
-            maxScale: 3.0,
-            panEnabled: true,
-            scaleEnabled: true,
-            boundaryMargin: EdgeInsets.zero,
-            child: Column(
-              children: [
-                // Compact Cart Table Header
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: const BoxDecoration(
-                    color: AdminColors.surfaceAlt,
-                    border: Border(
-                      top: BorderSide(color: AdminColors.border),
-                      bottom: BorderSide(color: AdminColors.border),
+        // Zoomable Cart Table Header + Scrollable Cart Lines (shows ~3 items, rest scroll)
+        Builder(
+          builder: (context) {
+            final showPicker =
+                MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                MediaQuery.sizeOf(context).height >= 540;
+            final tableWidget = InteractiveViewer(
+              minScale: 1.0,
+              maxScale: 3.0,
+              panEnabled: true,
+              scaleEnabled: true,
+              boundaryMargin: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  // Compact Cart Table Header
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: AdminColors.surfaceAlt,
+                      border: Border(
+                        top: BorderSide(color: AdminColors.border),
+                        bottom: BorderSide(color: AdminColors.border),
+                      ),
+                    ),
+                    child: const Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 15,
+                              child: Text('ITEM', style: _tableHdrStyle),
+                            ),
+                            Expanded(
+                              flex: 8,
+                              child: Text(
+                                'QTY',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 11,
+                              child: Text(
+                                'AMT',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 10,
+                              child: Text(
+                                '+/-',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 11,
+                              child: Text(
+                                'SUM',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 10,
+                              child: Text(
+                                'GST',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 12,
+                              child: Text(
+                                'AMT',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 2),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text('Salesman', style: _tableSubHdrStyle),
+                            ),
+                            Expanded(
+                              child: Text(
+                                'Helper',
+                                style: _tableSubHdrStyle,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                'Assembler',
+                                style: _tableSubHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  child: const Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            flex: 15,
-                            child: Text('ITEM', style: _tableHdrStyle),
-                          ),
-                          Expanded(
-                            flex: 8,
-                            child: Text(
-                              'QTY',
-                              style: _tableHdrStyle,
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                          Expanded(
-                            flex: 11,
-                            child: Text(
-                              'AMT',
-                              style: _tableHdrStyle,
-                              textAlign: TextAlign.right,
-                            ),
-                          ),
-                          Expanded(
-                            flex: 10,
-                            child: Text(
-                              '+/-',
-                              style: _tableHdrStyle,
-                              textAlign: TextAlign.right,
-                            ),
-                          ),
-                          Expanded(
-                            flex: 11,
-                            child: Text(
-                              'SUM',
-                              style: _tableHdrStyle,
-                              textAlign: TextAlign.right,
-                            ),
-                          ),
-                          Expanded(
-                            flex: 10,
-                            child: Text(
-                              'GST',
-                              style: _tableHdrStyle,
-                              textAlign: TextAlign.right,
-                            ),
-                          ),
-                          Expanded(
-                            flex: 12,
-                            child: Text(
-                              'AMT',
-                              style: _tableHdrStyle,
-                              textAlign: TextAlign.right,
-                            ),
-                          ),
-                        ],
-                      ),
-                      SizedBox(height: 2),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text('Salesman', style: _tableSubHdrStyle),
-                          ),
-                          Expanded(
-                            child: Text(
-                              'Helper',
-                              style: _tableSubHdrStyle,
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                          Expanded(
-                            child: Text(
-                              'Assembler',
-                              style: _tableSubHdrStyle,
-                              textAlign: TextAlign.right,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
 
-                // Scrollable Cart Lines
-                Expanded(
-                  child: _lines.isEmpty
-                      ? Center(
-                          child: Text(
-                            'Tap an item below to add to bill',
-                            style: TextStyle(
-                              color: AdminColors.muted.withValues(alpha: 0.8),
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
+                  // Scrollable Cart Lines
+                  Expanded(
+                    child: _lines.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Tap an item below to add to bill',
+                              style: TextStyle(
+                                color: AdminColors.muted.withValues(alpha: 0.8),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
-                          ),
-                        )
-                      : ListView.separated(
-                          controller: _cartScrollCtrl,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 4,
-                          ),
-                          itemCount: _lines.length,
-                          separatorBuilder: (_, _) => const Divider(height: 6),
-                          itemBuilder: (_, idx) {
-                            final l = _lines[idx];
-                            final cat = categories
-                                .where((c) => c.id == l.variant.categoryId)
-                                .firstOrNull;
-                            final rawHsn =
-                                (cat != null && cat.hsnCode.trim().isNotEmpty)
-                                ? cat.hsnCode.trim()
-                                : l.variant.hsnCode.trim();
-                            final hsn = rawHsn.isNotEmpty
-                                ? '  HSN $rawHsn'
-                                : '';
-                            final unitUpper = l.unit.trim().isEmpty
-                                ? 'PC'
-                                : l.unit.toUpperCase();
-                            final isGram =
-                                l.variant.pricingMode == 'weight' ||
-                                unitUpper == 'GM' ||
-                                unitUpper == 'GR';
+                          )
+                        : ListView.separated(
+                            controller: _cartScrollCtrl,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 4,
+                            ),
+                            itemCount: _lines.length,
+                            separatorBuilder: (_, _) =>
+                                const Divider(height: 6),
+                            itemBuilder: (_, idx) {
+                              final l = _lines[idx];
+                              final cat = categories
+                                  .where((c) => c.id == l.variant.categoryId)
+                                  .firstOrNull;
+                              final rawHsn =
+                                  (cat != null && cat.hsnCode.trim().isNotEmpty)
+                                  ? cat.hsnCode.trim()
+                                  : l.variant.hsnCode.trim();
+                              final hsn = rawHsn.isNotEmpty
+                                  ? '  HSN $rawHsn'
+                                  : '';
+                              final unitUpper = l.unit.trim().isEmpty
+                                  ? 'PC'
+                                  : l.unit.toUpperCase();
+                              final isGram =
+                                  l.variant.pricingMode == 'weight' ||
+                                  unitUpper == 'GM' ||
+                                  unitUpper == 'GR';
 
-                            // Build inline formula title exactly like the invoice preview
-                            final titleText =
-                                '${idx + 1}>${l.variant.itemName.toUpperCase()}';
-                            final formulaBuf = StringBuffer(
-                              ' @ ${_fmtNum(l.effectiveRate)}',
-                            );
-                            if (isGram && l.weightGrams > 0) {
-                              if (l.va1Percent > 0) {
-                                formulaBuf.write(
-                                  '+VA ${_fmtNum(l.va1Percent)}%=${_fmtNum(l.afterVa1)}',
-                                );
-                              }
-                              if (l.less1Percent > 0) {
-                                formulaBuf.write(
-                                  '-${_fmtNum(l.less1Percent)}%=${_fmtNum(l.afterLess1)}',
-                                );
-                              }
-                              if (l.less2Percent > 0) {
-                                formulaBuf.write(
-                                  '-${_fmtNum(l.less2Percent)}%=${_fmtNum(l.afterLess2)}',
-                                );
-                              }
-                              final gramGross = l.itemAt * l.weightGrams;
-                              formulaBuf.write(
-                                ' X ${_fmtNum(l.weightGrams)} gr =${_fmtNum(gramGross)}',
+                              // Build inline formula title exactly like the invoice preview
+                              final titleText =
+                                  '${idx + 1}>${l.variant.itemName.toUpperCase()}';
+                              final formulaBuf = StringBuffer(
+                                ' @ ${_fmtNum(l.effectiveRate)}',
                               );
-                              if (l.va2Percent > 0) {
+                              if (isGram && l.weightGrams > 0) {
+                                if (l.va1Percent > 0) {
+                                  formulaBuf.write(
+                                    '+VA ${_fmtNum(l.va1Percent)}%=${_fmtNum(l.afterVa1)}',
+                                  );
+                                }
+                                if (l.less1Percent > 0) {
+                                  formulaBuf.write(
+                                    '-${_fmtNum(l.less1Percent)}%=${_fmtNum(l.afterLess1)}',
+                                  );
+                                }
+                                if (l.less2Percent > 0) {
+                                  formulaBuf.write(
+                                    '-${_fmtNum(l.less2Percent)}%=${_fmtNum(l.afterLess2)}',
+                                  );
+                                }
+                                final gramGross = l.itemAt * l.weightGrams;
                                 formulaBuf.write(
-                                  '+VA${_fmtNum(l.va2Amt)}=${_fmtNum(gramGross + l.va2Amt)}',
+                                  ' X ${_fmtNum(l.weightGrams)} gr =${_fmtNum(gramGross)}',
                                 );
-                              }
-                              final pp =
-                                  (gramGross + l.va2Amt) / l.effectiveQty;
-                              formulaBuf.write(
-                                ' / ${_fmtNum(l.effectiveQty)}pc =${_fmtNum(pp)} pp',
-                              );
-                            } else {
-                              if (l.va1Percent > 0) {
+                                if (l.va2Percent > 0) {
+                                  formulaBuf.write(
+                                    '+VA${_fmtNum(l.va2Amt)}=${_fmtNum(gramGross + l.va2Amt)}',
+                                  );
+                                }
+                                final pp =
+                                    (gramGross + l.va2Amt) / l.effectiveQty;
                                 formulaBuf.write(
-                                  '+VA ${_fmtNum(l.va1Percent)}%=${_fmtNum(l.afterVa1)}',
+                                  ' / ${_fmtNum(l.effectiveQty)}pc =${_fmtNum(pp)} pp',
                                 );
+                              } else {
+                                if (l.va1Percent > 0) {
+                                  formulaBuf.write(
+                                    '+VA ${_fmtNum(l.va1Percent)}%=${_fmtNum(l.afterVa1)}',
+                                  );
+                                }
+                                if (l.less1Percent > 0) {
+                                  formulaBuf.write(
+                                    '-${_fmtNum(l.less1Percent)}%=${_fmtNum(l.afterLess1)}',
+                                  );
+                                }
+                                if (l.less2Percent > 0) {
+                                  formulaBuf.write(
+                                    '-${_fmtNum(l.less2Percent)}%=${_fmtNum(l.afterLess2)}',
+                                  );
+                                }
                               }
-                              if (l.less1Percent > 0) {
-                                formulaBuf.write(
-                                  '-${_fmtNum(l.less1Percent)}%=${_fmtNum(l.afterLess1)}',
-                                );
-                              }
-                              if (l.less2Percent > 0) {
-                                formulaBuf.write(
-                                  '-${_fmtNum(l.less2Percent)}%=${_fmtNum(l.afterLess2)}',
-                                );
-                              }
-                            }
 
-                            final netDelta = l.taxableValue - l.totalBeforeLess;
-                            final deltaText = netDelta >= 0
-                                ? '+${netDelta.toStringAsFixed(0)}'
-                                : '-${netDelta.abs().toStringAsFixed(0)}';
-                            final prevCat = idx > 0
-                                ? _lines[idx - 1].variant.categoryName
-                                      .trim()
-                                      .toLowerCase()
-                                : null;
-                            final showCategoryHeader =
-                                idx == 0 ||
-                                l.variant.categoryName.trim().toLowerCase() !=
-                                    prevCat;
+                              final netDelta =
+                                  l.taxableValue - l.totalBeforeLess;
+                              final deltaText = netDelta >= 0
+                                  ? '+${netDelta.toStringAsFixed(0)}'
+                                  : '-${netDelta.abs().toStringAsFixed(0)}';
+                              final prevCat = idx > 0
+                                  ? _lines[idx - 1].variant.categoryName
+                                        .trim()
+                                        .toLowerCase()
+                                  : null;
+                              final showCategoryHeader =
+                                  idx == 0 ||
+                                  l.variant.categoryName.trim().toLowerCase() !=
+                                      prevCat;
 
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (showCategoryHeader)
-                                  Text(
-                                    'CATEGORY : ${l.variant.categoryName.toUpperCase()}$hsn  GST ${_fmtNum(l.variant.gstPercent)}%',
-                                    style: const TextStyle(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: AdminColors.muted,
-                                    ),
-                                  ),
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.center,
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onLongPress: () => _showDuplicateLineSheet(idx),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Expanded(
-                                      child: Text.rich(
-                                        TextSpan(
-                                          children: [
-                                            TextSpan(
-                                              text: titleText,
-                                              style: const TextStyle(
-                                                fontSize: 12.5,
-                                                fontWeight: FontWeight.w800,
-                                                color: AdminColors.charcoal,
-                                              ),
-                                            ),
-                                            TextSpan(
-                                              text: formulaBuf.toString(),
-                                              style: const TextStyle(
-                                                fontSize: 10.0,
-                                                fontWeight: FontWeight.w600,
-                                                color: AdminColors.charcoalSoft,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    InkWell(
-                                      borderRadius: BorderRadius.circular(6),
-                                      onTap: () => _editLine(idx),
-                                      child: const Padding(
-                                        padding: EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 2,
-                                        ),
-                                        child: Icon(
-                                          Icons.edit_outlined,
-                                          size: 17,
-                                          color: AdminColors.charcoalSoft,
-                                        ),
-                                      ),
-                                    ),
-                                    InkWell(
-                                      borderRadius: BorderRadius.circular(6),
-                                      onTap: () async {
-                                        final itemName = l.variant.itemName;
-                                        final ok = await showDialog<bool>(
-                                          context: context,
-                                          builder: (dCtx) => AlertDialog(
-                                            title: const Text('Remove Item?'),
-                                            content: Text(
-                                              'Are you sure you want to remove "$itemName" from this bill?',
-                                            ),
-                                            actions: [
-                                              TextButton(
-                                                onPressed: () => Navigator.of(
-                                                  dCtx,
-                                                ).pop(false),
-                                                child: const Text('Cancel'),
-                                              ),
-                                              FilledButton(
-                                                style: FilledButton.styleFrom(
-                                                  backgroundColor:
-                                                      AdminColors.danger,
-                                                ),
-                                                onPressed: () => Navigator.of(
-                                                  dCtx,
-                                                ).pop(true),
-                                                child: const Text('Delete'),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                        if (ok != true || !context.mounted) {
-                                          return;
-                                        }
-                                        setState(() => _lines.removeAt(idx));
-                                        _saveDraft();
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
-                                          SnackBar(
-                                            content: Text('$itemName deleted'),
-                                          ),
-                                        );
-                                      },
-                                      child: const Padding(
-                                        padding: EdgeInsets.symmetric(
-                                          horizontal: 4,
-                                          vertical: 2,
-                                        ),
-                                        child: Icon(
-                                          Icons.delete_outline_rounded,
-                                          size: 17,
-                                          color: AdminColors.danger,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                if (l.note.trim().isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 2),
-                                    child: Text(
-                                      'Notes: ${l.note.trim()}',
+                                  if (showCategoryHeader)
+                                    Text(
+                                      'CATEGORY : ${l.variant.categoryName.toUpperCase()}$hsn  GST ${_fmtNum(l.variant.gstPercent)}%',
                                       style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontStyle: FontStyle.italic,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
                                         color: AdminColors.muted,
                                       ),
                                     ),
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      Expanded(
+                                        child: Text.rich(
+                                          TextSpan(
+                                            children: [
+                                              TextSpan(
+                                                text: titleText,
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: AdminColors.charcoal,
+                                                ),
+                                              ),
+                                              TextSpan(
+                                                text: formulaBuf.toString(),
+                                                style: const TextStyle(
+                                                  fontSize: 10.0,
+                                                  fontWeight: FontWeight.w600,
+                                                  color:
+                                                      AdminColors.charcoalSoft,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(6),
+                                        onTap: () => _editLine(idx),
+                                        child: const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          child: Icon(
+                                            Icons.edit_outlined,
+                                            size: 17,
+                                            color: AdminColors.charcoalSoft,
+                                          ),
+                                        ),
+                                      ),
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(6),
+                                        onTap: () async {
+                                          final itemName = l.variant.itemName;
+                                          final ok = await showDialog<bool>(
+                                            context: context,
+                                            builder: (dCtx) => AlertDialog(
+                                              title: const Text('Remove Item?'),
+                                              content: Text(
+                                                'Are you sure you want to remove "$itemName" from this bill?',
+                                              ),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.of(
+                                                    dCtx,
+                                                  ).pop(false),
+                                                  child: const Text('Cancel'),
+                                                ),
+                                                FilledButton(
+                                                  style: FilledButton.styleFrom(
+                                                    backgroundColor:
+                                                        AdminColors.danger,
+                                                  ),
+                                                  onPressed: () => Navigator.of(
+                                                    dCtx,
+                                                  ).pop(true),
+                                                  child: const Text('Delete'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (ok != true || !context.mounted) {
+                                            return;
+                                          }
+                                          setState(() => _lines.removeAt(idx));
+                                          _saveDraft();
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                '$itemName deleted',
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                        child: const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 2,
+                                          ),
+                                          child: Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 17,
+                                            color: AdminColors.danger,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      flex: 15,
-                                      child: _fitTableCell(
-                                        l.effectiveRate.toStringAsFixed(2),
-                                        _tableValStyle,
-                                        Alignment.centerLeft,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 8,
-                                      child: _fitTableCell(
-                                        'X ${_fmtNum(l.effectiveQty)} $unitUpper',
-                                        _tableValStyle.copyWith(fontSize: 10.5),
-                                        Alignment.center,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 11,
-                                      child: _fitTableCell(
-                                        '=${l.totalBeforeLess.toStringAsFixed(0)}',
-                                        _tableValStyle,
-                                        Alignment.centerRight,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 10,
-                                      child: _fitTableCell(
-                                        deltaText,
-                                        _tableValStyle.copyWith(
-                                          color: netDelta < 0
-                                              ? AdminColors.danger
-                                              : (netDelta > 0
-                                                    ? AdminColors.success
-                                                    : AdminColors.muted),
-                                        ),
-                                        Alignment.centerRight,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 11,
-                                      child: _fitTableCell(
-                                        '=${_fmtNum(l.taxableValue)}',
-                                        _tableValStyle,
-                                        Alignment.centerRight,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 10,
-                                      child: _fitTableCell(
-                                        '+${_fmtNum(l.gstAmount)}',
-                                        _tableValStyle,
-                                        Alignment.centerRight,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 12,
-                                      child: _fitTableCell(
-                                        '=${l.lineFinalAmount.round()}',
-                                        _tableValStyle.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                        Alignment.centerRight,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 2),
-                                // Detailed adjustments breakdown: Incl. (-50%-20%=3125) (-R. off 100) (VA 100)
-                                if (l.less1Percent > 0 ||
-                                    l.less2Percent > 0 ||
-                                    l.va1Percent > 0 ||
-                                    l.va2Percent > 0 ||
-                                    l.roundOffRupees.abs() > 0.005 ||
-                                    (l.applyBillLevelOff &&
-                                        l.billLevelOffPercent > 0)) ...[
-                                  const SizedBox(height: 2),
-                                  Builder(
-                                    builder: (_) {
-                                      final parts = <String>[];
-                                      if (l.less1Percent > 0 ||
-                                          l.less2Percent > 0) {
-                                        final lb = StringBuffer('(');
-                                        if (l.less1Percent > 0) {
-                                          lb.write('-${_fmtNum(l.less1Percent)}%');
-                                        }
-                                        if (l.less2Percent > 0) {
-                                          lb.write('-${_fmtNum(l.less2Percent)}%');
-                                        }
-                                        lb.write('=${_fmtNum(l.afterLess2)})');
-                                        parts.add(lb.toString());
-                                      }
-                                      if (l.roundOffRupees.abs() > 0.005) {
-                                        parts.add(
-                                          l.roundOffRupees > 0
-                                              ? '(-R. off ${_fmtNum(l.roundOffRupees)})'
-                                              : '(+R. off ${_fmtNum(l.roundOffRupees.abs())})',
-                                        );
-                                      }
-                                      final totalVaAmt =
-                                          l.va1Amt * l.effectiveQty + l.va2Amt;
-                                      if (l.va1Percent > 0 ||
-                                          l.va2Percent > 0) {
-                                        parts.add('(VA ${_fmtNum(totalVaAmt)})');
-                                      }
-                                      if (l.applyBillLevelOff &&
-                                          l.billLevelOffPercent > 0) {
-                                        parts.add(
-                                          '(-Bill off ${_fmtNum(l.billLevelOffAmt)})',
-                                        );
-                                      }
-                                      return Text(
-                                        'Incl. ${parts.join(' ')}',
+                                  if (l.note.trim().isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 2),
+                                      child: Text(
+                                        'Notes: ${l.note.trim()}',
                                         style: const TextStyle(
                                           fontSize: 10.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: AdminColors.charcoalSoft,
+                                          fontStyle: FontStyle.italic,
+                                          color: AdminColors.muted,
                                         ),
-                                      );
-                                    },
+                                      ),
+                                    ),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        flex: 15,
+                                        child: _fitTableCell(
+                                          l.effectiveRate.toStringAsFixed(2),
+                                          _tableValStyle,
+                                          Alignment.centerLeft,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 8,
+                                        child: _fitTableCell(
+                                          'X ${_fmtNum(l.effectiveQty)} $unitUpper',
+                                          _tableValStyle.copyWith(
+                                            fontSize: 10.5,
+                                          ),
+                                          Alignment.center,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 11,
+                                        child: _fitTableCell(
+                                          '=${l.totalBeforeLess.toStringAsFixed(0)}',
+                                          _tableValStyle,
+                                          Alignment.centerRight,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 10,
+                                        child: _fitTableCell(
+                                          deltaText,
+                                          _tableValStyle.copyWith(
+                                            color: netDelta < 0
+                                                ? AdminColors.danger
+                                                : (netDelta > 0
+                                                      ? AdminColors.success
+                                                      : AdminColors.muted),
+                                          ),
+                                          Alignment.centerRight,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 11,
+                                        child: _fitTableCell(
+                                          '=${_fmtNum(l.taxableValue)}',
+                                          _tableValStyle,
+                                          Alignment.centerRight,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 10,
+                                        child: _fitTableCell(
+                                          '+${_fmtNum(l.gstAmount)}',
+                                          _tableValStyle,
+                                          Alignment.centerRight,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 12,
+                                        child: _fitTableCell(
+                                          '=${l.lineFinalAmount.round()}',
+                                          _tableValStyle.copyWith(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                          Alignment.centerRight,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                                const SizedBox(height: 2),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        _empName(employees, l.salesmanId),
-                                        style: _staffValStyle,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: Text(
-                                        _empName(employees, l.helperId),
-                                        style: _staffValStyle,
-                                        textAlign: TextAlign.center,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: Text(
-                                        _empName(employees, l.assemblerId),
-                                        style: _staffValStyle,
-                                        textAlign: TextAlign.right,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                                  const SizedBox(height: 2),
+                                  // Detailed adjustments breakdown: Incl. (-50%-20%=3125) (-R. off 100) (VA 100)
+                                  if (l.less1Percent > 0 ||
+                                      l.less2Percent > 0 ||
+                                      l.va1Percent > 0 ||
+                                      l.va2Percent > 0 ||
+                                      l.roundOffRupees.abs() > 0.005 ||
+                                      (l.applyBillLevelOff &&
+                                          l.billLevelOffPercent > 0)) ...[
+                                    const SizedBox(height: 2),
+                                    Builder(
+                                      builder: (_) {
+                                        final parts = <String>[];
+                                        if (l.less1Percent > 0 ||
+                                            l.less2Percent > 0) {
+                                          final lb = StringBuffer('(');
+                                          if (l.less1Percent > 0) {
+                                            lb.write(
+                                              '-${_fmtNum(l.less1Percent)}%',
+                                            );
+                                          }
+                                          if (l.less2Percent > 0) {
+                                            lb.write(
+                                              '-${_fmtNum(l.less2Percent)}%',
+                                            );
+                                          }
+                                          lb.write(
+                                            '=${_fmtNum(l.afterLess2)})',
+                                          );
+                                          parts.add(lb.toString());
+                                        }
+                                        if (l.roundOffRupees.abs() > 0.005) {
+                                          parts.add(
+                                            l.roundOffRupees > 0
+                                                ? '(-R. off ${_fmtNum(l.roundOffRupees)})'
+                                                : '(+R. off ${_fmtNum(l.roundOffRupees.abs())})',
+                                          );
+                                        }
+                                        final totalVaAmt =
+                                            l.va1Amt * l.effectiveQty +
+                                            l.va2Amt;
+                                        if (l.va1Percent > 0 ||
+                                            l.va2Percent > 0) {
+                                          parts.add(
+                                            '(+VA ${_fmtNum(totalVaAmt)})',
+                                          );
+                                        }
+                                        if (l.applyBillLevelOff &&
+                                            l.billLevelOffPercent > 0) {
+                                          parts.add(
+                                            '(-Bill off ${_fmtNum(l.billLevelOffAmt)})',
+                                          );
+                                        }
+                                        return Text(
+                                          'Incl. ${parts.join(' ')}',
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: AdminColors.charcoalSoft,
+                                          ),
+                                        );
+                                      },
                                     ),
                                   ],
+                                  const SizedBox(height: 2),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          _empName(employees, l.salesmanId),
+                                          style: _staffValStyle,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          _empName(employees, l.helperId),
+                                          style: _staffValStyle,
+                                          textAlign: TextAlign.center,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          _empName(employees, l.assemblerId),
+                                          style: _staffValStyle,
+                                          textAlign: TextAlign.right,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                                 ),
-                              ],
-                            );
-                          },
+                              );
+                            },
+                          ),
+                  ),
+                  // Totals Summary Row (zooms together with table header & lines)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+                    decoration: const BoxDecoration(
+                      color: AdminColors.surface,
+                      border: Border(
+                        top: BorderSide(color: AdminColors.border),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 23,
+                          child: _fitTableCell(
+                            '${_fmtNum(totalPcs)} pc',
+                            const TextStyle(
+                              fontSize: 12.5,
+                              color: AdminColors.muted,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            Alignment.centerLeft,
+                          ),
                         ),
-                ),
-              ],
-            ),
-          ),
+                        Expanded(
+                          flex: 11,
+                          child: _fitTableCell(
+                            _fmtNum(totalBeforeLess),
+                            _tableValStyle.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                            Alignment.centerRight,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 10,
+                          child: _fitTableCell(
+                            '-${_fmtNum(totalLess)}',
+                            _tableValStyle.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                            Alignment.centerRight,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 11,
+                          child: _fitTableCell(
+                            _fmtNum(totalSum),
+                            _tableValStyle.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                            Alignment.centerRight,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 10,
+                          child: _fitTableCell(
+                            '+${_fmtNum(totalGst)}',
+                            _tableValStyle.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                            Alignment.centerRight,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 12,
+                          child: _fitTableCell(
+                            '=${grandTotal.round()}',
+                            _tableValStyle.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                            Alignment.centerRight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+            return showPicker
+                ? SizedBox(height: 280, child: tableWidget)
+                : Expanded(child: tableWidget);
+          },
         ),
 
-        // Totals Summary Bar
+        // Bottom Action Bar
         Container(
           padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
           decoration: const BoxDecoration(
@@ -2222,63 +2606,6 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           ),
           child: Column(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    flex: 23,
-                    child: _fitTableCell(
-                      '${_fmtNum(totalPcs)} pc',
-                      const TextStyle(
-                        fontSize: 12.5,
-                        color: AdminColors.muted,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      Alignment.centerLeft,
-                    ),
-                  ),
-                  Expanded(
-                    flex: 11,
-                    child: _fitTableCell(
-                      _fmtNum(totalBeforeLess),
-                      _tableValStyle.copyWith(fontWeight: FontWeight.w700),
-                      Alignment.centerRight,
-                    ),
-                  ),
-                  Expanded(
-                    flex: 10,
-                    child: _fitTableCell(
-                      '-${_fmtNum(totalLess)}',
-                      _tableValStyle.copyWith(fontWeight: FontWeight.w700),
-                      Alignment.centerRight,
-                    ),
-                  ),
-                  Expanded(
-                    flex: 11,
-                    child: _fitTableCell(
-                      _fmtNum(totalSum),
-                      _tableValStyle.copyWith(fontWeight: FontWeight.w700),
-                      Alignment.centerRight,
-                    ),
-                  ),
-                  Expanded(
-                    flex: 10,
-                    child: _fitTableCell(
-                      '+${_fmtNum(totalGst)}',
-                      _tableValStyle.copyWith(fontWeight: FontWeight.w700),
-                      Alignment.centerRight,
-                    ),
-                  ),
-                  Expanded(
-                    flex: 12,
-                    child: _fitTableCell(
-                      '=${grandTotal.round()}',
-                      _tableValStyle.copyWith(fontWeight: FontWeight.w800),
-                      Alignment.centerRight,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
               Row(
                 children: [
                   _posBarIconButton(
@@ -2361,16 +2688,52 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                           0,
                           (s, l) => s + l.billLevelOffAmt,
                         );
-                        final resetLabel = billOffTotal.abs() < 0.01
-                            ? 'Reset'
-                            : (billOffTotal > 0
-                                  ? 'Reset ₹${_fmtNum(billOffTotal)}'
-                                  : 'Reset -₹${_fmtNum(billOffTotal.abs())}');
-                        return _posBarButton(
-                          label: resetLabel,
-                          bg: const Color(0xFF6B7280),
-                          fg: Colors.white,
-                          onTap: _resetBillAmounts,
+                        final hasAmt = billOffTotal.abs() >= 0.01;
+                        final amtText = billOffTotal > 0
+                            ? '₹${_fmtNum(billOffTotal)}'
+                            : '-₹${_fmtNum(billOffTotal.abs())}';
+                        return Material(
+                          color: const Color(0xFF6B7280),
+                          borderRadius: BorderRadius.circular(9),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: _resetBillAmounts,
+                            child: Container(
+                              height: 36,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              alignment: Alignment.center,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Reset',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        height: 1.05,
+                                      ),
+                                    ),
+                                    if (hasAmt)
+                                      Text(
+                                        amtText,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.05,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         );
                       },
                     ),
@@ -2481,120 +2844,82 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         // Hidden while soft keyboard is open or viewport is too tight to prevent overflow.
         if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
             MediaQuery.sizeOf(context).height >= 540)
-          Container(
-            color: AdminColors.background,
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Recent pill + Category pills
-                SizedBox(
-                  height: 34,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: categories.length + 1,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (_, idx) {
-                      if (idx == 0) {
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: () => setState(() => _showRecent = true),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: _showRecent
-                                  ? AdminColors.goldDark
-                                  : AdminColors.surface,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
+          Expanded(
+            child: LayoutBuilder(
+              builder: (_, constraints) {
+                if (constraints.maxHeight < 130) {
+                  return const SizedBox.shrink();
+                }
+                return Container(
+                  color: AdminColors.background,
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  // Recent pill + Category pills
+                  SizedBox(
+                    height: 34,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: categories.length + 1,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        if (idx == 0) {
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(18),
+                            onTap: () => setState(() => _showRecent = true),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
                                 color: _showRecent
                                     ? AdminColors.goldDark
-                                    : AdminColors.border,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.history_rounded,
-                                  size: 14,
+                                    : AdminColors.surface,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
                                   color: _showRecent
-                                      ? Colors.white
-                                      : AdminColors.charcoal,
+                                      ? AdminColors.goldDark
+                                      : AdminColors.border,
                                 ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Recent',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.history_rounded,
+                                    size: 14,
                                     color: _showRecent
                                         ? Colors.white
                                         : AdminColors.charcoal,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Recent',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: _showRecent
+                                          ? Colors.white
+                                          : AdminColors.charcoal,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      }
-                      final cat = categories[idx - 1];
-                      final selected =
-                          !_showRecent && cat.id == activeCategoryId;
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(18),
-                        onTap: () => setState(() {
-                          _showRecent = false;
-                          _selectedCategoryId = cat.id;
-                          _selectedItemId = null;
-                        }),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? AdminColors.charcoal
-                                : AdminColors.surface,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: selected
-                                  ? AdminColors.charcoal
-                                  : AdminColors.border,
-                            ),
-                          ),
-                          child: Text(
-                            cat.name,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: selected
-                                  ? Colors.white
-                                  : AdminColors.charcoal,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-
-                // Item pills (hidden when Recent is selected)
-                if (!_showRecent) ...[
-                  SizedBox(
-                    height: 32,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: filteredItems.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (_, idx) {
-                        final item = filteredItems[idx];
-                        final selected = item.id == activeItemId;
+                          );
+                        }
+                        final cat = categories[idx - 1];
+                        final selected =
+                            !_showRecent && cat.id == activeCategoryId;
                         return InkWell(
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () =>
-                              setState(() => _selectedItemId = item.id),
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => setState(() {
+                            _showRecent = false;
+                            _selectedCategoryId = cat.id;
+                            _selectedItemId = null;
+                          }),
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             alignment: Alignment.center,
@@ -2602,7 +2927,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                               color: selected
                                   ? AdminColors.charcoal
                                   : AdminColors.surface,
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(18),
                               border: Border.all(
                                 color: selected
                                     ? AdminColors.charcoal
@@ -2610,7 +2935,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                               ),
                             ),
                             child: Text(
-                              item.name,
+                              cat.name,
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -2625,92 +2950,158 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                ],
 
-                // 3-column Variant Grid (Recent or selected Item)
-                Builder(
-                  builder: (_) {
-                    final gridVariants = _showRecent
-                        ? _recentVariants
-                        : filteredVariants;
-                    return SizedBox(
-                      height: _showRecent ? 166 : 126,
-                      child: gridVariants.isEmpty
-                          ? Center(
-                              child: Text(
-                                _showRecent
-                                    ? 'No recent items added yet'
-                                    : 'No variants in this item',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AdminColors.muted,
+                  // Item pills (hidden when Recent is selected)
+                  if (!_showRecent) ...[
+                    SizedBox(
+                      height: 32,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: filteredItems.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          final item = filteredItems[idx];
+                          final selected = item.id == activeItemId;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () =>
+                                setState(() => _selectedItemId = item.id),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? AdminColors.charcoal
+                                    : AdminColors.surface,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: selected
+                                      ? AdminColors.charcoal
+                                      : AdminColors.border,
                                 ),
                               ),
-                            )
-                          : GridView.builder(
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 3,
-                                    crossAxisSpacing: 8,
-                                    mainAxisSpacing: 8,
-                                    childAspectRatio: 1.75,
+                              child: Text(
+                                item.name,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: selected
+                                      ? Colors.white
+                                      : AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+
+                  // 3-column Variant Grid (Recent or selected Item)
+                  Expanded(
+                    child: Builder(
+                      builder: (_) {
+                        final gridVariants = _showRecent
+                            ? _recentVariants.where((v) => v.isActive).toList()
+                            : filteredVariants;
+                        return gridVariants.isEmpty
+                            ? Center(
+                                child: Text(
+                                  _showRecent
+                                      ? 'No recent items added yet'
+                                      : 'No variants in this item',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AdminColors.muted,
                                   ),
-                              itemCount: gridVariants.length,
-                              itemBuilder: (_, idx) {
-                                final v = gridVariants[idx];
-                                final rateLabel = v.rate <= 0
-                                    ? '@ open'
-                                    : '@ ${_fmtNum(v.rate)}';
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: () => _addFromVariant(v),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 6,
+                                ),
+                              )
+                            : GridView.builder(
+                                gridDelegate:
+                                    const SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: 3,
+                                      crossAxisSpacing: 8,
+                                      mainAxisSpacing: 8,
+                                      childAspectRatio: 1.55,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: AdminColors.surface,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: AdminColors.border,
+                                itemCount: gridVariants.length,
+                                itemBuilder: (_, idx) {
+                                  final v = gridVariants[idx];
+                                  final pm =
+                                      DynamicRateVariantStore.get(v.id) ??
+                                      v.pricingMode;
+                                  final dynRate =
+                                      (pm == 'dynamic_gold' ||
+                                          pm == 'dynamic_silver' ||
+                                          pm.startsWith('dynamic:'))
+                                      ? resolveDynamicRate(rates, pm)
+                                      : null;
+                                  final effectiveCardRate = dynRate ?? v.rate;
+                                  final rateLabel = effectiveCardRate <= 0
+                                      ? '@ open'
+                                      : '@ ${_fmtNum(effectiveCardRate)}';
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () => _addFromVariant(v),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AdminColors.surface,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: AdminColors.border,
+                                        ),
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              v.variantName.trim().isNotEmpty
+                                                  ? v.variantName
+                                                  : v.itemName.toUpperCase(),
+                                              maxLines: 2,
+                                              textAlign: TextAlign.center,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                height: 1.15,
+                                                fontWeight: FontWeight.w800,
+                                                color: AdminColors.charcoal,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            rateLabel,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: AdminColors.muted,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          v.itemName.toUpperCase(),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w800,
-                                            color: AdminColors.charcoal,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          rateLabel,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: AdminColors.muted,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                    );
-                  },
-                ),
-              ],
+                                  );
+                                },
+                              );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+              },
             ),
           ),
       ],
@@ -2794,7 +3185,7 @@ class _RecentEditBillsScreenState extends ConsumerState<RecentEditBillsScreen> {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: const Text('Recent Edit Bill'),
         actions: [
           IconButton(
@@ -2805,7 +3196,7 @@ class _RecentEditBillsScreenState extends ConsumerState<RecentEditBillsScreen> {
               ref.invalidate(leadsListProvider);
             },
           ),
-          const AdminDrawerMenuButton(),
+          const BackButton(),
         ],
       ),
       body: billsAsync.when(
@@ -3333,7 +3724,7 @@ class _BillsOnHoldScreenState extends ConsumerState<BillsOnHoldScreen> {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: const Text('Bills on Hold'),
         actions: [
           IconButton(
@@ -3345,7 +3736,7 @@ class _BillsOnHoldScreenState extends ConsumerState<BillsOnHoldScreen> {
               if (mounted) setState(() {});
             },
           ),
-          const AdminDrawerMenuButton(),
+          const BackButton(),
         ],
       ),
       body: drafts.isEmpty

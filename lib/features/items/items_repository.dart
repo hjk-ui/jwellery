@@ -53,7 +53,7 @@ class ItemsRepository {
         .toList();
   }
 
-  Future<void> saveVariant({
+  Future<String> saveVariant({
     String? id,
     required String categoryId,
     required String itemId,
@@ -108,12 +108,14 @@ class ItemsRepository {
           'notes': 'Opening stock on variant creation',
         });
       }
+      return vid;
     } else {
       await c.from('item_variants').update(payload).eq('id', id);
       await c.from('inventory').upsert({
         'variant_id': id,
         'quantity': availableQty,
       }, onConflict: 'variant_id');
+      return id;
     }
   }
 

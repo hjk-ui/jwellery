@@ -114,9 +114,9 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: Text(widget.breadcrumb ?? 'Employees'),
-        actions: const [AdminDrawerMenuButton()],
+        actions: const [BackButton()],
       ),
       floatingActionButton: canAdd
           ? FloatingActionButton.extended(

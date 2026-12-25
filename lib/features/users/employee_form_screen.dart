@@ -10,6 +10,7 @@ import '../../core/services/storage_upload_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
+import '../../shared/admin_shell.dart';
 import '../roles/roles_screen.dart';
 import 'employee_model.dart';
 import 'employees_repository.dart';
@@ -522,10 +523,13 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
   Widget build(BuildContext context) {
     final adminRoles = ref.watch(rolesListProvider).value ?? [];
     return Scaffold(
+      drawer: const AdminDrawer(),
       appBar: AppBar(
+        leading: const AdminDrawerMenuButton(),
         title: Text(
           widget.existing == null ? 'Create Account' : 'Edit Account',
         ),
+        actions: const [BackButton()],
       ),
       body: ResponsiveContainer(
         maxWidth: 780,

@@ -95,9 +95,9 @@ class _InventoryAdminScreenState extends ConsumerState<InventoryAdminScreen> {
       child: Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
-          leading: const BackButton(),
+          leading: const AdminDrawerMenuButton(),
           title: Text(widget.breadcrumb ?? 'Inventory Management'),
-          actions: const [AdminDrawerMenuButton()],
+          actions: const [BackButton()],
           bottom: const TabBar(
             indicatorColor: AdminColors.goldDark,
             labelColor: AdminColors.charcoal,

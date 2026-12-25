@@ -185,7 +185,7 @@ class AdminAuthNotifier extends Notifier<AuthState> {
       return;
     }
 
-    ref.invalidate(notificationsListProvider);
+    ref.container.invalidate(notificationsListProvider);
 
     final title = record['title'] as String? ?? 'Notification';
     final body = record['body'] as String? ?? '';

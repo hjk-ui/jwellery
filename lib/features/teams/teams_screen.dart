@@ -127,9 +127,9 @@ class TeamsAdminScreen extends ConsumerWidget {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: Text(breadcrumb ?? 'Team Management'),
-        actions: const [AdminDrawerMenuButton()],
+        actions: const [BackButton()],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showTeamDialog(context, ref),

@@ -338,6 +338,7 @@ class _ReportsAdminScreenState extends ConsumerState<ReportsAdminScreen> {
     final total = _rows.fold(0.0, (s, r) => s + r.rawValue);
 
     return Scaffold(
+      drawer: const AdminDrawer(),
       appBar: AppBar(
         leading: const AdminDrawerMenuButton(),
         title: const Text('Reports & Exports'),
@@ -352,6 +353,7 @@ class _ReportsAdminScreenState extends ConsumerState<ReportsAdminScreen> {
             icon: const Icon(Icons.picture_as_pdf_outlined),
             onPressed: _rows.isEmpty ? null : _exportPdf,
           ),
+          const BackButton(),
         ],
       ),
       body: RefreshIndicator(

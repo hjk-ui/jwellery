@@ -99,10 +99,9 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: Text(widget.breadcrumb ?? 'Role Management'),
         actions: [
-          const AdminDrawerMenuButton(),
           if (canDelete)
             IconButton(
               tooltip: 'Delete All Roles',
@@ -151,6 +150,7 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                 }
               },
             ),
+          const BackButton(),
         ],
       ),
       floatingActionButton: canAdd

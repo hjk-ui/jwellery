@@ -66,7 +66,7 @@ class _PermissionUsersScreenState extends ConsumerState<PermissionUsersScreen> {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: Text(widget.breadcrumb ?? 'Staff › Permission'),
         actions: [
           IconButton(
@@ -77,7 +77,7 @@ class _PermissionUsersScreenState extends ConsumerState<PermissionUsersScreen> {
               ref.invalidate(employeesListProvider);
             },
           ),
-          const AdminDrawerMenuButton(),
+          const BackButton(),
         ],
       ),
       body: isLoading

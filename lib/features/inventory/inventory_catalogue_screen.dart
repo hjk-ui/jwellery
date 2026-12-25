@@ -13,6 +13,7 @@ import '../categories/categories_screen.dart';
 import '../incentives/incentives_screen.dart';
 import '../items/item_models.dart';
 import '../items/items_repository.dart';
+import '../rates/rates_screen.dart';
 
 class InventoryCatalogueScreen extends ConsumerStatefulWidget {
   const InventoryCatalogueScreen({super.key});
@@ -99,9 +100,7 @@ class _InventoryCatalogueScreenState
     return Scaffold(
       drawer: const AdminDrawer(),
         appBar: AppBar(
-          leading: BackButton(
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
+          leading: const AdminDrawerMenuButton(),
           title: const Text('Inventory › Index'),
           actions: [
             IconButton(
@@ -113,7 +112,7 @@ class _InventoryCatalogueScreenState
                 ref.invalidate(variantsListProvider);
               },
             ),
-            const AdminDrawerMenuButton(),
+            const BackButton(),
           ],
         ),
         body: isLoading
@@ -685,6 +684,9 @@ class _InventoryCatalogueScreenState
         )
         .toList();
     if (!mounted) return;
+    await VariantCalcMetaStore.ensureLoaded();
+    final meta = isNew ? null : VariantCalcMetaStore.get(v.id);
+    if (!mounted) return;
 
     final draft = DraftBillLine(
       variant: v,
@@ -692,8 +694,12 @@ class _InventoryCatalogueScreenState
       weightGrams: v.weightGrams,
       discountPercent: v.discountPercent,
       valueAdditionPercent: v.valueAdditionPercent,
-      less1Percent: v.discountPercent,
-      va1Percent: v.valueAdditionPercent,
+      less1Percent: meta?.less1 ?? v.discountPercent,
+      less2Percent: meta?.less2 ?? 0,
+      va1Percent: meta?.va1 ?? v.valueAdditionPercent,
+      va2Percent: meta?.va2 ?? 0,
+      roundOffPercent: meta?.roundPct ?? 0,
+      roundOffRupees: meta?.roundRs ?? 0,
       unit: v.unit.toLowerCase(),
       applyBillLevelOff: false,
     );
@@ -766,20 +772,25 @@ class _InventoryCatalogueScreenState
               : '${v.itemName} @ ${updated.effectiveRate.toStringAsFixed(0)}');
 
     try {
-      await ref
+      final compoundDisc =
+          (100 -
+                  (100 - updated.less1Percent) *
+                      (100 - updated.less2Percent) /
+                      100)
+              .clamp(0.0, 100.0)
+              .toDouble();
+      final savedId = await ref
           .read(itemsRepositoryProvider)
           .saveVariant(
             id: isNew ? null : v.id,
             categoryId: v.categoryId,
             itemId: v.itemId,
             variantName: finalName,
-            pricingMode: (updated.rateSource == 'dynamic_gold' ||
-                    updated.rateSource == 'dynamic_silver')
-                ? updated.rateSource!
-                : (updated.unit.toLowerCase() == 'gr' ? 'weight' : 'fixed'),
+            pricingMode: updated.unit.toLowerCase() == 'gr'
+                ? 'weight'
+                : 'fixed',
             rate: updated.effectiveRate,
-            discountPercent: (updated.less1Percent + updated.less2Percent)
-                .clamp(0, 100),
+            discountPercent: compoundDisc,
             valueAdditionPercent: updated.va1Percent + updated.va2Percent,
             unit: updated.unit.toUpperCase(),
             gstPercent: v.gstPercent,
@@ -789,6 +800,23 @@ class _InventoryCatalogueScreenState
             availableQty: v.availableQty,
             isActive: v.isActive,
           );
+      await VariantCalcMetaStore.set(
+        savedId,
+        VariantCalcMeta(
+          less1: updated.less1Percent,
+          less2: updated.less2Percent,
+          va1: updated.va1Percent,
+          va2: updated.va2Percent,
+          roundPct: updated.roundOffPercent,
+          roundRs: updated.roundOffRupees,
+        ),
+      );
+      final rs = updated.rateSource;
+      final isDynamic =
+          rs == 'dynamic_gold' ||
+          rs == 'dynamic_silver' ||
+          (rs?.startsWith('dynamic:') ?? false);
+      await DynamicRateVariantStore.set(savedId, isDynamic ? rs : null);
       ref.invalidate(variantsListProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

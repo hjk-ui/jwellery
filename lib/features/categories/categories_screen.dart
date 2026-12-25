@@ -126,9 +126,9 @@ class CategoriesAdminScreen extends ConsumerWidget {
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: const AdminDrawerMenuButton(),
         title: const Text('Category Master'),
-        actions: const [AdminDrawerMenuButton()],
+        actions: const [BackButton()],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showDialog(context, ref),

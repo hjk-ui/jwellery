@@ -289,9 +289,11 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
     final q = _searchCtrl.text.trim().toLowerCase();
 
     return Scaffold(
+      drawer: const AdminDrawer(),
       appBar: AppBar(
         leading: const AdminDrawerMenuButton(),
         title: const Text('Lead Management'),
+        actions: const [BackButton()],
       ),
       floatingActionButton: canAddLead
           ? FloatingActionButton.extended(
