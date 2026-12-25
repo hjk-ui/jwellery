@@ -283,7 +283,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       _manualTotalOverride = null;
     }
     final finalTotal = _manualTotalOverride ?? computedTotal;
-    _totalCtrl.text = _fmt2(finalTotal);
+    _totalCtrl.text = finalTotal.round().toString();
 
     _syncing = false;
   }
@@ -966,6 +966,21 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   _summaryRightRow(
                     '+ utgst ${_fmtClean(c.halfGstPct)}% =',
                     _fmt2(c.utgstAmt),
+                  ),
+                  const SizedBox(height: 4),
+
+                  // 16b. Decimal Round off
+                  Builder(
+                    builder: (_) {
+                      final decDiff =
+                          c.grandTotal.roundToDouble() - c.grandTotal;
+                      final decText = decDiff.abs() < 0.005
+                          ? '0.00'
+                          : (decDiff > 0
+                                ? '+ ${_fmt2(decDiff)}'
+                                : '- ${_fmt2(decDiff.abs())}');
+                      return _summaryRightRow('Round off =', decText);
+                    },
                   ),
                   const SizedBox(height: 10),
 

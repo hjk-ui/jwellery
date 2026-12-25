@@ -106,7 +106,8 @@ class DraftBillLine {
           .toDouble();
   double get gstAmount => taxableValue * variant.gstPercent / 100;
   double get computedTotal => taxableValue + gstAmount;
-  double get lineFinalAmount => manualTotalOverride ?? computedTotal;
+  double get lineFinalAmount =>
+      (manualTotalOverride ?? computedTotal).roundToDouble();
 
   DraftBillLine copyWith({
     VariantModel? variant,
@@ -1344,8 +1345,6 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     setState(() {
       for (var i = 0; i < _lines.length; i++) {
         _lines[i] = _lines[i].copyWith(
-          roundOffPercent: 0,
-          roundOffRupees: 0,
           billLevelOffPercent: 0,
           clearManualTotal: true,
         );
@@ -1570,7 +1569,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     final grandTotal = _lines.fold<double>(0, (s, l) => s + l.lineFinalAmount);
     final totalPcs = _lines.fold<double>(0, (s, l) => s + l.effectiveQty);
     if (!_grandTotalFocus.hasFocus) {
-      final formatted = _fmtNum(grandTotal);
+      final formatted = grandTotal.round().toString();
       if (_grandTotalCtrl.text != formatted) {
         _grandTotalCtrl.text = formatted;
       }
@@ -1713,11 +1712,11 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         // Zoomable Cart Table Header + Scrollable Cart Lines
         Expanded(
           child: InteractiveViewer(
-            minScale: 0.85,
+            minScale: 1.0,
             maxScale: 3.0,
             panEnabled: true,
             scaleEnabled: true,
-            boundaryMargin: const EdgeInsets.all(24),
+            boundaryMargin: EdgeInsets.zero,
             child: Column(
               children: [
                 // Compact Cart Table Header
@@ -2112,7 +2111,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                     Expanded(
                                       flex: 12,
                                       child: _fitTableCell(
-                                        '=${_fmtNum(l.lineFinalAmount)}',
+                                        '=${l.lineFinalAmount.round()}',
                                         _tableValStyle.copyWith(
                                           fontWeight: FontWeight.w800,
                                         ),
@@ -2272,7 +2271,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                   Expanded(
                     flex: 12,
                     child: _fitTableCell(
-                      '=${_fmtNum(grandTotal)}',
+                      '=${grandTotal.round()}',
                       _tableValStyle.copyWith(fontWeight: FontWeight.w800),
                       Alignment.centerRight,
                     ),
