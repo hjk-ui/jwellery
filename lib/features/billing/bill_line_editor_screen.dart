@@ -23,6 +23,7 @@ class BillLineEditorScreen extends StatefulWidget {
   final List<({String roleCode, String roleName, double percentage})>
   incentiveRules;
   final List<VariantModel> availableVariants;
+  final List<ItemModel> availableItems;
 
   const BillLineEditorScreen({
     super.key,
@@ -33,6 +34,7 @@ class BillLineEditorScreen extends StatefulWidget {
     this.onDelete,
     this.incentiveRules = const [],
     this.availableVariants = const [],
+    this.availableItems = const [],
   });
 
   @override
@@ -174,6 +176,19 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     final rates = await const RatesRepository().fetchRates();
     if (!mounted) return;
     _dailyRates = rates;
+    if (!_isDynamicRate &&
+        (_unit == 'gr' || _unit == 'gm') &&
+        (_d(_rateCtrl) == 0 || _selectedVariant.id.isEmpty)) {
+      final inferred = inferGramRateSource(
+        _selectedVariant.categoryName,
+        _selectedVariant.itemName,
+        _selectedVariant.variantName,
+        _dailyRates,
+      );
+      if (inferred != null) {
+        _rateSource = inferred;
+      }
+    }
     if (_isDynamicRate) {
       final match = resolveDynamicRateEntry(_dailyRates, _rateSource);
       final dyn = match?.todayRate;
@@ -560,28 +575,26 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 1. CATEGORY (above ITEM)
-                  _readOnlyLeftRow(v.categoryName.toUpperCase(), '= CATEGORY'),
+                  if (widget.isCatalogueMode &&
+                      widget.availableItems.isNotEmpty)
+                    _catalogueCategoryRow(v)
+                  else
+                    _readOnlyLeftRow(v.categoryName.toUpperCase(), '= CATEGORY'),
                   const SizedBox(height: 8),
 
                   // 2. ITEM (below CATEGORY)
-                  _readOnlyLeftRow(v.itemName.toUpperCase(), '= ITEM'),
+                  if (widget.isCatalogueMode &&
+                      widget.availableItems.isNotEmpty)
+                    _catalogueItemRow(v)
+                  else
+                    _readOnlyLeftRow(v.itemName.toUpperCase(), '= ITEM'),
                   if (widget.isCatalogueMode) ...[
                     const SizedBox(height: 8),
                     Row(
                       children: [
-                        Container(
+                        SizedBox(
                           width: 158,
                           height: 36,
-                          alignment: Alignment.centerLeft,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: AdminColors.border,
-                              width: 1.2,
-                            ),
-                          ),
                           child: TextField(
                             controller: _variantNameCtrl,
                             style: const TextStyle(
@@ -589,11 +602,29 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                               fontWeight: FontWeight.w800,
                               color: AdminColors.charcoal,
                             ),
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.zero,
+                              filled: true,
+                              fillColor: Colors.white,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
                               hintText: 'Variant Name',
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: const BorderSide(
+                                  color: AdminColors.border,
+                                  width: 1.2,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: const BorderSide(
+                                  color: _accentGreen,
+                                  width: 1.4,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -1627,10 +1658,218 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
             DropdownMenuItem(value: 'gr', child: Text('gr')),
           ],
           onChanged: (val) {
-            if (val != null) setState(() => _unit = val);
+            if (val != null) {
+              setState(() {
+                _unit = val;
+                if (val == 'gr' && !_isDynamicRate && _dailyRates.isNotEmpty) {
+                  final inferred = inferGramRateSource(
+                    _selectedVariant.categoryName,
+                    _selectedVariant.itemName,
+                    _selectedVariant.variantName,
+                    _dailyRates,
+                  );
+                  if (inferred != null) {
+                    final match = resolveDynamicRateEntry(
+                      _dailyRates,
+                      inferred,
+                    );
+                    if (match != null && match.todayRate > 0) {
+                      _rateSource = inferred;
+                      _selectedRateCategory = match.category;
+                      _selectedCommodityName = match.commodity;
+                      _rateCtrl.text = _fmtClean(match.todayRate);
+                      _cascadeFromTop(fromStage: 0);
+                    }
+                  }
+                }
+              });
+            }
           },
         ),
       ),
+    );
+  }
+
+  Widget _catalogueCategoryRow(VariantModel v) {
+    final seenIds = <String>{};
+    final cats = <({String id, String name})>[];
+    for (final it in widget.availableItems) {
+      if (seenIds.add(it.categoryId)) {
+        cats.add((
+          id: it.categoryId,
+          name: it.categoryName.trim().isEmpty
+              ? 'UNCATEGORIZED'
+              : it.categoryName.trim().toUpperCase(),
+        ));
+      }
+    }
+    cats.sort((a, b) => a.name.compareTo(b.name));
+    final currentCatId = cats.any((c) => c.id == v.categoryId)
+        ? v.categoryId
+        : (cats.isNotEmpty ? cats.first.id : null);
+
+    return Row(
+      children: [
+        Container(
+          width: 158,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: AdminColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AdminColors.border),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: currentCatId,
+              isExpanded: true,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AdminColors.charcoal,
+              ),
+              items: cats
+                  .map(
+                    (c) => DropdownMenuItem(
+                      value: c.id,
+                      child: Text(
+                        c.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (newCatId) {
+                if (newCatId == null) return;
+                final matchingItems =
+                    widget.availableItems
+                        .where((it) => it.categoryId == newCatId)
+                        .toList()
+                      ..sort(
+                        (a, b) => a.name.toLowerCase().compareTo(
+                          b.name.toLowerCase(),
+                        ),
+                      );
+                if (matchingItems.isEmpty) return;
+                final picked = matchingItems.first;
+                setState(() {
+                  _selectedVariant = VariantModel(
+                    id: v.id,
+                    categoryId: picked.categoryId,
+                    categoryName: picked.categoryName,
+                    itemId: picked.id,
+                    itemName: picked.name,
+                    hsnCode: picked.hsnCode.isNotEmpty
+                        ? picked.hsnCode
+                        : v.hsnCode,
+                    variantName: v.variantName,
+                    pricingMode: v.pricingMode,
+                    rate: v.rate,
+                    discountPercent: v.discountPercent,
+                    valueAdditionPercent: v.valueAdditionPercent,
+                    unit: v.unit,
+                    gstPercent: picked.gstPercent > 0
+                        ? picked.gstPercent
+                        : v.gstPercent,
+                    incentivePerPiece: v.incentivePerPiece,
+                    weightGrams: v.weightGrams,
+                    availableQty: v.availableQty,
+                    isActive: v.isActive,
+                  );
+                });
+              },
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        const Text('= CATEGORY', style: _rowLabelStyle),
+      ],
+    );
+  }
+
+  Widget _catalogueItemRow(VariantModel v) {
+    final catItems =
+        widget.availableItems
+            .where((it) => it.categoryId == v.categoryId)
+            .toList()
+          ..sort(
+            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+          );
+    final currentItemId = catItems.any((it) => it.id == v.itemId)
+        ? v.itemId
+        : (catItems.isNotEmpty ? catItems.first.id : null);
+
+    return Row(
+      children: [
+        Container(
+          width: 158,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: AdminColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AdminColors.border),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: currentItemId,
+              isExpanded: true,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AdminColors.charcoal,
+              ),
+              items: catItems
+                  .map(
+                    (it) => DropdownMenuItem(
+                      value: it.id,
+                      child: Text(
+                        it.name.toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (newItemId) {
+                if (newItemId == null) return;
+                final picked = catItems
+                    .where((it) => it.id == newItemId)
+                    .firstOrNull;
+                if (picked == null) return;
+                setState(() {
+                  _selectedVariant = VariantModel(
+                    id: v.id,
+                    categoryId: picked.categoryId,
+                    categoryName: picked.categoryName,
+                    itemId: picked.id,
+                    itemName: picked.name,
+                    hsnCode: picked.hsnCode.isNotEmpty
+                        ? picked.hsnCode
+                        : v.hsnCode,
+                    variantName: v.variantName,
+                    pricingMode: v.pricingMode,
+                    rate: v.rate,
+                    discountPercent: v.discountPercent,
+                    valueAdditionPercent: v.valueAdditionPercent,
+                    unit: v.unit,
+                    gstPercent: picked.gstPercent > 0
+                        ? picked.gstPercent
+                        : v.gstPercent,
+                    incentivePerPiece: v.incentivePerPiece,
+                    weightGrams: v.weightGrams,
+                    availableQty: v.availableQty,
+                    isActive: v.isActive,
+                  );
+                });
+              },
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        const Text('= ITEM', style: _rowLabelStyle),
+      ],
     );
   }
 

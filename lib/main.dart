@@ -97,7 +97,15 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
                   );
                 },
               ),
-              Expanded(child: child ?? const SizedBox.shrink()),
+              Expanded(
+                child: SafeArea(
+                  top: false,
+                  left: false,
+                  right: false,
+                  bottom: true,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
             ],
           ),
         );

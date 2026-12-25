@@ -6,11 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/push_notification_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
+import '../items/items_repository.dart';
 
 class RateHistoryPoint {
   final double rate;
@@ -327,6 +329,28 @@ RateEntry? resolveDynamicRateEntry(List<RateEntry> rates, String rateSource) {
 double? resolveDynamicRate(List<RateEntry> rates, String rateSource) =>
     resolveDynamicRateEntry(rates, rateSource)?.todayRate;
 
+/// Infers a daily rate source (`dynamic_gold`, `dynamic_silver`, or `dynamic:<id>`)
+/// for gram-based items using category, item, or variant names.
+String? inferGramRateSource(
+  String categoryName,
+  String itemName,
+  String variantName,
+  List<RateEntry> rates,
+) {
+  final haystack = '$categoryName $itemName $variantName'.toLowerCase();
+  if (haystack.contains('gold')) return 'dynamic_gold';
+  if (haystack.contains('silver')) return 'dynamic_silver';
+  for (final r in rates) {
+    final cat = r.category.trim().toLowerCase();
+    final com = r.commodity.trim().toLowerCase();
+    if ((cat.isNotEmpty && haystack.contains(cat)) ||
+        (com.isNotEmpty && haystack.contains(com))) {
+      return 'dynamic:${r.id}';
+    }
+  }
+  return null;
+}
+
 class DynamicRateVariantStore {
   DynamicRateVariantStore._();
   static const String _prefsKey = 'sj_variant_dynamic_rates_v1';
@@ -377,6 +401,24 @@ class DynamicRateVariantStore {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefsKey, jsonEncode(_map));
     } catch (_) {}
+  }
+
+  static Future<void> syncVariantRates(List<RateEntry> rates) async {
+    await ensureLoaded();
+    if (_map.isEmpty) return;
+    final c = SupabaseService.client;
+    for (final entry in _map.entries) {
+      final match = resolveDynamicRateEntry(rates, entry.value);
+      final newRate = match?.todayRate;
+      if (newRate != null && newRate > 0) {
+        try {
+          await c
+              .from('item_variants')
+              .update({'rate': newRate})
+              .eq('id', entry.key);
+        } catch (_) {}
+      }
+    }
   }
 }
 
@@ -609,9 +651,14 @@ class _RatesScreenState extends ConsumerState<RatesScreen> {
 
     await ref.read(ratesRepositoryProvider).saveAll(updated);
     await ref.read(ratesRepositoryProvider).markUpdatedToday();
+    await PushNotificationService.scheduleDailyCurrentRateReminder(
+      skipToday: true,
+    );
+    await DynamicRateVariantStore.syncVariantRates(updated);
     _dirtyIds.clear();
     ref.invalidate(ratesListProvider);
     ref.invalidate(ratesUpdatedTodayProvider);
+    ref.invalidate(variantsListProvider);
     if (mounted) {
       setState(() => _saving = false);
       ScaffoldMessenger.of(

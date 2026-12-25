@@ -7,9 +7,13 @@ import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
+import '../billing/bill_line_editor_screen.dart';
+import '../billing/billing_admin_screen.dart';
 import '../categories/categories_screen.dart';
+import '../incentives/incentives_screen.dart';
 import '../items/item_models.dart';
 import '../items/items_repository.dart';
+import '../rates/rates_screen.dart';
 
 enum InventoryFieldType {
   itemIndex('Inventory Index', Icons.format_list_numbered_rounded),
@@ -73,6 +77,338 @@ class _InventoryFieldEditorScreenState
     } catch (_) {}
   }
 
+  Future<void> _showItemDialog({ItemModel? existing}) async {
+    var cats = ref.read(categoriesListProvider).value ?? [];
+    if (cats.isEmpty) {
+      try {
+        cats = await ref.read(categoriesListProvider.future);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (cats.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please create a category first.')),
+      );
+      return;
+    }
+
+    final formKey = GlobalKey<FormState>();
+    var catId = existing != null && cats.any((c) => c.id == existing.categoryId)
+        ? existing.categoryId
+        : cats.first.id;
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final hsnCtrl = TextEditingController(text: existing?.hsnCode ?? '');
+    final gstCtrl = TextEditingController(
+      text: (existing?.gstPercent ?? cats.first.gstPercent).toString(),
+    );
+    var saving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setLocal) => AlertDialog(
+          title: Text(existing == null ? 'Create Item' : 'Edit Item'),
+          content: SingleChildScrollView(
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: catId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Category *'),
+                    items: cats
+                        .map(
+                          (c) => DropdownMenuItem(
+                            value: c.id,
+                            child: Text(c.name),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      final picked = cats.where((c) => c.id == v).firstOrNull;
+                      setLocal(() {
+                        catId = v;
+                        if (existing == null && picked != null) {
+                          gstCtrl.text = picked.gstPercent.toString();
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: nameCtrl,
+                    autofocus: true,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(labelText: 'Item Name *'),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: hsnCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'HSN Code',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: gstCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'GST % *',
+                          ),
+                          validator: (v) {
+                            final g = double.tryParse((v ?? '').trim());
+                            if (g == null || g < 0 || g > 100) {
+                              return '0-100';
+                            }
+                            return null;
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(dCtx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setLocal(() => saving = true);
+                      try {
+                        await ref
+                            .read(itemsRepositoryProvider)
+                            .saveItem(
+                              id: existing?.id,
+                              categoryId: catId,
+                              name: nameCtrl.text,
+                              hsnCode: hsnCtrl.text,
+                              gstPercent: double.parse(gstCtrl.text.trim()),
+                              description: existing?.description ?? '',
+                              isActive: existing?.isActive ?? true,
+                            );
+                        ref.invalidate(itemsListProvider);
+                        ref.invalidate(variantsListProvider);
+                        if (dCtx.mounted) Navigator.of(dCtx).pop();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                existing == null
+                                    ? 'Item "${nameCtrl.text.trim()}" created.'
+                                    : 'Item "${nameCtrl.text.trim()}" updated.',
+                              ),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setLocal(() => saving = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(SupabaseService.readableError(e)),
+                            ),
+                          );
+                        }
+                      }
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(existing == null ? 'Create' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 300), () {
+      nameCtrl.dispose();
+      hsnCtrl.dispose();
+      gstCtrl.dispose();
+    });
+  }
+
+  Future<void> _showAddVariantDialog() async {
+    var items = ref.read(itemsListProvider).value ?? [];
+    if (items.isEmpty) {
+      try {
+        items = await ref.read(itemsListProvider.future);
+      } catch (_) {}
+    }
+    var categories = ref.read(categoriesListProvider).value ?? [];
+    if (categories.isEmpty) {
+      try {
+        categories = await ref.read(categoriesListProvider.future);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please create an item first.')),
+      );
+      return;
+    }
+
+    final sortedItems = [...items]
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final item = sortedItems.first;
+    final cat = categories
+        .where((c) => c.id == item.categoryId)
+        .firstOrNull;
+    final v = VariantModel(
+      id: '',
+      categoryId: item.categoryId,
+      categoryName: cat?.name ?? item.categoryName,
+      itemId: item.id,
+      itemName: item.name,
+      hsnCode: item.hsnCode.isNotEmpty ? item.hsnCode : (cat?.hsnCode ?? ''),
+      variantName: '',
+      rate: 0,
+      gstPercent: item.gstPercent > 0
+          ? item.gstPercent
+          : (cat?.gstPercent ?? 3.0),
+      unit: 'PC',
+    );
+
+    final rawSettings =
+        ref.read(incentiveSettingsProvider).value ??
+        await ref.read(incentivesRepositoryProvider).fetchSettings();
+    final rules = rawSettings
+        .where(
+          (r) =>
+              r['is_active'] == true &&
+              (r['item_id'] == null || r['item_id'] == v.itemId),
+        )
+        .map(
+          (r) => (
+            roleCode: r['role_code'] as String? ?? '',
+            roleName: r['role_name'] as String? ?? '',
+            percentage: (r['percentage'] as num?)?.toDouble() ?? 0,
+          ),
+        )
+        .toList();
+    if (!mounted) return;
+    await VariantCalcMetaStore.ensureLoaded();
+    if (!mounted) return;
+
+    final draft = DraftBillLine(
+      variant: v,
+      quantity: 1,
+      weightGrams: v.weightGrams,
+      discountPercent: v.discountPercent,
+      valueAdditionPercent: v.valueAdditionPercent,
+      less1Percent: v.discountPercent,
+      less2Percent: 0,
+      va1Percent: v.valueAdditionPercent,
+      va2Percent: 0,
+      roundOffPercent: 0,
+      roundOffRupees: 0,
+      unit: v.unit.toLowerCase(),
+      applyBillLevelOff: false,
+    );
+
+    final updated = await Navigator.of(context).push<DraftBillLine>(
+      MaterialPageRoute(
+        builder: (_) => BillLineEditorScreen(
+          line: draft,
+          employees: const [],
+          isCatalogueMode: true,
+          titleOverride: 'NEW VARIANT',
+          incentiveRules: rules,
+          availableItems: sortedItems,
+        ),
+      ),
+    );
+    if (updated == null || !mounted) return;
+
+    final targetVar = updated.variant;
+    final editedName = updated.variantNameOverride?.trim() ?? '';
+    final finalName = editedName.isNotEmpty
+        ? editedName
+        : '${targetVar.itemName} @ ${updated.effectiveRate.toStringAsFixed(0)}';
+
+    try {
+      final compoundDisc =
+          (100 -
+                  (100 - updated.less1Percent) *
+                      (100 - updated.less2Percent) /
+                      100)
+              .clamp(0.0, 100.0)
+              .toDouble();
+      final savedId = await ref
+          .read(itemsRepositoryProvider)
+          .saveVariant(
+            categoryId: targetVar.categoryId,
+            itemId: targetVar.itemId,
+            variantName: finalName,
+            pricingMode: updated.unit.toLowerCase() == 'gr'
+                ? 'weight'
+                : 'fixed',
+            rate: updated.effectiveRate,
+            discountPercent: compoundDisc,
+            valueAdditionPercent: updated.va1Percent + updated.va2Percent,
+            unit: updated.unit.toUpperCase(),
+            gstPercent: targetVar.gstPercent,
+            incentivePerPiece:
+                updated.incentivePerPieceOverride ?? targetVar.incentivePerPiece,
+            weightGrams: updated.weightGrams,
+            availableQty: targetVar.availableQty,
+            isActive: targetVar.isActive,
+          );
+      await VariantCalcMetaStore.set(
+        savedId,
+        VariantCalcMeta(
+          less1: updated.less1Percent,
+          less2: updated.less2Percent,
+          va1: updated.va1Percent,
+          va2: updated.va2Percent,
+          roundPct: updated.roundOffPercent,
+          roundRs: updated.roundOffRupees,
+        ),
+      );
+      final rs = updated.rateSource;
+      final isDynamic =
+          rs == 'dynamic_gold' ||
+          rs == 'dynamic_silver' ||
+          (rs?.startsWith('dynamic:') ?? false);
+      await DynamicRateVariantStore.set(savedId, isDynamic ? rs : null);
+      ref.invalidate(variantsListProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$finalName added!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(SupabaseService.readableError(e))),
+        );
+      }
+    }
+  }
+
   Future<void> _saveGstRates(List<double> rates) async {
     final sorted = [...rates]..sort();
     setState(() => _gstRates = sorted);
@@ -117,9 +453,9 @@ class _InventoryFieldEditorScreenState
                 final label = (g - g.roundToDouble()).abs() < 0.005
                     ? '${g.round()}%'
                     : '$g%';
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('GST $label added.')),
-                );
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('GST $label added.')));
               }
             },
             child: const Text('Add'),
@@ -178,9 +514,9 @@ class _InventoryFieldEditorScreenState
               }
               if (dCtx.mounted) Navigator.of(dCtx).pop();
               if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Unit "$u" added.')),
-                );
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('Unit "$u" added.')));
               }
             },
             child: const Text('Add'),
@@ -202,7 +538,10 @@ class _InventoryFieldEditorScreenState
   }
 
   TextEditingController _ctrlFor(String key, String initial) {
-    return _textCtrls.putIfAbsent(key, () => TextEditingController(text: initial));
+    return _textCtrls.putIfAbsent(
+      key,
+      () => TextEditingController(text: initial),
+    );
   }
 
   Future<bool> _confirmExit() async {
@@ -236,9 +575,9 @@ class _InventoryFieldEditorScreenState
     List<VariantModel> variants,
   ) async {
     if (_dirtyIds.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No changes to save.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('No changes to save.')));
       return;
     }
 
@@ -253,7 +592,8 @@ class _InventoryFieldEditorScreenState
             await c.from('items').update({'gst_percent': gst}).eq('id', id);
             await c
                 .from('item_variants')
-                .update({'gst_percent': gst}).eq('item_id', id);
+                .update({'gst_percent': gst})
+                .eq('item_id', id);
           }
         case InventoryFieldType.itemIndex:
           for (final id in _dirtyIds) {
@@ -271,12 +611,11 @@ class _InventoryFieldEditorScreenState
           for (final id in _dirtyIds) {
             final catId = _dropdownVals[id];
             if (catId != null) {
-              await c
-                  .from('items')
-                  .update({'category_id': catId}).eq('id', id);
+              await c.from('items').update({'category_id': catId}).eq('id', id);
               await c
                   .from('item_variants')
-                  .update({'category_id': catId}).eq('item_id', id);
+                  .update({'category_id': catId})
+                  .eq('item_id', id);
             }
           }
         case InventoryFieldType.variant:
@@ -321,7 +660,8 @@ class _InventoryFieldEditorScreenState
     final pad = Responsive.pagePadding(context);
     final q = _searchCtrl.text.trim().toLowerCase();
 
-    final isVariantMode = widget.fieldType == InventoryFieldType.variant ||
+    final isVariantMode =
+        widget.fieldType == InventoryFieldType.variant ||
         widget.fieldType == InventoryFieldType.units;
 
     return PopScope(
@@ -362,7 +702,19 @@ class _InventoryFieldEditorScreenState
                       icon: const Icon(Icons.add),
                       label: const Text('Add GST'),
                     )
-                  : null),
+                  : (widget.fieldType == InventoryFieldType.items
+                        ? FloatingActionButton.extended(
+                            onPressed: () => _showItemDialog(),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Add Item'),
+                          )
+                        : (widget.fieldType == InventoryFieldType.variant
+                              ? FloatingActionButton.extended(
+                                  onPressed: _showAddVariantDialog,
+                                  icon: const Icon(Icons.add),
+                                  label: const Text('Add Variant'),
+                                )
+                              : null))),
         body: Column(
           children: [
             Padding(
@@ -401,9 +753,7 @@ class _InventoryFieldEditorScreenState
                           v.unit.trim().toUpperCase(),
                     ];
                     final filteredUnits = allUnits
-                        .where(
-                          (u) => q.isEmpty || u.toLowerCase().contains(q),
-                        )
+                        .where((u) => q.isEmpty || u.toLowerCase().contains(q))
                         .toList();
                     return RefreshIndicator(
                       color: AdminColors.goldDark,
@@ -418,9 +768,7 @@ class _InventoryFieldEditorScreenState
                           itemBuilder: (_, idx) {
                             final u = filteredUnits[idx];
                             final usedCount = variants
-                                .where(
-                                  (v) => v.unit.trim().toUpperCase() == u,
-                                )
+                                .where((v) => v.unit.trim().toUpperCase() == u)
                                 .length;
                             final canDeleteUnit =
                                 !_defaultUnits.contains(u) && usedCount == 0;
@@ -500,7 +848,11 @@ class _InventoryFieldEditorScreenState
                           return nameA.compareTo(nameB);
                         });
                       for (final k in groupKeys) {
-                        grouped[k]!.sort((a, b) => a.rate.compareTo(b.rate));
+                        grouped[k]!.sort(
+                          (a, b) => a.variantName.toLowerCase().compareTo(
+                            b.variantName.toLowerCase(),
+                          ),
+                        );
                       }
 
                       return RefreshIndicator(
@@ -509,16 +861,11 @@ class _InventoryFieldEditorScreenState
                             ref.refresh(variantsListProvider.future),
                         child: ResponsiveContainer(
                           maxWidth: 780,
-                          child: ListView.separated(
+                          child: ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: EdgeInsets.fromLTRB(pad, 6, pad, 90),
-                            itemCount: groupKeys.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (_, gIdx) {
-                              final groupList = grouped[groupKeys[gIdx]]!;
-                              final first = groupList.first;
-                              return Container(
+                            children: [
+                              Container(
                                 decoration: BoxDecoration(
                                   color: AdminColors.surface,
                                   borderRadius: BorderRadius.circular(12),
@@ -526,46 +873,52 @@ class _InventoryFieldEditorScreenState
                                 ),
                                 clipBehavior: Clip.antiAlias,
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
                                   children: [
                                     Container(
                                       color: AdminColors.surfaceAlt,
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 12,
-                                        vertical: 8,
+                                        vertical: 9,
                                       ),
                                       child: Row(
                                         children: [
                                           Expanded(
+                                            flex: 4,
                                             child: Text(
-                                              first.itemName,
+                                              'Item Name (${groupKeys.length})',
                                               style: const TextStyle(
-                                                fontSize: 13.5,
+                                                fontSize: 12,
                                                 fontWeight: FontWeight.w800,
-                                                color: AdminColors.charcoal,
+                                                color: AdminColors.muted,
                                               ),
-                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                          Text(
-                                            '${first.categoryName} • ${groupList.length}',
-                                            style: const TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: AdminColors.muted,
+                                          Expanded(
+                                            flex: 5,
+                                            child: Text(
+                                              'Variant Name (${filtered.length})',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                                color: AdminColors.muted,
+                                              ),
                                             ),
                                           ),
                                         ],
                                       ),
                                     ),
                                     const Divider(height: 1),
-                                    for (var i = 0; i < groupList.length; i++)
+                                    for (var i = 0; i < groupKeys.length; i++)
                                       () {
-                                        final v = groupList[i];
+                                        final groupList =
+                                            grouped[groupKeys[i]]!;
+                                        final first = groupList.first;
                                         return Container(
-                                          decoration: const BoxDecoration(
-                                            border: Border(
+                                          decoration: BoxDecoration(
+                                            color: i.isEven
+                                                ? AdminColors.surface
+                                                : AdminColors.background,
+                                            border: const Border(
                                               bottom: BorderSide(
                                                 color: AdminColors.border,
                                                 width: 0.6,
@@ -574,64 +927,60 @@ class _InventoryFieldEditorScreenState
                                           ),
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 12,
-                                            vertical: 8,
+                                            vertical: 10,
                                           ),
                                           child: Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
                                               Expanded(
+                                                flex: 4,
+                                                child: Text(
+                                                  '${first.itemName} (${groupList.length})',
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AdminColors.muted,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                flex: 5,
                                                 child: Column(
                                                   crossAxisAlignment:
                                                       CrossAxisAlignment.start,
                                                   children: [
-                                                    Text(
-                                                      v.variantName.isNotEmpty
-                                                          ? v.variantName
-                                                          : v.itemName,
-                                                      style: const TextStyle(
-                                                        fontSize: 13,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: AdminColors
-                                                            .charcoal,
-                                                      ),
-                                                    ),
-                                                    Text(
-                                                      'Unit: ${v.unit.toUpperCase()} • Qty: ${v.availableQty}',
-                                                      style: const TextStyle(
-                                                        fontSize: 11,
-                                                        color:
-                                                            AdminColors.muted,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                              const SizedBox(width: 10),
-                                              SizedBox(
-                                                width: 115,
-                                                child: TextField(
-                                                  controller: _ctrlFor(
-                                                    v.id,
-                                                    v.rate.toStringAsFixed(0),
-                                                  ),
-                                                  keyboardType:
-                                                      const TextInputType
-                                                          .numberWithOptions(
-                                                        decimal: true,
-                                                      ),
-                                                  textAlign: TextAlign.right,
-                                                  onChanged: (_) =>
-                                                      _dirtyIds.add(v.id),
-                                                  decoration:
-                                                      const InputDecoration(
-                                                    labelText: 'Rate (₹)',
-                                                    isDense: true,
-                                                    contentPadding:
-                                                        EdgeInsets.symmetric(
-                                                          horizontal: 10,
-                                                          vertical: 8,
+                                                    for (
+                                                      var j = 0;
+                                                      j < groupList.length;
+                                                      j++
+                                                    ) ...[
+                                                      if (j > 0)
+                                                        const Divider(
+                                                          height: 10,
+                                                          thickness: 0.5,
+                                                          color: AdminColors
+                                                              .border,
                                                         ),
-                                                  ),
+                                                      Text(
+                                                        groupList[j]
+                                                                .variantName
+                                                                .isNotEmpty
+                                                            ? groupList[j]
+                                                                  .variantName
+                                                            : groupList[j]
+                                                                  .itemName,
+                                                        style: const TextStyle(
+                                                          fontSize: 13,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: AdminColors
+                                                              .charcoal,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ],
                                                 ),
                                               ),
                                             ],
@@ -640,8 +989,8 @@ class _InventoryFieldEditorScreenState
                                       }(),
                                   ],
                                 ),
-                              );
-                            },
+                              ),
+                            ],
                           ),
                         ),
                       );
@@ -700,11 +1049,12 @@ class _InventoryFieldEditorScreenState
                                             v.id,
                                             v.rate.toStringAsFixed(0),
                                           ),
-                                          keyboardType: const TextInputType
-                                              .numberWithOptions(decimal: true),
+                                          keyboardType:
+                                              const TextInputType.numberWithOptions(
+                                                decimal: true,
+                                              ),
                                           textAlign: TextAlign.right,
-                                          onChanged: (_) =>
-                                              _dirtyIds.add(v.id),
+                                          onChanged: (_) => _dirtyIds.add(v.id),
                                           decoration: const InputDecoration(
                                             labelText: 'Rate (₹)',
                                             isDense: true,
@@ -720,16 +1070,17 @@ class _InventoryFieldEditorScreenState
                                       SizedBox(
                                         width: 105,
                                         child: DropdownButtonFormField<String>(
-                                          initialValue: [
-                                            'PC',
-                                            'GR',
-                                            'SET',
-                                            'PAIR',
-                                            'TO',
-                                          ].contains(
-                                            (_dropdownVals[v.id] ?? v.unit)
-                                                .toUpperCase(),
-                                          )
+                                          initialValue:
+                                              [
+                                                'PC',
+                                                'GR',
+                                                'SET',
+                                                'PAIR',
+                                                'TO',
+                                              ].contains(
+                                                (_dropdownVals[v.id] ?? v.unit)
+                                                    .toUpperCase(),
+                                              )
                                               ? (_dropdownVals[v.id] ?? v.unit)
                                                     .toUpperCase()
                                               : 'PC',
@@ -827,7 +1178,9 @@ class _InventoryFieldEditorScreenState
                                 ? '${g.round()}%'
                                 : '$g%';
                             final usedCount = items
-                                .where((it) => (it.gstPercent - g).abs() < 0.001)
+                                .where(
+                                  (it) => (it.gstPercent - g).abs() < 0.001,
+                                )
                                 .length;
                             final isDefault = _defaultGstRates.any(
                               (x) => (x - g).abs() < 0.001,
@@ -912,6 +1265,14 @@ class _InventoryFieldEditorScreenState
                                 b.name.toLowerCase(),
                               );
                       });
+                    final grouped = <String, List<ItemModel>>{};
+                    for (final it in sortedItems) {
+                      final catKey = it.categoryName.trim().isEmpty
+                          ? 'Uncategorized'
+                          : it.categoryName.trim();
+                      grouped.putIfAbsent(catKey, () => []).add(it);
+                    }
+                    final categoryEntries = grouped.entries.toList();
                     return RefreshIndicator(
                       color: AdminColors.goldDark,
                       onRefresh: () => ref.refresh(itemsListProvider.future),
@@ -936,13 +1297,13 @@ class _InventoryFieldEditorScreenState
                                       horizontal: 12,
                                       vertical: 9,
                                     ),
-                                    child: const Row(
+                                    child: Row(
                                       children: [
                                         Expanded(
                                           flex: 4,
                                           child: Text(
-                                            'Category Name',
-                                            style: TextStyle(
+                                            'Category Name (${categoryEntries.length})',
+                                            style: const TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w800,
                                               color: AdminColors.muted,
@@ -952,8 +1313,8 @@ class _InventoryFieldEditorScreenState
                                         Expanded(
                                           flex: 5,
                                           child: Text(
-                                            'Item Name',
-                                            style: TextStyle(
+                                            'Item Name (${sortedItems.length})',
+                                            style: const TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w800,
                                               color: AdminColors.muted,
@@ -964,7 +1325,11 @@ class _InventoryFieldEditorScreenState
                                     ),
                                   ),
                                   const Divider(height: 1),
-                                  for (var i = 0; i < sortedItems.length; i++)
+                                  for (
+                                    var i = 0;
+                                    i < categoryEntries.length;
+                                    i++
+                                  )
                                     Container(
                                       decoration: BoxDecoration(
                                         color: i.isEven
@@ -982,30 +1347,94 @@ class _InventoryFieldEditorScreenState
                                         vertical: 10,
                                       ),
                                       child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Expanded(
                                             flex: 4,
                                             child: Text(
-                                              sortedItems[i].categoryName,
+                                              '${categoryEntries[i].key} (${categoryEntries[i].value.length})',
                                               style: const TextStyle(
                                                 fontSize: 12.5,
-                                                fontWeight: FontWeight.w600,
+                                                fontWeight: FontWeight.w700,
                                                 color: AdminColors.muted,
                                               ),
-                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
                                           const SizedBox(width: 8),
                                           Expanded(
                                             flex: 5,
-                                            child: Text(
-                                              sortedItems[i].name,
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w700,
-                                                color: AdminColors.charcoal,
-                                              ),
-                                              overflow: TextOverflow.ellipsis,
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                for (
+                                                  var j = 0;
+                                                  j <
+                                                      categoryEntries[i]
+                                                          .value
+                                                          .length;
+                                                  j++
+                                                ) ...[
+                                                  if (j > 0)
+                                                    const Divider(
+                                                      height: 10,
+                                                      thickness: 0.5,
+                                                      color: AdminColors.border,
+                                                    ),
+                                                  Row(
+                                                    children: [
+                                                      Expanded(
+                                                        child: Text(
+                                                          categoryEntries[i]
+                                                              .value[j]
+                                                              .name,
+                                                          style: const TextStyle(
+                                                            fontSize: 13,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            color: AdminColors
+                                                                .charcoal,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      IconButton(
+                                                        tooltip: 'Edit Item',
+                                                        visualDensity:
+                                                            VisualDensity
+                                                                .compact,
+                                                        padding:
+                                                            EdgeInsets.zero,
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                              minWidth: 32,
+                                                              minHeight: 28,
+                                                            ),
+                                                        icon: const Icon(
+                                                          Icons.edit_outlined,
+                                                          size: 17,
+                                                          color: AdminColors
+                                                              .goldDark,
+                                                        ),
+                                                        onPressed: () {
+                                                          final item =
+                                                              categoryEntries[i]
+                                                                  .value[j];
+                                                          confirmEditWithSnackBar(
+                                                            context,
+                                                            label: item.name,
+                                                            onConfirm: () =>
+                                                                _showItemDialog(
+                                                                  existing:
+                                                                      item,
+                                                                ),
+                                                          );
+                                                        },
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ],
                                             ),
                                           ),
                                         ],
@@ -1073,8 +1502,10 @@ class _InventoryFieldEditorScreenState
                                           it.id,
                                           it.gstPercent.toString(),
                                         ),
-                                        keyboardType: const TextInputType
-                                            .numberWithOptions(decimal: true),
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
                                         textAlign: TextAlign.right,
                                         onChanged: (_) => _dirtyIds.add(it.id),
                                         decoration: const InputDecoration(
@@ -1132,12 +1563,13 @@ class _InventoryFieldEditorScreenState
                                     SizedBox(
                                       width: 155,
                                       child: DropdownButtonFormField<String>(
-                                        initialValue: categories.any(
-                                          (c) =>
-                                              c.id ==
-                                              (_dropdownVals[it.id] ??
-                                                  it.categoryId),
-                                        )
+                                        initialValue:
+                                            categories.any(
+                                              (c) =>
+                                                  c.id ==
+                                                  (_dropdownVals[it.id] ??
+                                                      it.categoryId),
+                                            )
                                             ? (_dropdownVals[it.id] ??
                                                   it.categoryId)
                                             : (categories.isNotEmpty
@@ -1187,29 +1619,6 @@ class _InventoryFieldEditorScreenState
               ),
             ),
           ],
-        ),
-        bottomNavigationBar: SafeArea(
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-            decoration: const BoxDecoration(
-              color: AdminColors.surface,
-              border: Border(top: BorderSide(color: AdminColors.border)),
-            ),
-            child: FilledButton.icon(
-              onPressed: _saving
-                  ? null
-                  : () => _saveAll(
-                        itemsAsync.value ?? const [],
-                        variantsAsync.value ?? const [],
-                      ),
-              icon: const Icon(Icons.save_outlined),
-              label: Text(
-                _saving
-                    ? 'Saving...'
-                    : 'Save ${widget.fieldType.title} Changes',
-              ),
-            ),
-          ),
         ),
       ),
     );

@@ -2,6 +2,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 import 'supabase_service.dart';
 
@@ -66,6 +68,8 @@ class PushNotificationService {
     // Initialize local notifications so foreground FCM messages show as
     // native heads-up popups on Android.
     await _initLocalNotifications();
+    await scheduleDailyCurrentRateReminder();
+    await scheduleDailyCashierClosingReminder();
 
     // Fetch current FCM device token
     _fcmToken = await _messaging.getToken();
@@ -124,6 +128,99 @@ class PushNotificationService {
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
     await androidPlugin?.createNotificationChannel(_androidChannel);
+
+    try {
+      tz_data.initializeTimeZones();
+      tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
+    } catch (_) {}
+  }
+
+  static const int _dailyRateReminderId = 9010;
+  static const int _dailyCashierReminderId = 9019;
+
+  /// Schedules a daily 7:00 PM notification reminding the Cashier to verify
+  /// today's total bills and earnings.
+  static Future<void> scheduleDailyCashierClosingReminder() async {
+    if (kIsWeb) return;
+    try {
+      final now = tz.TZDateTime.now(tz.local);
+      var scheduled = tz.TZDateTime(
+        tz.local,
+        now.year,
+        now.month,
+        now.day,
+        19,
+        0,
+      );
+      if (!scheduled.isAfter(now)) {
+        scheduled = scheduled.add(const Duration(days: 1));
+      }
+      await _localNotifications.zonedSchedule(
+        id: _dailyCashierReminderId,
+        title: '7:00 PM Cashier Closing Check',
+        body:
+            "Check today's total bills and earnings in Bills for Pending / All Bills.",
+        scheduledDate: scheduled,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            _androidChannel.id,
+            _androidChannel.name,
+            channelDescription: _androidChannel.description,
+            importance: Importance.max,
+            priority: Priority.high,
+            icon: '@mipmap/ic_launcher',
+          ),
+          iOS: const DarwinNotificationDetails(),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.time,
+      );
+    } catch (e) {
+      debugPrint('Failed to schedule 7 PM cashier reminder: $e');
+    }
+  }
+
+  /// Schedules a daily 10:00 AM notification reminding staff to set today's
+  /// Current Rates. Pass [skipToday] = true after today's rates are saved.
+  static Future<void> scheduleDailyCurrentRateReminder({
+    bool skipToday = false,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      final now = tz.TZDateTime.now(tz.local);
+      var scheduled = tz.TZDateTime(
+        tz.local,
+        now.year,
+        now.month,
+        now.day,
+        10,
+        0,
+      );
+      if (skipToday || !scheduled.isAfter(now)) {
+        scheduled = scheduled.add(const Duration(days: 1));
+      }
+      await _localNotifications.zonedSchedule(
+        id: _dailyRateReminderId,
+        title: 'Current Rate Reminder',
+        body: "Good morning! Please set today's Gold & Silver current rates.",
+        scheduledDate: scheduled,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            _androidChannel.id,
+            _androidChannel.name,
+            channelDescription: _androidChannel.description,
+            importance: Importance.max,
+            priority: Priority.high,
+            icon: '@mipmap/ic_launcher',
+          ),
+          iOS: const DarwinNotificationDetails(),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.time,
+      );
+    } catch (e) {
+      debugPrint('Failed to schedule 10 AM rate reminder: $e');
+    }
   }
 
   /// Displays a heads-up notification while the app is in the foreground.

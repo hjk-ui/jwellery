@@ -36,6 +36,7 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
   static const List<({String key, String label})> _matrixRows = [
     (key: 'leads', label: 'LEADS'),
     (key: 'billing', label: 'BILLING'),
+    (key: 'cashier', label: 'CASHIER'),
     (key: 'reports_stock', label: 'STOCK'),
     (key: 'users', label: 'USERS'),
     (key: 'roles', label: 'ROLES'),

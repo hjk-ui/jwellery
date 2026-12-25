@@ -51,7 +51,6 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
   late final TextEditingController _reqCtrl;
   late final TextEditingController _noteCtrl;
 
-  bool _showReqDropdown = false;
   late final List<String> _selectedReqs;
 
   String _status = 'new';
@@ -93,11 +92,6 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     _asmId = e?.assemblerId;
     _billerId = e?.billerId;
     _cashierId = e?.cashierId;
-    _reqFocus.addListener(() {
-      if (mounted) {
-        setState(() => _showReqDropdown = _reqFocus.hasFocus);
-      }
-    });
   }
 
   @override
@@ -113,7 +107,6 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
   void _toggleRequirement(
     String item, {
     bool clearSearch = false,
-    bool openDropdown = true,
   }) {
     final trimmed = item.trim();
     if (trimmed.isEmpty) return;
@@ -129,7 +122,6 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
       if (clearSearch) {
         _reqCtrl.clear();
       }
-      _showReqDropdown = openDropdown;
     });
   }
 
@@ -331,7 +323,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: AdminColors.charcoal,
                       ),
@@ -347,6 +339,101 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
       );
     }
 
+    Widget compactSelect({
+      required String? selectedLabel,
+      required List<({String? value, String label})> options,
+      required ValueChanged<String?> onSelected,
+    }) {
+      return Builder(
+        builder: (btnCtx) => InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () async {
+            FocusManager.instance.primaryFocus?.unfocus();
+            final box = btnCtx.findRenderObject() as RenderBox?;
+            final overlay =
+                Overlay.of(btnCtx).context.findRenderObject() as RenderBox?;
+            if (box == null || overlay == null) return;
+            final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
+            final bottomRight = box.localToGlobal(
+              box.size.bottomRight(Offset.zero),
+              ancestor: overlay,
+            );
+            final picked = await showMenu<({String? value})>(
+              context: btnCtx,
+              color: AdminColors.surface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 4,
+              constraints: BoxConstraints(
+                minWidth: box.size.width,
+                maxWidth: box.size.width,
+                maxHeight: 260,
+              ),
+              position: RelativeRect.fromLTRB(
+                topLeft.dx,
+                bottomRight.dy + 2,
+                overlay.size.width - bottomRight.dx,
+                overlay.size.height - bottomRight.dy,
+              ),
+              items: options
+                  .map(
+                    (opt) => PopupMenuItem<({String? value})>(
+                      value: (value: opt.value),
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        opt.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            );
+            if (picked != null) {
+              onSelected(picked.value);
+            }
+          },
+          child: InputDecorator(
+            isEmpty: selectedLabel == null,
+            decoration: const InputDecoration(
+              hintText: 'Select',
+              hintStyle: TextStyle(fontSize: 12),
+              isDense: true,
+              filled: true,
+              fillColor: AdminColors.surface,
+              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    selectedLabel ?? 'Select',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: selectedLabel == null
+                          ? AdminColors.muted
+                          : AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+                const Icon(
+                  Icons.arrow_drop_down,
+                  size: 20,
+                  color: AdminColors.muted,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     Widget empSelect(
       int step,
       String label,
@@ -354,36 +441,18 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
       String? val,
       ValueChanged<String?> onCh,
     ) {
+      final matched = employees.where((e) => e.id == val).firstOrNull;
       return stepContainer(
         step: step,
         label: label,
         icon: icon,
-        child: DropdownButtonFormField<String?>(
-          initialValue: employees.any((e) => e.id == val) ? val : null,
-          isExpanded: true,
-          isDense: true,
-          style: const TextStyle(fontSize: 12.5, color: AdminColors.charcoal),
-          decoration: const InputDecoration(
-            hintText: 'Select',
-            hintStyle: TextStyle(fontSize: 12),
-            isDense: true,
-            filled: true,
-            fillColor: AdminColors.surface,
-            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          ),
-          items: [
-            const DropdownMenuItem<String?>(
-              value: null,
-              child: Text('None', overflow: TextOverflow.ellipsis),
-            ),
-            ...employees.map(
-              (e) => DropdownMenuItem<String?>(
-                value: e.id,
-                child: Text(e.fullName, overflow: TextOverflow.ellipsis),
-              ),
-            ),
+        child: compactSelect(
+          selectedLabel: matched?.fullName,
+          options: [
+            (value: null, label: 'None'),
+            ...employees.map((e) => (value: e.id, label: e.fullName)),
           ],
-          onChanged: onCh,
+          onSelected: onCh,
         ),
       );
     }
@@ -551,18 +620,10 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                               controller: _reqCtrl,
                               focusNode: _reqFocus,
                               textInputAction: TextInputAction.done,
-                              onTap: () =>
-                                  setState(() => _showReqDropdown = true),
-                              onChanged: (_) =>
-                                  setState(() => _showReqDropdown = true),
+                              onChanged: (_) => setState(() {}),
                               onFieldSubmitted: (value) {
                                 if (value.trim().isNotEmpty) {
                                   _toggleRequirement(value, clearSearch: true);
-                                  _toggleRequirement(
-                                    value,
-                                    clearSearch: true,
-                                    openDropdown: false,
-                                  );
                                 }
                               },
                               decoration: InputDecoration(
@@ -585,12 +646,10 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                       )
                                     : null,
                                 prefixIcon: const Icon(Icons.search_rounded),
-                                suffixIcon: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (_reqCtrl.text.isNotEmpty ||
+                                suffixIcon:
+                                    (_reqCtrl.text.isNotEmpty ||
                                         _selectedReqs.isNotEmpty)
-                                      IconButton(
+                                    ? IconButton(
                                         tooltip: _reqCtrl.text.isNotEmpty
                                             ? 'Clear search'
                                             : 'Clear all selected',
@@ -601,25 +660,9 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                           } else {
                                             _selectedReqs.clear();
                                           }
-                                          _showReqDropdown = true;
                                         }),
-                                      ),
-                                    IconButton(
-                                      tooltip: _showReqDropdown
-                                          ? 'Hide suggestions'
-                                          : 'Show suggestions',
-                                      icon: Icon(
-                                        _showReqDropdown
-                                            ? Icons.keyboard_arrow_up_rounded
-                                            : Icons.keyboard_arrow_down_rounded,
-                                      ),
-                                      onPressed: () => setState(
-                                        () => _showReqDropdown =
-                                            !_showReqDropdown,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                      )
+                                    : null,
                               ),
                               validator: (_) {
                                 if (_selectedReqs.isEmpty &&
@@ -630,32 +673,42 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                               },
                             ),
 
-                            // Quick-select 10 requirements (2 rows of 5) on new lead only
-                            if (!_isEdit) ...[
-                              const SizedBox(height: 6),
-                              Builder(
-                                builder: (_) {
-                                  final quickItems = suggestions
-                                      .take(10)
-                                      .toList();
-                                  final rows = <List<String>>[];
-                                  for (
-                                    var i = 0;
-                                    i < quickItems.length;
-                                    i += 5
-                                  ) {
-                                    rows.add(
-                                      quickItems.sublist(
-                                        i,
-                                        (i + 5 > quickItems.length)
-                                            ? quickItems.length
-                                            : i + 5,
-                                      ),
-                                    );
-                                  }
-                                  return Column(
-                                    children: rows.map((rowItems) {
-                                      return Padding(
+                            // Filtered requirement chips container (no popup dropdown)
+                            const SizedBox(height: 6),
+                            Builder(
+                              builder: (_) {
+                                final isExactExisting = suggestions.any(
+                                  (s) => s.toLowerCase() == lastToken,
+                                );
+                                final quickItems = lastToken.isEmpty
+                                    ? suggestions.take(10).toList()
+                                    : suggestions
+                                          .where(
+                                            (s) => s.toLowerCase().contains(
+                                              lastToken,
+                                            ),
+                                          )
+                                          .toList();
+                                final rows = <List<String>>[];
+                                for (
+                                  var i = 0;
+                                  i < quickItems.length;
+                                  i += 5
+                                ) {
+                                  rows.add(
+                                    quickItems.sublist(
+                                      i,
+                                      (i + 5 > quickItems.length)
+                                          ? quickItems.length
+                                          : i + 5,
+                                    ),
+                                  );
+                                }
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    for (final rowItems in rows)
+                                      Padding(
                                         padding: const EdgeInsets.only(
                                           bottom: 4,
                                         ),
@@ -680,7 +733,10 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                                   onTap: () =>
                                                       _toggleRequirement(
                                                         item,
-                                                        openDropdown: false,
+                                                        clearSearch:
+                                                            lastToken
+                                                                .isNotEmpty &&
+                                                            !picked,
                                                       ),
                                                   child: Container(
                                                     height: 26,
@@ -731,141 +787,59 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                             );
                                           }),
                                         ),
-                                      );
-                                    }).toList(),
-                                  );
-                                },
-                              ),
-                            ],
-
-                            // Searchable dropdown menu
-                            if (_showReqDropdown) ...[
-                              const SizedBox(height: 6),
-                              Container(
-                                constraints: const BoxConstraints(
-                                  maxHeight: 220,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AdminColors.surface,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: AdminColors.gold.withValues(
-                                      alpha: 0.7,
-                                    ),
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AdminColors.charcoal.withValues(
-                                        alpha: 0.08,
                                       ),
-                                      blurRadius: 10,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  borderRadius: BorderRadius.circular(12),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: Builder(
-                                    builder: (_) {
-                                      final isExactExisting = suggestions.any(
-                                        (s) => s.toLowerCase() == lastToken,
-                                      );
-                                      final matches =
-                                          (lastToken.isEmpty || isExactExisting)
-                                          ? suggestions
-                                          : suggestions
-                                                .where(
-                                                  (s) => s
-                                                      .toLowerCase()
-                                                      .contains(lastToken),
-                                                )
-                                                .toList();
-                                      final exactMatch = isExactExisting;
-
-                                      return ListView(
-                                        shrinkWrap: true,
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 4,
-                                        ),
-                                        children: [
-                                          ...matches.map((item) {
-                                            final picked = selectedReqs
-                                                .contains(item.toLowerCase());
-                                            final isPayal =
-                                                item.toLowerCase() == 'payal';
-                                            return ListTile(
-                                              dense: true,
-                                              leading: Icon(
-                                                picked
-                                                    ? Icons.check_circle_rounded
-                                                    : Icons.diamond_outlined,
-                                                size: 18,
-                                                color: (picked || isPayal)
-                                                    ? AdminColors.goldDark
-                                                    : AdminColors.muted,
-                                              ),
-                                              title: Text(
-                                                item,
-                                                style: TextStyle(
-                                                  fontWeight:
-                                                      (picked || isPayal)
-                                                      ? FontWeight.w700
-                                                      : FontWeight.w500,
-                                                  color: AdminColors.charcoal,
-                                                ),
-                                              ),
-                                              trailing: isPayal
-                                                  ? const Text(
-                                                      'Popular',
-                                                      style: TextStyle(
-                                                        fontSize: 10.5,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: AdminColors
-                                                            .goldDark,
-                                                      ),
-                                                    )
-                                                  : null,
-                                              onTap: () => _toggleRequirement(
-                                                item,
-                                                clearSearch:
-                                                    lastToken.isNotEmpty &&
-                                                    !picked,
-                                              ),
-                                            );
-                                          }),
-                                          if (lastToken.isNotEmpty &&
-                                              !exactMatch)
-                                            ListTile(
-                                              dense: true,
-                                              leading: const Icon(
-                                                Icons
-                                                    .add_circle_outline_rounded,
-                                                size: 18,
+                                    if (lastToken.isNotEmpty &&
+                                        !isExactExisting)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          onTap: () => _toggleRequirement(
+                                            searchQuery,
+                                            clearSearch: true,
+                                          ),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AdminColors.goldSoft,
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
                                                 color: AdminColors.goldDark,
                                               ),
-                                              title: Text(
-                                                'Add "$searchQuery"',
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w700,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Icon(
+                                                  Icons
+                                                      .add_circle_outline_rounded,
+                                                  size: 15,
                                                   color: AdminColors.goldDark,
                                                 ),
-                                              ),
-                                              onTap: () => _toggleRequirement(
-                                                searchQuery,
-                                                clearSearch: true,
-                                                openDropdown: false,
-                                              ),
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  'Add "$searchQuery"',
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AdminColors.goldDark,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
-                                        ],
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
+                            ),
                           ],
                         ),
                       ),
@@ -908,46 +882,18 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                               step: 3,
                               label: 'Team',
                               icon: Icons.groups_outlined,
-                              child: DropdownButtonFormField<String?>(
-                                initialValue: teams.any((t) => t.id == _teamId)
-                                    ? _teamId
-                                    : null,
-                                isExpanded: true,
-                                isDense: true,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: AdminColors.charcoal,
-                                ),
-                                decoration: const InputDecoration(
-                                  hintText: 'Select',
-                                  hintStyle: TextStyle(fontSize: 12),
-                                  isDense: true,
-                                  filled: true,
-                                  fillColor: AdminColors.surface,
-                                  contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 6,
-                                  ),
-                                ),
-                                items: [
-                                  const DropdownMenuItem<String?>(
-                                    value: null,
-                                    child: Text(
-                                      'None',
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
+                              child: compactSelect(
+                                selectedLabel: teams
+                                    .where((t) => t.id == _teamId)
+                                    .firstOrNull
+                                    ?.name,
+                                options: [
+                                  (value: null, label: 'None'),
                                   ...teams.map(
-                                    (t) => DropdownMenuItem<String?>(
-                                      value: t.id,
-                                      child: Text(
-                                        t.name,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
+                                    (t) => (value: t.id, label: t.name),
                                   ),
                                 ],
-                                onChanged: (v) {
+                                onSelected: (v) {
                                   final t = teams
                                       .where((x) => x.id == v)
                                       .firstOrNull;
@@ -1508,6 +1454,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     label: Text(_saving ? 'Saving...' : 'Create Lead'),
                   ),
                 ),
+              const SizedBox(height: 16),
             ],
           ),
         ),

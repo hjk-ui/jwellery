@@ -112,21 +112,25 @@ class AppNotifier {
 /// Lightweight internet connectivity monitor (no extra native plugin needed).
 /// Notifies listeners and triggers SnackBars automatically when the device
 /// goes offline or comes back online.
-class ConnectivityService {
+class ConnectivityService with WidgetsBindingObserver {
   ConnectivityService._();
 
+  static final ConnectivityService _instance = ConnectivityService._();
   static final ValueNotifier<bool> isOnline = ValueNotifier<bool>(true);
   static Timer? _timer;
   static bool _started = false;
   static bool _checking = false;
+  static bool _inBackground = false;
 
   static void startMonitoring({
     Duration interval = const Duration(seconds: 5),
   }) {
     if (_started) return;
     _started = true;
+    WidgetsBinding.instance.addObserver(_instance);
     checkNow(notifyOnChange: true);
     _timer = Timer.periodic(interval, (_) {
+      if (_inBackground) return;
       checkNow(notifyOnChange: true);
     });
   }
@@ -134,11 +138,25 @@ class ConnectivityService {
   static void stopMonitoring() {
     _timer?.cancel();
     _timer = null;
+    if (_started) {
+      WidgetsBinding.instance.removeObserver(_instance);
+    }
     _started = false;
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
+      checkNow(notifyOnChange: true);
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _inBackground = true;
+    }
+  }
+
   static Future<bool> checkNow({bool notifyOnChange = true}) async {
-    if (kIsWeb) return true;
+    if (kIsWeb || _inBackground) return isOnline.value;
     if (_checking) return isOnline.value;
     _checking = true;
     try {
@@ -161,7 +179,11 @@ class ConnectivityService {
   }
 
   static Future<bool> _hasInternet() async {
-    for (final host in const ['dns.google', 'one.one.one.one']) {
+    for (final host in const [
+      'dns.google',
+      'one.one.one.one',
+      'lmmoixfdjwpgumdfcebe.supabase.co',
+    ]) {
       try {
         final result = await InternetAddress.lookup(
           host,

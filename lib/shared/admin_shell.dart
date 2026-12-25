@@ -131,7 +131,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     (label: 'Dashboard', icon: Icons.dashboard_outlined, permKey: null), // 0
     (label: 'Leads', icon: Icons.people_outline_rounded, permKey: 'leads'), // 1
     (
-      label: 'Billing',
+      label: 'Bills',
       icon: Icons.receipt_long_outlined,
       permKey: 'billing',
     ), // 2
@@ -474,6 +474,80 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                               );
                             },
                           ),
+                    ] else if (idx == 2) ...[
+                      ListTile(
+                        dense: true,
+                        minTileHeight: 34,
+                        visualDensity: const VisualDensity(vertical: -3),
+                        selected: idx == moduleIndex,
+                        selectedTileColor: AdminColors.goldSoft,
+                        leading: Icon(
+                          _menuItems[idx].icon,
+                          size: 20,
+                          color: idx == moduleIndex
+                              ? AdminColors.goldDark
+                              : AdminColors.charcoalSoft,
+                        ),
+                        title: Text(
+                          _menuItems[idx].label,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: idx == moduleIndex
+                                ? AdminColors.goldDark
+                                : AdminColors.charcoal,
+                          ),
+                        ),
+                        onTap: () {
+                          if (closeDrawerOnTap) Navigator.of(context).pop();
+                          onSelectRootTab(2);
+                        },
+                      ),
+                      _drawerSubItemStatic(
+                        icon: Icons.bolt_rounded,
+                        label: 'Quick Bill',
+                        onTap: () {
+                          if (closeDrawerOnTap) Navigator.of(context).pop();
+                          onSelectRootTab(2);
+                        },
+                      ),
+                      _drawerSubItemStatic(
+                        icon: Icons.pending_actions_rounded,
+                        label: 'Bills for Pending',
+                        onTap: () {
+                          if (closeDrawerOnTap) Navigator.of(context).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const BillsPendingApprovalScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      _drawerSubItemStatic(
+                        icon: Icons.pause_circle_outline_rounded,
+                        label: 'Recent Bills in Draft',
+                        onTap: () {
+                          if (closeDrawerOnTap) Navigator.of(context).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const BillsOnHoldScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      _drawerSubItemStatic(
+                        icon: Icons.history_rounded,
+                        label: 'Recently Saved Bills',
+                        onTap: () {
+                          if (closeDrawerOnTap) Navigator.of(context).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const RecentEditBillsScreen(),
+                            ),
+                          );
+                        },
+                      ),
                     ] else ...[
                       ListTile(
                         dense: true,
@@ -527,63 +601,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                                 builder: (_) => const IncentivesAdminScreen(
                                   breadcrumb: 'Reports › Incentive',
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                      if (idx == 0 &&
-                          (admin == null ||
-                              admin.isAdmin ||
-                              _canAccessStatic(admin.permissions, 'billing')))
-                        ListTile(
-                          dense: true,
-                          minTileHeight: 38,
-                          visualDensity: const VisualDensity(vertical: -3),
-                          leading: const Icon(
-                            Icons.history_rounded,
-                            size: 20,
-                            color: AdminColors.charcoalSoft,
-                          ),
-                          title: const Text(
-                            'Recent Bills',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: AdminColors.charcoal,
-                            ),
-                          ),
-                          onTap: () {
-                            if (closeDrawerOnTap) Navigator.of(context).pop();
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const RecentEditBillsScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                      if (idx == 0)
-                        ListTile(
-                          dense: true,
-                          minTileHeight: 38,
-                          visualDensity: const VisualDensity(vertical: -3),
-                          leading: const Icon(
-                            Icons.pause_circle_outline_rounded,
-                            size: 20,
-                            color: AdminColors.charcoalSoft,
-                          ),
-                          title: const Text(
-                            'Bills in Draft',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: AdminColors.charcoal,
-                            ),
-                          ),
-                          onTap: () {
-                            if (closeDrawerOnTap) Navigator.of(context).pop();
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const BillsOnHoldScreen(),
                               ),
                             );
                           },
@@ -815,7 +832,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
             NavigationDestination(
               icon: Icon(Icons.receipt_long_outlined),
               selectedIcon: Icon(Icons.receipt_long_rounded),
-              label: 'Billing',
+              label: 'Quick Bill',
             ),
             NavigationDestination(
               icon: Icon(Icons.bar_chart_outlined),

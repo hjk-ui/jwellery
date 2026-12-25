@@ -274,6 +274,36 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     ).hasMatch(g);
   }
 
+  Future<void> _pickPromiseDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    DateTime initial = today;
+    final parts = _promiseCtrl.text.trim().split('/');
+    if (parts.length == 3) {
+      final d = int.tryParse(parts[0]);
+      final m = int.tryParse(parts[1]);
+      final y = int.tryParse(parts[2]);
+      if (d != null && m != null && y != null) {
+        final parsed = DateTime(y, m, d);
+        if (!parsed.isBefore(today)) {
+          initial = parsed;
+        }
+      }
+    }
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: today,
+      lastDate: DateTime(now.year + 10),
+    );
+    if (picked != null && mounted) {
+      final dd = picked.day.toString().padLeft(2, '0');
+      final mm = picked.month.toString().padLeft(2, '0');
+      final yyyy = picked.year.toString().padLeft(4, '0');
+      setState(() => _promiseCtrl.text = '$dd/$mm/$yyyy');
+    }
+  }
+
   void _submitUpdate({bool isComplete = false}) {
     final gstin = _gstinCtrl.text.trim().toUpperCase();
     if (!_isValidGstin(gstin)) {
@@ -784,9 +814,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             _paymentInputRow(
               'PROMISE DATE =',
               _promiseCtrl,
-              keyboardType: TextInputType.number,
+              readOnly: true,
+              onTap: _pickPromiseDate,
               hintText: 'DD/MM/YYYY',
-              inputFormatters: [_DateSlashInputFormatter()],
             ),
             _staffDropdownRow(
               'biller =',
@@ -1739,27 +1769,6 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _DateSlashInputFormatter extends TextInputFormatter {
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
-    final clipped = digits.length > 8 ? digits.substring(0, 8) : digits;
-    final buf = StringBuffer();
-    for (var i = 0; i < clipped.length; i++) {
-      if (i == 2 || i == 4) buf.write('/');
-      buf.write(clipped[i]);
-    }
-    final formatted = buf.toString();
-    return TextEditingValue(
-      text: formatted,
-      selection: TextSelection.collapsed(offset: formatted.length),
     );
   }
 }

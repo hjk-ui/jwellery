@@ -33,6 +33,14 @@ class _InventoryCatalogueScreenState
   final Map<String, bool> _units = {'pc': true, 'gm': true, 'kg': false};
 
   @override
+  void initState() {
+    super.initState();
+    DynamicRateVariantStore.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
   void dispose() {
     _newUnitCtrl.dispose();
     super.dispose();
@@ -583,6 +591,30 @@ class _InventoryCatalogueScreenState
     List<ItemModel> items,
   ) {
     final isWt = v.pricingMode == 'weight';
+    final unitUpper = v.unit.trim().toUpperCase();
+    final isGramUnit = isWt || unitUpper == 'GR' || unitUpper == 'GM';
+    final rates = ref.watch(ratesListProvider).value ?? const <RateEntry>[];
+    final dynSource =
+        DynamicRateVariantStore.get(v.id) ??
+        (isGramUnit
+            ? inferGramRateSource(
+                v.categoryName,
+                v.itemName,
+                v.variantName,
+                rates,
+              )
+            : null);
+    final dynRate = dynSource != null
+        ? resolveDynamicRateEntry(rates, dynSource)?.todayRate
+        : null;
+    final displayRate = (dynRate != null && dynRate > 0) ? dynRate : v.rate;
+    final priceText = isWt
+        ? (displayRate > 0
+              ? (v.weightGrams > 0
+                    ? '₹${displayRate.toStringAsFixed(0)} × ${v.weightGrams == v.weightGrams.roundToDouble() ? v.weightGrams.round() : v.weightGrams} $unitUpper = ₹${(displayRate * v.weightGrams).toStringAsFixed(0)}'
+                    : '₹${displayRate.toStringAsFixed(0)}/$unitUpper')
+              : 'open')
+        : '₹${displayRate.toStringAsFixed(0)}';
     return InkWell(
       onTap: () => _openVariantCalcEditor(v),
       child: Container(
@@ -607,7 +639,7 @@ class _InventoryCatalogueScreenState
                     ),
                   ),
                   Text(
-                    '${isWt ? 'open' : '₹${v.rate.toStringAsFixed(0)}'}${!v.isActive ? ' · Off' : ''}',
+                    '$priceText${!v.isActive ? ' · Off' : ''}',
                     style: TextStyle(
                       fontSize: 11,
                       color: !v.isActive ? Colors.white70 : AdminColors.muted,
@@ -692,9 +724,13 @@ class _InventoryCatalogueScreenState
     final meta = isNew ? null : VariantCalcMetaStore.get(v.id);
     if (!mounted) return;
 
+    final u = v.unit.toLowerCase();
+    final isGram = u == 'gr' || u == 'gm';
+    final initialQty = (isGram && v.weightGrams > 0) ? v.weightGrams : 1.0;
+
     final draft = DraftBillLine(
       variant: v,
-      quantity: 1,
+      quantity: initialQty,
       weightGrams: v.weightGrams,
       discountPercent: v.discountPercent,
       valueAdditionPercent: v.valueAdditionPercent,
