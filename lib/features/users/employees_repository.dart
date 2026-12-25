@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/supabase_service.dart';
+import '../auth/auth_repository.dart';
 import 'employee_model.dart';
 
 class EmployeesRepository {
@@ -11,9 +12,9 @@ class EmployeesRepository {
         .from('employees')
         .select('*, roles(name, code)')
         .order('full_name');
-    return (rows as List)
-        .map((r) => EmployeeModel.fromJson(r as Map<String, dynamic>))
-        .toList();
+    final mapped = List<Map<String, dynamic>>.from(rows as List);
+    StaffLoginDirectory.saveFromEmployees(mapped);
+    return mapped.map((r) => EmployeeModel.fromJson(r)).toList();
   }
 
   Future<String> save({String? id, required EmployeeModel employee}) async {

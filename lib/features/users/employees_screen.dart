@@ -109,6 +109,10 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
               'p_password': pass,
             },
           );
+          await StaffLoginDirectory.put(
+            e.fullName,
+            AuthRepository.staffEmailFromPhone(cleanPhone),
+          );
           synced++;
         } else {
           final authKey = e.id.hashCode
@@ -116,6 +120,7 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
               .toString()
               .padLeft(10, '9')
               .substring(0, 10);
+          final authEmail = AuthRepository.staffEmailFromPhone(authKey);
           await SupabaseService.client.rpc(
             'sync_staff_auth_login',
             params: {
@@ -128,9 +133,10 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
               .from('employees')
               .update({
                 'phone': e.phone,
-                'future_username': AuthRepository.staffEmailFromPhone(authKey),
+                'future_username': authEmail,
               })
               .eq('id', e.id);
+          await StaffLoginDirectory.put(e.fullName, authEmail);
           synced++;
         }
       }

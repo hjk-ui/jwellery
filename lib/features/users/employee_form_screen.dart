@@ -371,6 +371,34 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
     try {
       final cleanPhone = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
       final pass = _passwordCtrl.text.trim();
+      final enteredName = _nameCtrl.text.trim();
+
+      if (enteredName.isNotEmpty) {
+        final cached = ref.read(employeesListProvider).value ?? const [];
+        final localDup = cached.any(
+          (e) =>
+              e.id != widget.existing?.id &&
+              e.fullName.trim().toLowerCase() == enteredName.toLowerCase(),
+        );
+        bool dbDup = false;
+        if (!localDup) {
+          try {
+            final rows = await SupabaseService.client
+                .from('employees')
+                .select('id')
+                .ilike('full_name', enteredName)
+                .limit(2);
+            dbDup = (rows as List).any(
+              (r) => (r as Map)['id'] != widget.existing?.id,
+            );
+          } catch (_) {}
+        }
+        if (localDup || dbDup) {
+          throw Exception(
+            'Name "$enteredName" already exists. Please use another name.',
+          );
+        }
+      }
 
       if (widget.isSelfSignup) {
         if (cleanPhone.length != 10) {
@@ -446,6 +474,9 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
 
       // Provision Staff login when >=6 char password is provided (with 10-digit phone OR without phone)
       if (pass.length >= 6) {
+        final staffName = _nameCtrl.text.trim().isEmpty
+            ? 'Unnamed Staff'
+            : _nameCtrl.text.trim();
         if (cleanPhone.length == 10) {
           await SupabaseService.client.rpc(
             'sync_staff_auth_login',
@@ -455,12 +486,17 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
               'p_password': pass,
             },
           );
+          await StaffLoginDirectory.put(
+            staffName,
+            AuthRepository.staffEmailFromPhone(cleanPhone),
+          );
         } else if (cleanPhone.isEmpty) {
           final authKey = savedId.hashCode
               .abs()
               .toString()
               .padLeft(10, '9')
               .substring(0, 10);
+          final authEmail = AuthRepository.staffEmailFromPhone(authKey);
           await SupabaseService.client.rpc(
             'sync_staff_auth_login',
             params: {
@@ -473,9 +509,10 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
               .from('employees')
               .update({
                 'phone': '',
-                'future_username': AuthRepository.staffEmailFromPhone(authKey),
+                'future_username': authEmail,
               })
               .eq('id', savedId);
+          await StaffLoginDirectory.put(staffName, authEmail);
         }
       }
 

@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
@@ -31,13 +34,17 @@ class TeamModel {
   factory TeamModel.fromJson(Map<String, dynamic> json) {
     final leader = json['leader'] as Map<String, dynamic>?;
     final memberRows = (json['team_members'] as List? ?? []);
-    final members = memberRows.map((m) {
-      final emp = (m as Map<String, dynamic>)['employees'] as Map<String, dynamic>?;
-      return (
-        id: emp?['id'] as String? ?? '',
-        name: emp?['full_name'] as String? ?? '',
-      );
-    }).where((x) => x.id.isNotEmpty).toList();
+    final members = memberRows
+        .map((m) {
+          final emp =
+              (m as Map<String, dynamic>)['employees'] as Map<String, dynamic>?;
+          return (
+            id: emp?['id'] as String? ?? '',
+            name: emp?['full_name'] as String? ?? '',
+          );
+        })
+        .where((x) => x.id.isNotEmpty)
+        .toList();
 
     return TeamModel(
       id: json['id'] as String,
@@ -57,14 +64,16 @@ class TeamsRepository {
   Future<List<TeamModel>> fetchAll() async {
     final rows = await SupabaseService.client
         .from('teams')
-        .select('*, leader:employees!teams_leader_id_fkey(full_name), team_members(employees(id, full_name))')
+        .select(
+          '*, leader:employees!teams_leader_id_fkey(full_name), team_members(employees(id, full_name))',
+        )
         .order('name');
     return (rows as List)
         .map((r) => TeamModel.fromJson(r as Map<String, dynamic>))
         .toList();
   }
 
-  Future<void> saveTeam({
+  Future<String> saveTeam({
     String? id,
     required String name,
     String? leaderId,
@@ -87,24 +96,30 @@ class TeamsRepository {
           .single();
       teamId = inserted['id'] as String;
     } else {
-      await c.from('teams').update({
-        'name': name.trim(),
-        'leader_id': leaderId,
-        'description': description.trim(),
-        'is_active': isActive,
-      }).eq('id', id);
+      await c
+          .from('teams')
+          .update({
+            'name': name.trim(),
+            'leader_id': leaderId,
+            'description': description.trim(),
+            'is_active': isActive,
+          })
+          .eq('id', id);
       teamId = id;
     }
 
     await c.from('team_members').delete().eq('team_id', teamId);
     if (memberIds.isNotEmpty) {
-      await c.from('team_members').insert(
+      await c
+          .from('team_members')
+          .insert(
             memberIds
                 .toSet()
                 .map((eid) => {'team_id': teamId, 'employee_id': eid})
                 .toList(),
           );
     }
+    return teamId;
   }
 }
 
@@ -116,34 +131,117 @@ final teamsListProvider = FutureProvider<List<TeamModel>>((ref) {
   return ref.read(teamsRepositoryProvider).fetchAll();
 });
 
-class TeamsAdminScreen extends ConsumerWidget {
+class TeamsAdminScreen extends ConsumerStatefulWidget {
   final String? breadcrumb;
   const TeamsAdminScreen({super.key, this.breadcrumb});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TeamsAdminScreen> createState() => _TeamsAdminScreenState();
+}
+
+class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
+  static const String _orderPrefsKey = 'teams_order_v1';
+  static const String _memberOrderPrefsKey = 'team_members_order_v1';
+  static const String _leadersPrefsKey = 'team_leaders_v1';
+  List<String> _customOrder = const [];
+  Map<String, List<String>> _memberOrders = {};
+  Map<String, List<String>> _teamLeadersMap = {};
+  String? _selectedTeamId;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrder();
+  }
+
+  Future<void> _loadOrder() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_orderPrefsKey);
+      final rawMembers = prefs.getString(_memberOrderPrefsKey);
+      final parsedMembers = <String, List<String>>{};
+      if (rawMembers != null && rawMembers.isNotEmpty) {
+        final decoded = jsonDecode(rawMembers) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          parsedMembers[entry.key] = List<String>.from(entry.value as List);
+        }
+      }
+      final rawLeaders = prefs.getString(_leadersPrefsKey);
+      final parsedLeaders = <String, List<String>>{};
+      if (rawLeaders != null && rawLeaders.isNotEmpty) {
+        final decoded = jsonDecode(rawLeaders) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          parsedLeaders[entry.key] = List<String>.from(entry.value as List);
+        }
+      }
+      if (mounted) {
+        setState(() {
+          if (saved != null) _customOrder = saved;
+          _memberOrders = parsedMembers;
+          _teamLeadersMap = parsedLeaders;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveOrder(List<String> ids) async {
+    setState(() => _customOrder = ids);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_orderPrefsKey, ids);
+    } catch (_) {}
+  }
+
+  Future<void> _saveTeamLeaders(String teamId, List<String> leaderIds) async {
+    setState(() {
+      _teamLeadersMap = {..._teamLeadersMap, teamId: leaderIds};
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_leadersPrefsKey, jsonEncode(_teamLeadersMap));
+    } catch (_) {}
+  }
+
+  Future<void> _saveMemberOrder(String teamId, List<String> memberIds) async {
+    setState(() {
+      _memberOrders = {..._memberOrders, teamId: memberIds};
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_memberOrderPrefsKey, jsonEncode(_memberOrders));
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final teamsAsync = ref.watch(teamsListProvider);
 
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
         leading: const AdminDrawerMenuButton(),
-        title: Text(breadcrumb ?? 'Team Management'),
-        actions: const [BackButton()],
+        title: Text(widget.breadcrumb ?? 'Staff › Teams'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () {
+              ref.invalidate(teamsListProvider);
+              ref.invalidate(employeesListProvider);
+            },
+          ),
+          const BackButton(),
+        ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showTeamDialog(context, ref),
-        icon: const Icon(Icons.group_add_outlined),
-        label: const Text('Add Team'),
-      ),
+
       body: teamsAsync.when(
         loading: () => const AdminLoadingView(),
         error: (e, _) => AdminErrorView(
           error: e.toString(),
           onRetry: () => ref.invalidate(teamsListProvider),
         ),
-        data: (teams) {
-          if (teams.isEmpty) {
+        data: (rawTeams) {
+          if (rawTeams.isEmpty) {
             return AdminEmptyView(
               icon: Icons.groups_outlined,
               title: 'No teams created yet',
@@ -153,92 +251,635 @@ class TeamsAdminScreen extends ConsumerWidget {
               onAction: () => _showTeamDialog(context, ref),
             );
           }
+          final teams = [...rawTeams]
+            ..sort((a, b) {
+              final idxA = _customOrder.indexOf(a.id);
+              final idxB = _customOrder.indexOf(b.id);
+              if (idxA >= 0 && idxB >= 0) return idxA.compareTo(idxB);
+              if (idxA >= 0) return -1;
+              if (idxB >= 0) return 1;
+              return a.name.compareTo(b.name);
+            });
+
+          final selectedTeam = teams.any((t) => t.id == _selectedTeamId)
+              ? teams.firstWhere((t) => t.id == _selectedTeamId)
+              : teams.first;
+
           return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(teamsListProvider),
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
-              itemCount: teams.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (_, idx) {
-                final t = teams[idx];
-                return Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
+            color: AdminColors.goldDark,
+            onRefresh: () async {
+              ref.invalidate(teamsListProvider);
+              ref.invalidate(employeesListProvider);
+            },
+            child: ResponsiveContainer(
+              maxWidth: 920,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.all(Responsive.pagePadding(context)),
+                children: [
+                  // 3-Column Index Grid: Team | Team Leader | Team Members
+                  Container(
+                    decoration: BoxDecoration(
+                      color: AdminColors.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AdminColors.border),
+                    ),
+                    clipBehavior: Clip.antiAlias,
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            const CircleAvatar(
-                              backgroundColor: AdminColors.goldSoft,
-                              child: Icon(
-                                Icons.groups_rounded,
-                                color: AdminColors.goldDark,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          t.name,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 15.5,
-                                          ),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      AdminStatusBadge.active(t.isActive),
-                                    ],
+                        // Header Row
+                        Container(
+                          color: AdminColors.background,
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: 4,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
                                   ),
-                                  Text(
-                                    'Leader: ${t.leaderName ?? "Not assigned"}',
+                                  child: Text(
+                                    'Team (${teams.length})',
                                     style: const TextStyle(
                                       fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
                                       color: AdminColors.muted,
                                     ),
                                   ),
-                                ],
+                                ),
+                              ),
+                              const Expanded(
+                                flex: 3,
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 10),
+                                  child: Text(
+                                    'Team Leader',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AdminColors.muted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 3,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  child: Text(
+                                    'Members (${selectedTeam.members.length})',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AdminColors.muted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1),
+
+                        // Top "+ Add" Row
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 4,
+                              child: InkWell(
+                                onTap: () => _showTeamDialog(context, ref),
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    vertical: 10,
+                                    horizontal: 10,
+                                  ),
+                                  child: Text(
+                                    '+ Add',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AdminColors.charcoal,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                            IconButton(
-                              icon: const Icon(Icons.edit_outlined),
-                              onPressed: () =>
-                                  _showTeamDialog(context, ref, existing: t),
+                            Expanded(
+                              flex: 3,
+                              child: InkWell(
+                                onTap: () => _showTeamDialog(
+                                  context,
+                                  ref,
+                                  existing: selectedTeam,
+                                ),
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    vertical: 10,
+                                    horizontal: 10,
+                                  ),
+                                  child: Text(
+                                    '+ Change',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AdminColors.charcoal,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: InkWell(
+                                onTap: () => _showTeamDialog(
+                                  context,
+                                  ref,
+                                  existing: selectedTeam,
+                                ),
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    vertical: 10,
+                                    horizontal: 10,
+                                  ),
+                                  child: Text(
+                                    '+ Add',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AdminColors.charcoal,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ],
                         ),
-                        if (t.members.isNotEmpty) ...[
-                          const Divider(height: 18),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: t.members
-                                .map(
-                                  (m) => Chip(
-                                    label: Text(
-                                      m.name,
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                    backgroundColor: AdminColors.surfaceAlt,
-                                    side: const BorderSide(
-                                      color: AdminColors.border,
+                        const Divider(height: 1),
+
+                        // 3 Columns Body
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Column 1: Teams (long-press drag & drop to reorder)
+                              Expanded(
+                                flex: 4,
+                                child: Container(
+                                  decoration: const BoxDecoration(
+                                    border: Border(
+                                      right: BorderSide(
+                                        color: AdminColors.border,
+                                      ),
                                     ),
                                   ),
-                                )
-                                .toList(),
+                                  child: Column(
+                                    children: [
+                                      for (
+                                        var idx = 0;
+                                        idx < teams.length;
+                                        idx++
+                                      )
+                                        () {
+                                          final t = teams[idx];
+                                          final isSelected =
+                                              t.id == selectedTeam.id;
+                                          return DragTarget<int>(
+                                            onWillAcceptWithDetails: (d) =>
+                                                d.data != idx,
+                                            onAcceptWithDetails: (d) {
+                                              final oldIdx = d.data;
+                                              final reordered = [...teams];
+                                              final moved = reordered.removeAt(
+                                                oldIdx,
+                                              );
+                                              reordered.insert(idx, moved);
+                                              _saveOrder(
+                                                reordered
+                                                    .map((x) => x.id)
+                                                    .toList(),
+                                              );
+                                            },
+                                            builder: (_, cand, _) {
+                                              final isTarget = cand.isNotEmpty;
+                                              return LongPressDraggable<int>(
+                                                data: idx,
+                                                feedback: Material(
+                                                  elevation: 4,
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  child: Container(
+                                                    width: 150,
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 10,
+                                                          vertical: 10,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color:
+                                                          AdminColors.goldSoft,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            8,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      t.name,
+                                                      style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: AdminColors
+                                                            .charcoal,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                child: InkWell(
+                                                  onTap: () => setState(
+                                                    () =>
+                                                        _selectedTeamId = t.id,
+                                                  ),
+                                                  child: Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 10,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: isTarget
+                                                          ? AdminColors.goldSoft
+                                                          : (isSelected
+                                                                ? AdminColors
+                                                                      .charcoal
+                                                                : AdminColors
+                                                                      .surface),
+                                                      border: const Border(
+                                                        bottom: BorderSide(
+                                                          color: AdminColors
+                                                              .border,
+                                                          width: 0.6,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    child: Row(
+                                                      children: [
+                                                        Expanded(
+                                                          child: Text(
+                                                            t.name,
+                                                            maxLines: 2,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 12.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w700,
+                                                              color: isSelected
+                                                                  ? Colors.white
+                                                                  : AdminColors
+                                                                        .charcoal,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        InkWell(
+                                                          onTap: () =>
+                                                              _showTeamDialog(
+                                                                context,
+                                                                ref,
+                                                                existing: t,
+                                                              ),
+                                                          child: Icon(
+                                                            Icons.edit_outlined,
+                                                            size: 15,
+                                                            color: isSelected
+                                                                ? Colors.white70
+                                                                : AdminColors
+                                                                      .muted,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          );
+                                        }(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+
+                              // Column 2: Selected Team's Leader(s)
+                              Expanded(
+                                flex: 3,
+                                child: Container(
+                                  decoration: const BoxDecoration(
+                                    border: Border(
+                                      right: BorderSide(
+                                        color: AdminColors.border,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Builder(
+                                    builder: (_) {
+                                      final emps =
+                                          ref
+                                              .watch(employeesListProvider)
+                                              .value ??
+                                          const [];
+                                      final empNames = {
+                                        for (final e in emps) e.id: e.fullName,
+                                      };
+                                      final savedLeaderIds =
+                                          _teamLeadersMap[selectedTeam.id];
+                                      final leaderIds =
+                                          (savedLeaderIds != null &&
+                                              savedLeaderIds.isNotEmpty)
+                                          ? savedLeaderIds
+                                          : (selectedTeam.leaderId != null
+                                                ? [selectedTeam.leaderId!]
+                                                : const <String>[]);
+                                      final leaderLabels = leaderIds
+                                          .map((id) {
+                                            if (id == selectedTeam.leaderId &&
+                                                selectedTeam.leaderName !=
+                                                    null) {
+                                              return selectedTeam.leaderName!;
+                                            }
+                                            return empNames[id] ?? '';
+                                          })
+                                          .where((s) => s.isNotEmpty)
+                                          .toList();
+                                      if (leaderLabels.isEmpty &&
+                                          selectedTeam.leaderName != null) {
+                                        leaderLabels.add(
+                                          selectedTeam.leaderName!,
+                                        );
+                                      }
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (leaderLabels.isEmpty)
+                                            InkWell(
+                                              onTap: () => _showTeamDialog(
+                                                context,
+                                                ref,
+                                                existing: selectedTeam,
+                                              ),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 12,
+                                                    ),
+                                                decoration: const BoxDecoration(
+                                                  color: AdminColors.goldSoft,
+                                                  border: Border(
+                                                    bottom: BorderSide(
+                                                      color: AdminColors.border,
+                                                      width: 0.6,
+                                                    ),
+                                                  ),
+                                                ),
+                                                child: const Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        'Not assigned',
+                                                        style: TextStyle(
+                                                          fontSize: 12.5,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color:
+                                                              AdminColors.muted,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    Icon(
+                                                      Icons.edit_outlined,
+                                                      size: 15,
+                                                      color:
+                                                          AdminColors.goldDark,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            )
+                                          else
+                                            for (final lName in leaderLabels)
+                                              InkWell(
+                                                onTap: () => _showTeamDialog(
+                                                  context,
+                                                  ref,
+                                                  existing: selectedTeam,
+                                                ),
+                                                child: Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 11,
+                                                      ),
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                        color: AdminColors
+                                                            .goldSoft,
+                                                        border: Border(
+                                                          bottom: BorderSide(
+                                                            color: AdminColors
+                                                                .border,
+                                                            width: 0.6,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                  child: Row(
+                                                    children: [
+                                                      Expanded(
+                                                        child: Text(
+                                                          lName,
+                                                          style: const TextStyle(
+                                                            fontSize: 12.5,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            color: AdminColors
+                                                                .charcoal,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const Icon(
+                                                        Icons.edit_outlined,
+                                                        size: 14,
+                                                        color: AdminColors
+                                                            .goldDark,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+
+                              // Column 3: Selected Team's Members (long-press drag & drop to reorder)
+                              Expanded(
+                                flex: 3,
+                                child: Builder(
+                                  builder: (_) {
+                                    final mOrder =
+                                        _memberOrders[selectedTeam.id] ??
+                                        const <String>[];
+                                    final sortedMembers =
+                                        [...selectedTeam.members]..sort((a, b) {
+                                          final iA = mOrder.indexOf(a.id);
+                                          final iB = mOrder.indexOf(b.id);
+                                          if (iA >= 0 && iB >= 0) {
+                                            return iA.compareTo(iB);
+                                          }
+                                          if (iA >= 0) return -1;
+                                          if (iB >= 0) return 1;
+                                          return a.name.compareTo(b.name);
+                                        });
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        if (sortedMembers.isEmpty)
+                                          const Padding(
+                                            padding: EdgeInsets.all(12),
+                                            child: Text(
+                                              'No members',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: AdminColors.muted,
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          for (
+                                            var mIdx = 0;
+                                            mIdx < sortedMembers.length;
+                                            mIdx++
+                                          )
+                                            () {
+                                              final m = sortedMembers[mIdx];
+                                              return DragTarget<
+                                                ({String teamId, int idx})
+                                              >(
+                                                onWillAcceptWithDetails: (d) =>
+                                                    d.data.teamId ==
+                                                        selectedTeam.id &&
+                                                    d.data.idx != mIdx,
+                                                onAcceptWithDetails: (d) {
+                                                  final reordered = [
+                                                    ...sortedMembers,
+                                                  ];
+                                                  final moved = reordered
+                                                      .removeAt(d.data.idx);
+                                                  reordered.insert(mIdx, moved);
+                                                  _saveMemberOrder(
+                                                    selectedTeam.id,
+                                                    reordered
+                                                        .map((x) => x.id)
+                                                        .toList(),
+                                                  );
+                                                },
+                                                builder: (_, cand, _) {
+                                                  final isTarget =
+                                                      cand.isNotEmpty;
+                                                  return LongPressDraggable<
+                                                    ({String teamId, int idx})
+                                                  >(
+                                                    data: (
+                                                      teamId: selectedTeam.id,
+                                                      idx: mIdx,
+                                                    ),
+                                                    feedback: Material(
+                                                      elevation: 4,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            8,
+                                                          ),
+                                                      child: Container(
+                                                        width: 130,
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 10,
+                                                              vertical: 10,
+                                                            ),
+                                                        decoration: BoxDecoration(
+                                                          color: AdminColors
+                                                              .goldSoft,
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                8,
+                                                              ),
+                                                        ),
+                                                        child: Text(
+                                                          m.name,
+                                                          style: const TextStyle(
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            color: AdminColors
+                                                                .charcoal,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    child: Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 10,
+                                                            vertical: 10,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color: isTarget
+                                                            ? AdminColors
+                                                                  .goldSoft
+                                                            : AdminColors
+                                                                  .surface,
+                                                        border: const Border(
+                                                          bottom: BorderSide(
+                                                            color: AdminColors
+                                                                .border,
+                                                            width: 0.6,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      child: Text(
+                                                        m.name,
+                                                        style: const TextStyle(
+                                                          fontSize: 12.5,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                          color: AdminColors
+                                                              .charcoal,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                              );
+                                            }(),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ],
                     ),
                   ),
-                );
-              },
+                ],
+              ),
             ),
           );
         },
@@ -254,7 +895,15 @@ class TeamsAdminScreen extends ConsumerWidget {
     final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final descCtrl = TextEditingController(text: existing?.description ?? '');
-    String? leaderId = existing?.leaderId;
+    final leaderSearchCtrl = TextEditingController();
+    final memberSearchCtrl = TextEditingController();
+    final selectedLeaders = <String>{
+      if (existing != null &&
+          (_teamLeadersMap[existing.id]?.isNotEmpty ?? false))
+        ..._teamLeadersMap[existing.id]!
+      else if (existing?.leaderId != null)
+        existing!.leaderId!,
+    };
     bool active = existing?.isActive ?? true;
     final selectedMembers = {
       ...(existing?.members.map((m) => m.id) ?? const <String>[]),
@@ -264,130 +913,323 @@ class TeamsAdminScreen extends ConsumerWidget {
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? 'Create Team' : 'Edit Team'),
-          content: SizedBox(
-            width: responsiveDialogMaxWidth(ctx, max: 460),
-            child: Form(
-              key: formKey,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextFormField(
-                      controller: nameCtrl,
-                      decoration:
-                          const InputDecoration(labelText: 'Team Name *'),
-                      validator: (v) =>
-                          AppValidators.requiredField(v, 'Team name'),
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String?>(
-                      initialValue: employees.any((e) => e.id == leaderId)
-                          ? leaderId
-                          : null,
-                      decoration:
-                          const InputDecoration(labelText: 'Team Leader'),
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('Not Assigned'),
-                        ),
-                        ...employees.map(
-                          (e) => DropdownMenuItem<String?>(
-                            value: e.id,
-                            child: Text(
-                              '${e.fullName} (${e.roleName ?? "Staff"})',
-                            ),
+        builder: (ctx, setLocal) => Dialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 24,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: responsiveDialogMaxWidth(ctx, max: 460),
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.8,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          existing == null ? 'Create Team' : 'Edit Team',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: AdminColors.charcoal,
                           ),
                         ),
-                      ],
-                      onChanged: (v) => setLocal(() => leaderId = v),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: descCtrl,
-                      decoration:
-                          const InputDecoration(labelText: 'Description'),
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Select Team Members',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 6),
-                    if (employees.isEmpty)
-                      const Text(
-                        'Add employees first to assign members.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AdminColors.muted,
-                        ),
-                      )
-                    else
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: employees.map((e) {
-                          final sel = selectedMembers.contains(e.id);
-                          return FilterChip(
-                            label: Text(e.fullName),
-                            selected: sel,
-                            selectedColor: AdminColors.goldSoft,
-                            onSelected: (v) => setLocal(() {
-                              if (v) {
-                                selectedMembers.add(e.id);
-                              } else {
-                                selectedMembers.remove(e.id);
-                              }
-                            }),
-                          );
-                        }).toList(),
                       ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Active'),
-                      value: active,
-                      onChanged: (v) => setLocal(() => active = v),
-                    ),
-                  ],
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+                const Divider(height: 1),
+                Flexible(
+                  child: Form(
+                    key: formKey,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TextFormField(
+                            controller: nameCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Team Name *',
+                            ),
+                            validator: (v) =>
+                                AppValidators.requiredField(v, 'Team name'),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Select Team Leaders',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 6),
+                          if (employees.isEmpty)
+                            const Text(
+                              'Add employees first to assign leaders.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AdminColors.muted,
+                              ),
+                            )
+                          else ...[
+                            TextField(
+                              controller: leaderSearchCtrl,
+                              onChanged: (_) => setLocal(() {}),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: 'Search team leader...',
+                                prefixIcon: const Icon(
+                                  Icons.search_rounded,
+                                  size: 18,
+                                ),
+                                suffixIcon: leaderSearchCtrl.text.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.clear, size: 17),
+                                        onPressed: () => setLocal(
+                                          () => leaderSearchCtrl.clear(),
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Builder(
+                              builder: (_) {
+                                final lq = leaderSearchCtrl.text
+                                    .trim()
+                                    .toLowerCase();
+                                final matched =
+                                    employees
+                                        .where(
+                                          (e) =>
+                                              lq.isEmpty ||
+                                              e.fullName.toLowerCase().contains(
+                                                lq,
+                                              ) ||
+                                              (e.roleName ?? '')
+                                                  .toLowerCase()
+                                                  .contains(lq),
+                                        )
+                                        .toList()
+                                      ..sort((a, b) {
+                                        final selA =
+                                            selectedLeaders.contains(a.id)
+                                            ? 1
+                                            : 0;
+                                        final selB =
+                                            selectedLeaders.contains(b.id)
+                                            ? 1
+                                            : 0;
+                                        if (selA != selB)
+                                          return selB.compareTo(selA);
+                                        return a.fullName.compareTo(b.fullName);
+                                      });
+                                if (matched.isEmpty) {
+                                  return const Text(
+                                    'No matching employees.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AdminColors.muted,
+                                    ),
+                                  );
+                                }
+                                return Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: matched.map((e) {
+                                    final sel = selectedLeaders.contains(e.id);
+                                    return FilterChip(
+                                      label: Text(e.fullName),
+                                      selected: sel,
+                                      selectedColor: AdminColors.goldSoft,
+                                      onSelected: (v) => setLocal(() {
+                                        if (v) {
+                                          selectedLeaders.add(e.id);
+                                        } else {
+                                          selectedLeaders.remove(e.id);
+                                        }
+                                      }),
+                                    );
+                                  }).toList(),
+                                );
+                              },
+                            ),
+                          ],
+
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Select Team Members',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 6),
+                          if (employees.isEmpty)
+                            const Text(
+                              'Add employees first to assign members.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AdminColors.muted,
+                              ),
+                            )
+                          else ...[
+                            TextField(
+                              controller: memberSearchCtrl,
+                              onChanged: (_) => setLocal(() {}),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: 'Search team member...',
+                                prefixIcon: const Icon(
+                                  Icons.search_rounded,
+                                  size: 18,
+                                ),
+                                suffixIcon: memberSearchCtrl.text.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.clear, size: 17),
+                                        onPressed: () => setLocal(
+                                          () => memberSearchCtrl.clear(),
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Builder(
+                              builder: (_) {
+                                final mq = memberSearchCtrl.text
+                                    .trim()
+                                    .toLowerCase();
+                                final matched =
+                                    employees
+                                        .where(
+                                          (e) =>
+                                              mq.isEmpty ||
+                                              e.fullName.toLowerCase().contains(
+                                                mq,
+                                              ) ||
+                                              (e.roleName ?? '')
+                                                  .toLowerCase()
+                                                  .contains(mq),
+                                        )
+                                        .toList()
+                                      ..sort((a, b) {
+                                        final selA =
+                                            selectedMembers.contains(a.id)
+                                            ? 1
+                                            : 0;
+                                        final selB =
+                                            selectedMembers.contains(b.id)
+                                            ? 1
+                                            : 0;
+                                        if (selA != selB)
+                                          return selB.compareTo(selA);
+                                        return a.fullName.compareTo(b.fullName);
+                                      });
+                                if (matched.isEmpty) {
+                                  return const Text(
+                                    'No matching employees.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AdminColors.muted,
+                                    ),
+                                  );
+                                }
+                                return Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: matched.map((e) {
+                                    final sel = selectedMembers.contains(e.id);
+                                    return FilterChip(
+                                      label: Text(e.fullName),
+                                      selected: sel,
+                                      selectedColor: AdminColors.goldSoft,
+                                      onSelected: (v) => setLocal(() {
+                                        if (v) {
+                                          selectedMembers.add(e.id);
+                                        } else {
+                                          selectedMembers.remove(e.id);
+                                        }
+                                      }),
+                                    );
+                                  }).toList(),
+                                );
+                              },
+                            ),
+                          ],
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Active'),
+                            value: active,
+                            onChanged: (v) => setLocal(() => active = v),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () async {
+                          if (!formKey.currentState!.validate()) return;
+                          try {
+                            final savedTeamId = await ref
+                                .read(teamsRepositoryProvider)
+                                .saveTeam(
+                                  id: existing?.id,
+                                  name: nameCtrl.text,
+                                  leaderId: selectedLeaders.isNotEmpty
+                                      ? selectedLeaders.first
+                                      : null,
+                                  description: descCtrl.text,
+                                  isActive: active,
+                                  memberIds: selectedMembers.toList(),
+                                );
+                            await _saveTeamLeaders(
+                              savedTeamId,
+                              selectedLeaders.toList(),
+                            );
+                            ref.invalidate(teamsListProvider);
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    SupabaseService.readableError(e),
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                        child: const Text('Save'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                try {
-                  await ref.read(teamsRepositoryProvider).saveTeam(
-                        id: existing?.id,
-                        name: nameCtrl.text,
-                        leaderId: leaderId,
-                        description: descCtrl.text,
-                        isActive: active,
-                        memberIds: selectedMembers.toList(),
-                      );
-                  ref.invalidate(teamsListProvider);
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(SupabaseService.readableError(e)),
-                      ),
-                    );
-                  }
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
         ),
       ),
     );
