@@ -59,6 +59,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   late final TextEditingController _pcCountCtrl;
   late final TextEditingController _incentivePerPcCtrl;
   late final TextEditingController _variantNameCtrl;
+  late final TextEditingController _noteCtrl;
 
   String? _salesmanId;
   String? _helperId;
@@ -134,6 +135,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _variantNameCtrl = TextEditingController(
       text: l.variantNameOverride ?? l.variant.variantName,
     );
+    _noteCtrl = TextEditingController(text: l.note);
     final initialPool = _d(_incentivePerPcCtrl);
     for (final r in _defaultIncentiveRoles) {
       final found = widget.incentiveRules
@@ -167,6 +169,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _pcCountCtrl.dispose();
     _incentivePerPcCtrl.dispose();
     _variantNameCtrl.dispose();
+    _noteCtrl.dispose();
     for (final c in _rolePctCtrls.values) {
       c.dispose();
     }
@@ -429,6 +432,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       billLevelOffPercent: _d(_billOffPctCtrl),
       applyBillLevelOff: _billLevelOff,
       manualTotalOverride: _manualTotalOverride,
+      note: _noteCtrl.text.trim(),
       salesmanId: _salesmanId,
       helperId: _helperId,
       assemblerId: _assemblerId,
@@ -1033,6 +1037,37 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
               _buildCatalogueIncentiveCard(),
             ] else ...[
               const SizedBox(height: 14),
+
+              // Notes field above salesman container
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AdminColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AdminColors.border),
+                ),
+                child: TextField(
+                  controller: _noteCtrl,
+                  minLines: 2,
+                  maxLines: 4,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AdminColors.charcoal,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Notes',
+                    hintText: 'Add item note...',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
 
               // Staff dropdowns: salesman, helper, Assembler
               Container(

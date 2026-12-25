@@ -66,9 +66,10 @@ class ReportsRepository {
             .select()
             .gte('bill_date', startIso)
             .lte('bill_date', endIso)
-            .neq('status', 'cancelled')
             .order('bill_date', ascending: false);
-        final list = List<Map<String, dynamic>>.from(rows as List);
+        final list = List<Map<String, dynamic>>.from(rows as List)
+            .where((b) => (b['status'] as String?) != 'cancelled')
+            .toList();
         if (kind == AdminReportKind.dailySales ||
             kind == AdminReportKind.monthlySales) {
           final bucket = <String, double>{};

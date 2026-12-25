@@ -310,7 +310,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
               for (var idx = 0; idx < _menuItems.length; idx++)
-                if (idx != 6 && idx != 7 && idx != 11)
+                if (idx != 6 && idx != 7 && idx != 11 && idx != 12)
                   if (admin == null ||
                       admin.isAdmin ||
                       _canAccessStatic(
@@ -534,6 +534,33 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => const RecentEditBillsScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      if (idx == 0)
+                        ListTile(
+                          dense: true,
+                          minTileHeight: 38,
+                          visualDensity: const VisualDensity(vertical: -3),
+                          leading: const Icon(
+                            Icons.pause_circle_outline_rounded,
+                            size: 20,
+                            color: AdminColors.charcoalSoft,
+                          ),
+                          title: const Text(
+                            'Bills on Hold',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: AdminColors.charcoal,
+                            ),
+                          ),
+                          onTap: () {
+                            if (closeDrawerOnTap) Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const BillsOnHoldScreen(),
                               ),
                             );
                           },

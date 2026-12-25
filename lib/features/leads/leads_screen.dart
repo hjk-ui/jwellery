@@ -328,10 +328,9 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                       ),
                       const SizedBox(width: 8),
                       for (final s in [
-                        ('new', 'New'),
-                        ('in_progress', 'In Progress'),
                         ('won', 'Won'),
                         ('lost', 'Lost'),
+                        ('on_hold', 'On Hold'),
                       ])
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -357,8 +356,14 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
               ),
               data: (leads) {
                 final filtered = leads.where((l) {
-                  if (_statusFilter != null && l.status != _statusFilter) {
-                    return false;
+                  if (_statusFilter != null) {
+                    if (_statusFilter == 'on_hold') {
+                      if (l.status != 'on_hold' && l.status != 'hold') {
+                        return false;
+                      }
+                    } else if (l.status != _statusFilter) {
+                      return false;
+                    }
                   }
                   if (q.isEmpty) return true;
                   return l.leadNumber.toLowerCase().contains(q) ||
