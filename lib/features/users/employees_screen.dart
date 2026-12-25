@@ -686,16 +686,21 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
                                                                 .charcoal,
                                                           ),
                                                           onPressed: () =>
-                                                              Navigator.of(
+                                                              confirmEditWithSnackBar(
                                                                 context,
-                                                              ).push(
-                                                                MaterialPageRoute(
-                                                                  builder: (_) =>
-                                                                      EmployeeFormScreen(
-                                                                        existing:
-                                                                            e,
+                                                                label:
+                                                                    e.fullName,
+                                                                onConfirm: () =>
+                                                                    Navigator.of(
+                                                                      context,
+                                                                    ).push(
+                                                                      MaterialPageRoute(
+                                                                        builder: (_) =>
+                                                                            EmployeeFormScreen(
+                                                                              existing: e,
+                                                                            ),
                                                                       ),
-                                                                ),
+                                                                    ),
                                                               ),
                                                         )
                                                       : const SizedBox.shrink(),

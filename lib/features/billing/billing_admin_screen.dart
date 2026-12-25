@@ -2261,7 +2261,11 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                           borderRadius: BorderRadius.circular(
                                             6,
                                           ),
-                                          onTap: () => _editLine(idx),
+                                          onTap: () => confirmEditWithSnackBar(
+                                            context,
+                                            label: l.variant.itemName,
+                                            onConfirm: () => _editLine(idx),
+                                          ),
                                           child: const Padding(
                                             padding: EdgeInsets.symmetric(
                                               horizontal: 6,

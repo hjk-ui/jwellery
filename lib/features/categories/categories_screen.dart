@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/supabase_service.dart';
+import '../../core/theme/admin_theme.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
+import '../items/items_repository.dart';
 
 class CategoryModel {
   final String id;
@@ -174,13 +176,18 @@ class CategoriesAdminScreen extends ConsumerWidget {
                         AdminStatusBadge.active(c.isActive),
                       ],
                     ),
-                    subtitle: c.description.isNotEmpty
-                        ? Text(c.description,
-                            style: const TextStyle(fontSize: 12))
-                        : null,
+                    subtitle: Text(
+                      'HSN: ${c.hsnCode.isEmpty ? "-" : c.hsnCode}  •  GST: ${c.gstPercent}%',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                     trailing: IconButton(
+                      tooltip: 'Edit',
                       icon: const Icon(Icons.edit_outlined),
-                      onPressed: () => _showDialog(context, ref, existing: c),
+                      onPressed: () => confirmEditWithSnackBar(
+                        context,
+                        label: c.name,
+                        onConfirm: () => _showDialog(context, ref, existing: c),
+                      ),
                     ),
                   ),
                 );
@@ -250,6 +257,61 @@ class CategoriesAdminScreen extends ConsumerWidget {
             ),
           ),
           actions: [
+            if (existing != null)
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: AdminColors.danger,
+                ),
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                label: const Text('Delete'),
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: ctx,
+                    builder: (dCtx) => AlertDialog(
+                      title: const Text('Delete Category?'),
+                      content: Text(
+                        'Delete "${existing.name}" and its items/variants?',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(dCtx).pop(false),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AdminColors.danger,
+                          ),
+                          onPressed: () => Navigator.of(dCtx).pop(true),
+                          child: const Text('Delete'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  try {
+                    await ref
+                        .read(categoriesRepositoryProvider)
+                        .deleteCategory(existing.id);
+                    ref.invalidate(categoriesListProvider);
+                    ref.invalidate(itemsListProvider);
+                    ref.invalidate(variantsListProvider);
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('${existing.name} deleted.')),
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(SupabaseService.readableError(e)),
+                        ),
+                      );
+                    }
+                  }
+                },
+              ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
               child: const Text('Cancel'),

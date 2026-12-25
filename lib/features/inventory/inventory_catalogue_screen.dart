@@ -618,7 +618,11 @@ class _InventoryCatalogueScreenState
             ),
             InkWell(
               borderRadius: BorderRadius.circular(6),
-              onTap: () => _openVariantCalcEditor(v),
+              onTap: () => confirmEditWithSnackBar(
+                context,
+                label: v.variantName,
+                onConfirm: () => _openVariantCalcEditor(v),
+              ),
               child: Padding(
                 padding: const EdgeInsets.all(4),
                 child: Icon(

@@ -310,7 +310,12 @@ class _AdminShellState extends ConsumerState<AdminShell> {
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
               for (var idx = 0; idx < _menuItems.length; idx++)
-                if (idx != 6 && idx != 7 && idx != 11 && idx != 12)
+                if (idx != 6 &&
+                    idx != 7 &&
+                    idx != 8 &&
+                    idx != 9 &&
+                    idx != 11 &&
+                    idx != 12)
                   if (admin == null ||
                       admin.isAdmin ||
                       _canAccessStatic(
@@ -354,10 +359,13 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             }
                             Navigator.of(context).push(
                               MaterialPageRoute(
-                                builder: (_) =>
-                                    ft == InventoryFieldType.itemIndex
-                                    ? const InventoryCatalogueScreen()
-                                    : InventoryFieldEditorScreen(fieldType: ft),
+                                builder: (_) => switch (ft) {
+                                  InventoryFieldType.itemIndex =>
+                                    const InventoryCatalogueScreen(),
+                                  InventoryFieldType.category =>
+                                    const CategoriesAdminScreen(),
+                                  _ => InventoryFieldEditorScreen(fieldType: ft),
+                                },
                               ),
                             );
                           },
@@ -429,22 +437,10 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                               permKey: 'roles',
                             ),
                             (
-                              label: 'Incentive',
-                              icon: Icons.workspace_premium_outlined,
-                              targetIdx: 11,
-                              permKey: 'incentive',
-                            ),
-                            (
                               label: 'Incentive Rules',
                               icon: Icons.tune_rounded,
                               targetIdx: 11,
                               permKey: 'incentive',
-                            ),
-                            (
-                              label: 'Teams',
-                              icon: Icons.groups_outlined,
-                              targetIdx: 7,
-                              permKey: 'users',
                             ),
                           ])
                         if (admin == null ||
@@ -517,6 +513,24 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                           }
                         },
                       ),
+                      if (idx == 3 &&
+                          (admin == null ||
+                              admin.isAdmin ||
+                              _canAccessStatic(admin.permissions, 'incentive')))
+                        _drawerSubItemStatic(
+                          icon: Icons.workspace_premium_outlined,
+                          label: 'Incentive',
+                          onTap: () {
+                            if (closeDrawerOnTap) Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const IncentivesAdminScreen(
+                                  breadcrumb: 'Reports › Incentive',
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       if (idx == 0 &&
                           (admin == null ||
                               admin.isAdmin ||
@@ -531,7 +545,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             color: AdminColors.charcoalSoft,
                           ),
                           title: const Text(
-                            'Recent Edit Bill',
+                            'Recent Bills',
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
@@ -558,7 +572,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             color: AdminColors.charcoalSoft,
                           ),
                           title: const Text(
-                            'Bills on Hold',
+                            'Bills in Draft',
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
@@ -585,7 +599,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             color: AdminColors.charcoalSoft,
                           ),
                           title: const Text(
-                            'Rates',
+                            'Current Rate',
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,

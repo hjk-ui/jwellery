@@ -104,8 +104,12 @@ class _ItemsTab extends ConsumerWidget {
                     ),
                     trailing: IconButton(
                       icon: const Icon(Icons.edit_outlined),
-                      onPressed: () =>
-                          _showItemDialog(context, ref, existing: i),
+                      onPressed: () => confirmEditWithSnackBar(
+                        context,
+                        label: i.name,
+                        onConfirm: () =>
+                            _showItemDialog(context, ref, existing: i),
+                      ),
                     ),
                   ),
                 );
@@ -310,8 +314,12 @@ class _VariantsTab extends ConsumerWidget {
                     isThreeLine: true,
                     trailing: IconButton(
                       icon: const Icon(Icons.edit_outlined),
-                      onPressed: () =>
-                          _showVariantDialog(context, ref, existing: v),
+                      onPressed: () => confirmEditWithSnackBar(
+                        context,
+                        label: v.variantName,
+                        onConfirm: () =>
+                            _showVariantDialog(context, ref, existing: v),
+                      ),
                     ),
                   ),
                 );

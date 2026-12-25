@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
@@ -34,11 +35,162 @@ class InventoryFieldEditorScreen extends ConsumerStatefulWidget {
 
 class _InventoryFieldEditorScreenState
     extends ConsumerState<InventoryFieldEditorScreen> {
+  static const String _unitsPrefsKey = 'inventory_units_v1';
+  static const String _gstPrefsKey = 'inventory_gst_rates_v1';
+  static const List<String> _defaultUnits = ['PC', 'GR', 'SET', 'PAIR', 'TO'];
+  static const List<double> _defaultGstRates = [0, 3, 5, 12, 18, 28];
   final _searchCtrl = TextEditingController();
   final Map<String, TextEditingController> _textCtrls = {};
   final Map<String, String> _dropdownVals = {};
   final Set<String> _dirtyIds = {};
+  List<String> _units = List<String>.from(_defaultUnits);
+  List<double> _gstRates = List<double>.from(_defaultGstRates);
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.fieldType == InventoryFieldType.units) {
+      _loadUnits();
+    } else if (widget.fieldType == InventoryFieldType.gst) {
+      _loadGstRates();
+    }
+  }
+
+  Future<void> _loadGstRates() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_gstPrefsKey);
+      if (saved != null && saved.isNotEmpty && mounted) {
+        final parsed = saved
+            .map((s) => double.tryParse(s))
+            .whereType<double>()
+            .toList();
+        if (parsed.isNotEmpty) {
+          setState(() => _gstRates = parsed);
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveGstRates(List<double> rates) async {
+    final sorted = [...rates]..sort();
+    setState(() => _gstRates = sorted);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _gstPrefsKey,
+        sorted.map((r) => r.toString()).toList(),
+      );
+    } catch (_) {}
+  }
+
+  void _showAddGstDialog() {
+    final ctrl = TextEditingController();
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Create GST %'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'GST Rate (%) *',
+            hintText: 'e.g. 3, 5, 12, 18',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dCtx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final g = double.tryParse(ctrl.text.trim());
+              if (g == null || g < 0 || g > 100) return;
+              if (!_gstRates.any((x) => (x - g).abs() < 0.001)) {
+                await _saveGstRates([..._gstRates, g]);
+              }
+              if (dCtx.mounted) Navigator.of(dCtx).pop();
+              if (mounted) {
+                final label = (g - g.roundToDouble()).abs() < 0.005
+                    ? '${g.round()}%'
+                    : '$g%';
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('GST $label added.')),
+                );
+              }
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    ).then((_) {
+      Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
+    });
+  }
+
+  Future<void> _loadUnits() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_unitsPrefsKey);
+      if (saved != null && saved.isNotEmpty && mounted) {
+        setState(() => _units = saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveUnits(List<String> units) async {
+    setState(() => _units = units);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_unitsPrefsKey, units);
+    } catch (_) {}
+  }
+
+  void _showAddUnitDialog() {
+    final ctrl = TextEditingController();
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Add Unit'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(
+            labelText: 'Unit Name *',
+            hintText: 'e.g. KG, CT, MG, BOX',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dCtx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final u = ctrl.text.trim().toUpperCase();
+              if (u.isEmpty) return;
+              if (!_units.contains(u)) {
+                await _saveUnits([..._units, u]);
+              }
+              if (dCtx.mounted) Navigator.of(dCtx).pop();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Unit "$u" added.')),
+                );
+              }
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    ).then((_) {
+      Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
+    });
+  }
 
   @override
   void dispose() {
@@ -198,6 +350,19 @@ class _InventoryFieldEditorScreenState
             const BackButton(),
           ],
         ),
+        floatingActionButton: widget.fieldType == InventoryFieldType.units
+            ? FloatingActionButton.extended(
+                onPressed: _showAddUnitDialog,
+                icon: const Icon(Icons.add),
+                label: const Text('Add Unit'),
+              )
+            : (widget.fieldType == InventoryFieldType.gst
+                  ? FloatingActionButton.extended(
+                      onPressed: _showAddGstDialog,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add GST'),
+                    )
+                  : null),
         body: Column(
           children: [
             Padding(
@@ -227,6 +392,85 @@ class _InventoryFieldEditorScreenState
                   final variants =
                       variantsAsync.value ?? const <VariantModel>[];
 
+                  if (widget.fieldType == InventoryFieldType.units) {
+                    final allUnits = <String>[
+                      ..._units,
+                      for (final v in variants)
+                        if (v.unit.trim().isNotEmpty &&
+                            !_units.contains(v.unit.trim().toUpperCase()))
+                          v.unit.trim().toUpperCase(),
+                    ];
+                    final filteredUnits = allUnits
+                        .where(
+                          (u) => q.isEmpty || u.toLowerCase().contains(q),
+                        )
+                        .toList();
+                    return RefreshIndicator(
+                      color: AdminColors.goldDark,
+                      onRefresh: () => ref.refresh(variantsListProvider.future),
+                      child: ResponsiveContainer(
+                        maxWidth: 780,
+                        child: ListView.separated(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: EdgeInsets.fromLTRB(pad, 6, pad, 90),
+                          itemCount: filteredUnits.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 6),
+                          itemBuilder: (_, idx) {
+                            final u = filteredUnits[idx];
+                            final usedCount = variants
+                                .where(
+                                  (v) => v.unit.trim().toUpperCase() == u,
+                                )
+                                .length;
+                            final canDeleteUnit =
+                                !_defaultUnits.contains(u) && usedCount == 0;
+                            return Card(
+                              margin: EdgeInsets.zero,
+                              child: ListTile(
+                                dense: true,
+                                leading: const CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor: AdminColors.goldSoft,
+                                  child: Icon(
+                                    Icons.straighten_outlined,
+                                    size: 16,
+                                    color: AdminColors.goldDark,
+                                  ),
+                                ),
+                                title: Text(
+                                  u,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AdminColors.charcoal,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '$usedCount variant(s)',
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                trailing: canDeleteUnit
+                                    ? IconButton(
+                                        tooltip: 'Delete Unit',
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          color: AdminColors.danger,
+                                          size: 20,
+                                        ),
+                                        onPressed: () {
+                                          final next = [..._units]..remove(u);
+                                          _saveUnits(next);
+                                        },
+                                      )
+                                    : null,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    );
+                  }
+
                   if (isVariantMode) {
                     final filtered = variants.where((v) {
                       if (q.isEmpty) return true;
@@ -240,6 +484,166 @@ class _InventoryFieldEditorScreenState
                         icon: Icons.inventory_2_outlined,
                         title: 'No variants found',
                         subtitle: 'Add variants from Items & Variants.',
+                      );
+                    }
+
+                    if (widget.fieldType == InventoryFieldType.variant) {
+                      final grouped = <String, List<VariantModel>>{};
+                      for (final v in filtered) {
+                        final key = '${v.itemId}|${v.itemName}';
+                        grouped.putIfAbsent(key, () => []).add(v);
+                      }
+                      final groupKeys = grouped.keys.toList()
+                        ..sort((a, b) {
+                          final nameA = a.split('|').last.toLowerCase();
+                          final nameB = b.split('|').last.toLowerCase();
+                          return nameA.compareTo(nameB);
+                        });
+                      for (final k in groupKeys) {
+                        grouped[k]!.sort((a, b) => a.rate.compareTo(b.rate));
+                      }
+
+                      return RefreshIndicator(
+                        color: AdminColors.goldDark,
+                        onRefresh: () =>
+                            ref.refresh(variantsListProvider.future),
+                        child: ResponsiveContainer(
+                          maxWidth: 780,
+                          child: ListView.separated(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: EdgeInsets.fromLTRB(pad, 6, pad, 90),
+                            itemCount: groupKeys.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (_, gIdx) {
+                              final groupList = grouped[groupKeys[gIdx]]!;
+                              final first = groupList.first;
+                              return Container(
+                                decoration: BoxDecoration(
+                                  color: AdminColors.surface,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AdminColors.border),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Container(
+                                      color: AdminColors.surfaceAlt,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              first.itemName,
+                                              style: const TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: AdminColors.charcoal,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${first.categoryName} • ${groupList.length}',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: AdminColors.muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const Divider(height: 1),
+                                    for (var i = 0; i < groupList.length; i++)
+                                      () {
+                                        final v = groupList[i];
+                                        return Container(
+                                          decoration: const BoxDecoration(
+                                            border: Border(
+                                              bottom: BorderSide(
+                                                color: AdminColors.border,
+                                                width: 0.6,
+                                              ),
+                                            ),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 8,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      v.variantName.isNotEmpty
+                                                          ? v.variantName
+                                                          : v.itemName,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: AdminColors
+                                                            .charcoal,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      'Unit: ${v.unit.toUpperCase()} • Qty: ${v.availableQty}',
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        color:
+                                                            AdminColors.muted,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              SizedBox(
+                                                width: 115,
+                                                child: TextField(
+                                                  controller: _ctrlFor(
+                                                    v.id,
+                                                    v.rate.toStringAsFixed(0),
+                                                  ),
+                                                  keyboardType:
+                                                      const TextInputType
+                                                          .numberWithOptions(
+                                                        decimal: true,
+                                                      ),
+                                                  textAlign: TextAlign.right,
+                                                  onChanged: (_) =>
+                                                      _dirtyIds.add(v.id),
+                                                  decoration:
+                                                      const InputDecoration(
+                                                    labelText: 'Rate (₹)',
+                                                    isDense: true,
+                                                    contentPadding:
+                                                        EdgeInsets.symmetric(
+                                                          horizontal: 10,
+                                                          vertical: 8,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      }(),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                       );
                     }
 
@@ -381,7 +785,106 @@ class _InventoryFieldEditorScreenState
                     );
                   }
 
-                  // Item-level modes: index, category, items, gst
+                  if (widget.fieldType == InventoryFieldType.gst) {
+                    final allRates = <double>[..._gstRates];
+                    for (final it in items) {
+                      if (!allRates.any(
+                        (x) => (x - it.gstPercent).abs() < 0.001,
+                      )) {
+                        allRates.add(it.gstPercent);
+                      }
+                    }
+                    for (final c in categories) {
+                      if (!allRates.any(
+                        (x) => (x - c.gstPercent).abs() < 0.001,
+                      )) {
+                        allRates.add(c.gstPercent);
+                      }
+                    }
+                    allRates.sort();
+                    final filteredRates = allRates.where((g) {
+                      if (q.isEmpty) return true;
+                      final label = (g - g.roundToDouble()).abs() < 0.005
+                          ? '${g.round()}%'
+                          : '$g%';
+                      return label.toLowerCase().contains(q) ||
+                          g.toString().contains(q);
+                    }).toList();
+
+                    return RefreshIndicator(
+                      color: AdminColors.goldDark,
+                      onRefresh: () => ref.refresh(itemsListProvider.future),
+                      child: ResponsiveContainer(
+                        maxWidth: 780,
+                        child: ListView.separated(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: EdgeInsets.fromLTRB(pad, 6, pad, 90),
+                          itemCount: filteredRates.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 6),
+                          itemBuilder: (_, idx) {
+                            final g = filteredRates[idx];
+                            final label = (g - g.roundToDouble()).abs() < 0.005
+                                ? '${g.round()}%'
+                                : '$g%';
+                            final usedCount = items
+                                .where((it) => (it.gstPercent - g).abs() < 0.001)
+                                .length;
+                            final isDefault = _defaultGstRates.any(
+                              (x) => (x - g).abs() < 0.001,
+                            );
+                            final canDelete = !isDefault && usedCount == 0;
+                            return Card(
+                              margin: EdgeInsets.zero,
+                              child: ListTile(
+                                dense: true,
+                                leading: const CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor: AdminColors.goldSoft,
+                                  child: Icon(
+                                    Icons.percent_rounded,
+                                    size: 16,
+                                    color: AdminColors.goldDark,
+                                  ),
+                                ),
+                                title: Text(
+                                  'GST $label',
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AdminColors.charcoal,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '$usedCount item(s)',
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                trailing: canDelete
+                                    ? IconButton(
+                                        tooltip: 'Delete GST',
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          color: AdminColors.danger,
+                                          size: 20,
+                                        ),
+                                        onPressed: () {
+                                          final next = _gstRates
+                                              .where(
+                                                (x) => (x - g).abs() >= 0.001,
+                                              )
+                                              .toList();
+                                          _saveGstRates(next);
+                                        },
+                                      )
+                                    : null,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    );
+                  }
+
+                  // Item-level modes: index, category, items
                   final filtered = items.where((it) {
                     if (q.isEmpty) return true;
                     return it.name.toLowerCase().contains(q) ||
@@ -394,6 +897,126 @@ class _InventoryFieldEditorScreenState
                       icon: Icons.inventory_2_outlined,
                       title: 'No items found',
                       subtitle: 'Add items from Items & Variants.',
+                    );
+                  }
+
+                  if (widget.fieldType == InventoryFieldType.items) {
+                    final sortedItems = [...filtered]
+                      ..sort((a, b) {
+                        final cmp = a.categoryName.toLowerCase().compareTo(
+                          b.categoryName.toLowerCase(),
+                        );
+                        return cmp != 0
+                            ? cmp
+                            : a.name.toLowerCase().compareTo(
+                                b.name.toLowerCase(),
+                              );
+                      });
+                    return RefreshIndicator(
+                      color: AdminColors.goldDark,
+                      onRefresh: () => ref.refresh(itemsListProvider.future),
+                      child: ResponsiveContainer(
+                        maxWidth: 780,
+                        child: ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: EdgeInsets.fromLTRB(pad, 6, pad, 90),
+                          children: [
+                            Container(
+                              decoration: BoxDecoration(
+                                color: AdminColors.surface,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AdminColors.border),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: Column(
+                                children: [
+                                  Container(
+                                    color: AdminColors.surfaceAlt,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 9,
+                                    ),
+                                    child: const Row(
+                                      children: [
+                                        Expanded(
+                                          flex: 4,
+                                          child: Text(
+                                            'Category Name',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: AdminColors.muted,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 5,
+                                          child: Text(
+                                            'Item Name',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: AdminColors.muted,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(height: 1),
+                                  for (var i = 0; i < sortedItems.length; i++)
+                                    Container(
+                                      decoration: BoxDecoration(
+                                        color: i.isEven
+                                            ? AdminColors.surface
+                                            : AdminColors.background,
+                                        border: const Border(
+                                          bottom: BorderSide(
+                                            color: AdminColors.border,
+                                            width: 0.6,
+                                          ),
+                                        ),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 10,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            flex: 4,
+                                            child: Text(
+                                              sortedItems[i].categoryName,
+                                              style: const TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: AdminColors.muted,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            flex: 5,
+                                            child: Text(
+                                              sortedItems[i].name,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                                color: AdminColors.charcoal,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     );
                   }
 

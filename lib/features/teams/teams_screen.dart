@@ -546,10 +546,16 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
                                                         ),
                                                         InkWell(
                                                           onTap: () =>
-                                                              _showTeamDialog(
+                                                              confirmEditWithSnackBar(
                                                                 context,
-                                                                ref,
-                                                                existing: t,
+                                                                label: t.name,
+                                                                onConfirm: () =>
+                                                                    _showTeamDialog(
+                                                                      context,
+                                                                      ref,
+                                                                      existing:
+                                                                          t,
+                                                                    ),
                                                               ),
                                                           child: Icon(
                                                             Icons.edit_outlined,
@@ -673,11 +679,18 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
                                           else
                                             for (final lName in leaderLabels)
                                               InkWell(
-                                                onTap: () => _showTeamDialog(
-                                                  context,
-                                                  ref,
-                                                  existing: selectedTeam,
-                                                ),
+                                                onTap: () =>
+                                                    confirmEditWithSnackBar(
+                                                      context,
+                                                      label: lName,
+                                                      onConfirm: () =>
+                                                          _showTeamDialog(
+                                                            context,
+                                                            ref,
+                                                            existing:
+                                                                selectedTeam,
+                                                          ),
+                                                    ),
                                                 child: Container(
                                                   padding:
                                                       const EdgeInsets.symmetric(
@@ -1032,8 +1045,9 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
                                             selectedLeaders.contains(b.id)
                                             ? 1
                                             : 0;
-                                        if (selA != selB)
+                                        if (selA != selB) {
                                           return selB.compareTo(selA);
+                                        }
                                         return a.fullName.compareTo(b.fullName);
                                       });
                                 if (matched.isEmpty) {
@@ -1131,8 +1145,9 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
                                             selectedMembers.contains(b.id)
                                             ? 1
                                             : 0;
-                                        if (selA != selB)
+                                        if (selA != selB) {
                                           return selB.compareTo(selA);
+                                        }
                                         return a.fullName.compareTo(b.fullName);
                                       });
                                 if (matched.isEmpty) {

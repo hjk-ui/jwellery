@@ -120,6 +120,10 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
         _notificationView = value;
         _salesAll = value;
         _incentiveAll = value;
+        if (value) {
+          _salesTodayOnly = false;
+          _incentiveSelfOnly = false;
+        }
       }
     });
   }
@@ -438,17 +442,29 @@ class _RoleEditorScreenState extends ConsumerState<RoleEditorScreen> {
             '   SALES',
             'TODAY SALES ONLY',
             _salesTodayOnly,
-            () => setState(() => _salesTodayOnly = !_salesTodayOnly),
+            () => setState(() {
+              _salesTodayOnly = !_salesTodayOnly;
+              if (_salesTodayOnly) _salesAll = false;
+            }),
             _salesAll,
-            () => setState(() => _salesAll = !_salesAll),
+            () => setState(() {
+              _salesAll = !_salesAll;
+              if (_salesAll) _salesTodayOnly = false;
+            }),
           ),
           _wideDetailGridRow(
             '   INCENTIVE',
             'SELF DATA',
             _incentiveSelfOnly,
-            () => setState(() => _incentiveSelfOnly = !_incentiveSelfOnly),
+            () => setState(() {
+              _incentiveSelfOnly = !_incentiveSelfOnly;
+              if (_incentiveSelfOnly) _incentiveAll = false;
+            }),
             _incentiveAll,
-            () => setState(() => _incentiveAll = !_incentiveAll),
+            () => setState(() {
+              _incentiveAll = !_incentiveAll;
+              if (_incentiveAll) _incentiveSelfOnly = false;
+            }),
           ),
         ],
       ),
