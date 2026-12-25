@@ -76,13 +76,15 @@ class VariantModel {
   factory VariantModel.fromJson(Map<String, dynamic> json) {
     final cat = json['categories'] as Map<String, dynamic>?;
     final item = json['items'] as Map<String, dynamic>?;
+    final catHsn = (cat?['hsn_code'] as String? ?? '').trim();
+    final itemHsn = (item?['hsn_code'] as String? ?? '').trim();
     return VariantModel(
       id: json['id'] as String,
       categoryId: json['category_id'] as String? ?? '',
       categoryName: cat?['name'] as String? ?? '',
       itemId: json['item_id'] as String? ?? '',
       itemName: item?['name'] as String? ?? '',
-      hsnCode: item?['hsn_code'] as String? ?? '',
+      hsnCode: catHsn.isNotEmpty ? catHsn : itemHsn,
       variantName: json['variant_name'] as String? ?? '',
       pricingMode: json['pricing_mode'] as String? ?? 'fixed',
       rate: (json['rate'] as num?)?.toDouble() ?? 0,

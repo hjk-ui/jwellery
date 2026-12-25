@@ -9,7 +9,7 @@ class ItemsRepository {
   Future<List<ItemModel>> fetchItems() async {
     final rows = await SupabaseService.client
         .from('items')
-        .select('*, categories(name)')
+        .select('*, categories(name, hsn_code, gst_percent)')
         .order('name');
     return (rows as List)
         .map((r) => ItemModel.fromJson(r as Map<String, dynamic>))
@@ -43,7 +43,7 @@ class ItemsRepository {
   Future<List<VariantModel>> fetchVariants({String? itemId}) async {
     var query = SupabaseService.client
         .from('item_variants')
-        .select('*, categories(name), items(name, hsn_code)');
+        .select('*, categories(name, hsn_code, gst_percent), items(name, hsn_code)');
     if (itemId != null) {
       query = query.eq('item_id', itemId);
     }

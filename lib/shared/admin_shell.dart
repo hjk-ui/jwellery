@@ -18,6 +18,7 @@ import '../features/items/items_screen.dart';
 import '../features/leads/leads_screen.dart';
 import '../features/notifications/notifications_screen.dart';
 import '../features/payments/payments_screen.dart';
+import '../features/rates/rates_screen.dart';
 import '../features/reports/reports_screen.dart';
 import '../features/roles/permission_users_screen.dart';
 import '../features/roles/roles_screen.dart';
@@ -533,6 +534,33 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => const RecentEditBillsScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      if (idx == 0)
+                        ListTile(
+                          dense: true,
+                          minTileHeight: 38,
+                          visualDensity: const VisualDensity(vertical: -3),
+                          leading: const Icon(
+                            Icons.currency_rupee_rounded,
+                            size: 20,
+                            color: AdminColors.charcoalSoft,
+                          ),
+                          title: const Text(
+                            'Rates',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: AdminColors.charcoal,
+                            ),
+                          ),
+                          onTap: () {
+                            if (closeDrawerOnTap) Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const RatesScreen(),
                               ),
                             );
                           },

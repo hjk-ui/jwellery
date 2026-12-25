@@ -8,6 +8,7 @@ import '../../core/utils/responsive.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../auth/auth_provider.dart';
 import '../notifications/notifications_screen.dart';
+import '../rates/rates_screen.dart';
 import 'dashboard_provider.dart';
 
 class AdminDashboardScreen extends ConsumerWidget {
@@ -99,6 +100,9 @@ class AdminDashboardScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (admin == null || admin.isAdmin)
+                    const _MorningRatesBanner(),
+
                   // Welcome / Sales Summary Card
                   Container(
                     padding: EdgeInsets.all(isSmall ? 14 : 18),
@@ -429,6 +433,167 @@ class _RecentLeadsSection extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _MorningRatesBanner extends ConsumerStatefulWidget {
+  const _MorningRatesBanner();
+
+  @override
+  ConsumerState<_MorningRatesBanner> createState() =>
+      _MorningRatesBannerState();
+}
+
+class _MorningRatesBannerState extends ConsumerState<_MorningRatesBanner> {
+  bool _checked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkMorningPrompt());
+  }
+
+  Future<void> _checkMorningPrompt() async {
+    if (_checked || !mounted) return;
+    _checked = true;
+    final repo = ref.read(ratesRepositoryProvider);
+    final updatedToday = await repo.areRatesUpdatedToday();
+    final promptedToday = await repo.wasPromptedToday();
+    if (updatedToday || promptedToday || !mounted) return;
+
+    await repo.markPromptedToday();
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AdminColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 26),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AdminColors.goldSoft,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.wb_sunny_rounded,
+                    color: AdminColors.goldDark,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    "Good Morning! Add Today's Rates",
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              "Please update today's Gold, Silver, and MMTC rates before starting billing.",
+              style: TextStyle(fontSize: 13.5, color: AdminColors.muted),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Later'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const RatesScreen()),
+                      );
+                    },
+                    icon: const Icon(Icons.currency_rupee_rounded, size: 18),
+                    label: const Text('Add Rates'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final updatedToday = ref.watch(ratesUpdatedTodayProvider).value ?? true;
+    if (updatedToday) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AdminColors.goldSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AdminColors.gold),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.wb_sunny_outlined,
+            color: AdminColors.goldDark,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "Add Today's Rates",
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: AdminColors.charcoal,
+                  ),
+                ),
+                Text(
+                  "Today's Gold & Silver rates are not updated yet.",
+                  style: TextStyle(fontSize: 11.5, color: AdminColors.muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: Size.zero,
+            ),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RatesScreen()),
+              );
+            },
+            child: const Text('Add Rates', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
     );
   }
 }

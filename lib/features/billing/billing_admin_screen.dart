@@ -48,6 +48,7 @@ class DraftBillLine {
   final double? incentivePerPieceOverride;
   final bool applyBillLevelOff;
   final double? manualTotalOverride;
+  final String? variantNameOverride;
   final String note;
 
   const DraftBillLine({
@@ -73,18 +74,20 @@ class DraftBillLine {
     this.incentivePerPieceOverride,
     this.applyBillLevelOff = true,
     this.manualTotalOverride,
+    this.variantNameOverride,
     this.note = '',
   });
 
   double get effectiveRate => customRate ?? variant.rate;
-  double get less1Amt => effectiveRate * less1Percent / 100;
+  double get va1Amt => effectiveRate * va1Percent / 100;
+  double get afterVa1 => effectiveRate + va1Amt;
+  double get less1Amt => afterVa1 * less1Percent / 100;
   double get afterLess1 =>
-      (effectiveRate - less1Amt).clamp(0, double.infinity).toDouble();
+      (afterVa1 - less1Amt).clamp(0, double.infinity).toDouble();
   double get less2Amt => afterLess1 * less2Percent / 100;
   double get afterLess2 =>
       (afterLess1 - less2Amt).clamp(0, double.infinity).toDouble();
-  double get va1Amt => afterLess2 * va1Percent / 100;
-  double get itemAt => afterLess2 + va1Amt;
+  double get itemAt => afterLess2;
   double get effectiveQty => quantity <= 0 ? 1.0 : quantity;
   double get totalBeforeLess => effectiveRate * effectiveQty;
   double get sumAfterQty => itemAt * effectiveQty;
@@ -103,6 +106,7 @@ class DraftBillLine {
   double get lineFinalAmount => manualTotalOverride ?? computedTotal;
 
   DraftBillLine copyWith({
+    VariantModel? variant,
     double? quantity,
     double? weightGrams,
     double? discountPercent,
@@ -124,6 +128,7 @@ class DraftBillLine {
     double? incentivePerPieceOverride,
     bool? applyBillLevelOff,
     double? manualTotalOverride,
+    String? variantNameOverride,
     String? note,
     bool clearSalesman = false,
     bool clearHelper = false,
@@ -131,7 +136,7 @@ class DraftBillLine {
     bool clearManualTotal = false,
   }) {
     return DraftBillLine(
-      variant: variant,
+      variant: variant ?? this.variant,
       quantity: quantity ?? this.quantity,
       weightGrams: weightGrams ?? this.weightGrams,
       discountPercent: discountPercent ?? this.discountPercent,
@@ -156,6 +161,7 @@ class DraftBillLine {
       manualTotalOverride: clearManualTotal
           ? null
           : (manualTotalOverride ?? this.manualTotalOverride),
+      variantNameOverride: variantNameOverride ?? this.variantNameOverride,
       note: note ?? this.note,
     );
   }
@@ -928,10 +934,18 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
   Future<void> _editLine(int index) async {
     final employees = ref.read(employeesListProvider).value ?? [];
+    final allVariants = ref.read(variantsListProvider).value ?? [];
+    final itemVariants = allVariants
+        .where((v) => v.itemId == _lines[index].variant.itemId && v.isActive)
+        .toList()
+      ..sort((a, b) => a.rate.compareTo(b.rate));
     final updated = await Navigator.of(context).push<DraftBillLine>(
       MaterialPageRoute(
-        builder: (_) =>
-            BillLineEditorScreen(line: _lines[index], employees: employees),
+        builder: (_) => BillLineEditorScreen(
+          line: _lines[index],
+          employees: employees,
+          availableVariants: itemVariants,
+        ),
       ),
     );
     if (updated != null && mounted) {
@@ -1365,7 +1379,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
     final filteredVariants = activeItemId == null
         ? <VariantModel>[]
-        : variants.where((v) => v.itemId == activeItemId).toList();
+        : (variants.where((v) => v.itemId == activeItemId).toList()
+            ..sort((a, b) => a.rate.compareTo(b.rate)));
 
     final selectedLead =
         leads.where((x) => x.id == _leadId).firstOrNull ?? widget.initialLead;
@@ -1647,9 +1662,14 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                     separatorBuilder: (_, _) => const Divider(height: 6),
                     itemBuilder: (_, idx) {
                       final l = _lines[idx];
-                      final hsn = l.variant.hsnCode.trim().isNotEmpty
-                          ? ' ${l.variant.hsnCode}'
-                          : '';
+                      final cat = categories
+                          .where((c) => c.id == l.variant.categoryId)
+                          .firstOrNull;
+                      final rawHsn =
+                          (cat != null && cat.hsnCode.trim().isNotEmpty)
+                          ? cat.hsnCode.trim()
+                          : l.variant.hsnCode.trim();
+                      final hsn = rawHsn.isNotEmpty ? '  HSN $rawHsn' : '';
                       final unitUpper = l.unit.trim().isEmpty
                           ? 'PC'
                           : l.unit.toUpperCase();
@@ -1659,8 +1679,10 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                           unitUpper == 'GR';
 
                       // Build inline formula title exactly like the invoice preview
+                      final titleText =
+                          '${idx + 1}>${l.variant.itemName.toUpperCase()}';
                       final formulaBuf = StringBuffer(
-                        '${idx + 1}>${l.variant.itemName.toUpperCase()} @ ${_fmtNum(l.effectiveRate)}',
+                        ' @ ${_fmtNum(l.effectiveRate)}',
                       );
                       if (isGram && l.weightGrams > 0) {
                         if (l.va1Percent > 0) {
@@ -1729,12 +1751,26 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
                               Expanded(
-                                child: Text(
-                                  formulaBuf.toString(),
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: AdminColors.charcoal,
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: titleText,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: formulaBuf.toString(),
+                                        style: const TextStyle(
+                                          fontSize: 10.0,
+                                          fontWeight: FontWeight.w600,
+                                          color: AdminColors.charcoalSoft,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
+import '../items/item_models.dart';
 import '../users/employee_model.dart';
 import 'billing_admin_screen.dart';
 
@@ -19,6 +20,7 @@ class BillLineEditorScreen extends StatefulWidget {
   final Future<void> Function()? onDelete;
   final List<({String roleCode, String roleName, double percentage})>
   incentiveRules;
+  final List<VariantModel> availableVariants;
 
   const BillLineEditorScreen({
     super.key,
@@ -28,6 +30,7 @@ class BillLineEditorScreen extends StatefulWidget {
     this.titleOverride,
     this.onDelete,
     this.incentiveRules = const [],
+    this.availableVariants = const [],
   });
 
   @override
@@ -55,6 +58,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   late final TextEditingController _totalCtrl;
   late final TextEditingController _pcCountCtrl;
   late final TextEditingController _incentivePerPcCtrl;
+  late final TextEditingController _variantNameCtrl;
 
   String? _salesmanId;
   String? _helperId;
@@ -64,6 +68,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   bool _syncing = false;
   late String _unit;
   late String _rateSource;
+  late VariantModel _selectedVariant;
   final Map<String, TextEditingController> _rolePctCtrls = {};
   final Map<String, TextEditingController> _roleAmtCtrls = {};
 
@@ -85,6 +90,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   void initState() {
     super.initState();
     final l = widget.line;
+    _selectedVariant = l.variant;
     final rate = l.effectiveRate;
 
     _rateCtrl = TextEditingController(text: _fmtClean(rate));
@@ -125,6 +131,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         l.incentivePerPieceOverride ?? l.variant.incentivePerPiece,
       ),
     );
+    _variantNameCtrl = TextEditingController(
+      text: l.variantNameOverride ?? l.variant.variantName,
+    );
     final initialPool = _d(_incentivePerPcCtrl);
     for (final r in _defaultIncentiveRoles) {
       final found = widget.incentiveRules
@@ -157,6 +166,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _totalCtrl.dispose();
     _pcCountCtrl.dispose();
     _incentivePerPcCtrl.dispose();
+    _variantNameCtrl.dispose();
     for (final c in _rolePctCtrls.values) {
       c.dispose();
     }
@@ -197,36 +207,38 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
   String _fmt2(double v) => v.toStringAsFixed(2);
 
-  /// Recalculates every downstream amount box from percentages in real order.
+  /// Recalculates every downstream amount box from percentages in real order:
+  /// RATE -> VA 1 -> SUB TOTAL (afterVa1) -> Less 1 -> SUB TOTAL (sub1) -> Less 2 -> SUB TOTAL (unitRate).
   void _cascadeFromTop({int fromStage = 0, bool preserveOverride = false}) {
     if (_syncing) return;
     _syncing = true;
 
     final rate = _d(_rateCtrl);
 
-    // Stage 1: Less 1 (on rate)
-    double less1Amt = _d(_less1AmtCtrl);
+    // Stage 1: VA 1 (on rate) -> ADDS into afterVa1!
+    double va1Amt = _d(_va1AmtCtrl);
     if (fromStage <= 1) {
-      less1Amt = rate * _d(_less1PctCtrl) / 100;
+      va1Amt = rate * _d(_va1PctCtrl) / 100;
+      _va1AmtCtrl.text = _fmtClean(va1Amt);
+    }
+    final afterVa1 = rate + va1Amt;
+
+    // Stage 2: Less 1 (on afterVa1)
+    double less1Amt = _d(_less1AmtCtrl);
+    if (fromStage <= 2) {
+      less1Amt = afterVa1 * _d(_less1PctCtrl) / 100;
       _less1AmtCtrl.text = _fmtClean(less1Amt);
     }
-    final sub1 = (rate - less1Amt).clamp(0, double.infinity).toDouble();
+    final sub1 = (afterVa1 - less1Amt).clamp(0, double.infinity).toDouble();
 
-    // Stage 2: Less 2 (on sub1)
+    // Stage 3: Less 2 (on sub1)
     double less2Amt = _d(_less2AmtCtrl);
-    if (fromStage <= 2) {
+    if (fromStage <= 3) {
       less2Amt = sub1 * _d(_less2PctCtrl) / 100;
       _less2AmtCtrl.text = _fmtClean(less2Amt);
     }
     final sub2 = (sub1 - less2Amt).clamp(0, double.infinity).toDouble();
-
-    // Stage 3: VA 1 (on sub2) -> ADDS into unitRate!
-    double va1Amt = _d(_va1AmtCtrl);
-    if (fromStage <= 3) {
-      va1Amt = sub2 * _d(_va1PctCtrl) / 100;
-      _va1AmtCtrl.text = _fmtClean(va1Amt);
-    }
-    final unitRate = sub2 + va1Amt;
+    final unitRate = sub2;
 
     // Stage 4: Qty multiplication
     final qty = _d(_qtyCtrl) <= 0 ? 1.0 : _d(_qtyCtrl);
@@ -259,7 +271,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         .toDouble();
 
     // Stage 7: IGST + UTGST
-    final halfGstPct = widget.line.variant.gstPercent / 2;
+    final halfGstPct = _selectedVariant.gstPercent / 2;
     final igstAmt = taxableSub * halfGstPct / 100;
     final utgstAmt = taxableSub * halfGstPct / 100;
     final computedTotal = taxableSub + igstAmt + utgstAmt;
@@ -275,14 +287,16 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
   _CartItemCalc _compute() {
     final rate = _d(_rateCtrl);
+    final va1Amt = _d(_va1AmtCtrl);
+    final afterVa1 = rate + va1Amt;
+
     final less1Amt = _d(_less1AmtCtrl);
-    final sub1 = (rate - less1Amt).clamp(0, double.infinity).toDouble();
+    final sub1 = (afterVa1 - less1Amt).clamp(0, double.infinity).toDouble();
 
     final less2Amt = _d(_less2AmtCtrl);
     final sub2 = (sub1 - less2Amt).clamp(0, double.infinity).toDouble();
 
-    final va1Amt = _d(_va1AmtCtrl);
-    final unitRate = sub2 + va1Amt;
+    final unitRate = sub2;
 
     final qty = _d(_qtyCtrl) <= 0 ? 1.0 : _d(_qtyCtrl);
     final qtyTotal = unitRate * qty;
@@ -297,7 +311,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         .clamp(0, double.infinity)
         .toDouble();
 
-    final halfGstPct = widget.line.variant.gstPercent / 2;
+    final halfGstPct = _selectedVariant.gstPercent / 2;
     final igstAmt = taxableSub * halfGstPct / 100;
     final utgstAmt = taxableSub * halfGstPct / 100;
     final computedTotal = taxableSub + igstAmt + utgstAmt;
@@ -352,18 +366,19 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
     _syncing = true;
     final rate = _d(_rateCtrl);
+    final va1Amt = _d(_va1AmtCtrl);
+    final afterVa1 = rate + va1Amt;
     final less1Amt = _d(_less1AmtCtrl);
-    final sub1 = (rate - less1Amt).clamp(0, double.infinity).toDouble();
+    final sub1 = (afterVa1 - less1Amt).clamp(0, double.infinity).toDouble();
     final less2Amt = _d(_less2AmtCtrl);
     final sub2 = (sub1 - less2Amt).clamp(0, double.infinity).toDouble();
-    final va1Amt = _d(_va1AmtCtrl);
-    final unitRate = sub2 + va1Amt;
+    final unitRate = sub2;
     final qty = _d(_qtyCtrl) <= 0 ? 1.0 : _d(_qtyCtrl);
     final qtyTotal = unitRate * qty;
     final va2Amt = _d(_va2AmtCtrl);
     final sub3 = qtyTotal + va2Amt;
 
-    final gstPct = widget.line.variant.gstPercent;
+    final gstPct = _selectedVariant.gstPercent;
     final billOffPct = _billLevelOff ? _d(_billOffPctCtrl) : 0.0;
     final billOffAmt = sub3 * billOffPct / 100;
     final requiredTaxable = targetTotal / (1 + gstPct / 100);
@@ -391,7 +406,12 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
   void _onUpdate() {
     final c = _compute();
+    final editedVariantName = _variantNameCtrl.text.trim();
     final updated = widget.line.copyWith(
+      variant: _selectedVariant,
+      variantNameOverride: widget.isCatalogueMode && editedVariantName.isNotEmpty
+          ? editedVariantName
+          : null,
       customRate: c.rate,
       less1Percent: _d(_less1PctCtrl),
       less2Percent: _d(_less2PctCtrl),
@@ -422,7 +442,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final v = widget.line.variant;
+    final v = _selectedVariant;
     final c = _compute();
     final unitLabel = _unit;
 
@@ -485,6 +505,48 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
                   // 2. ITEM (below CATEGORY)
                   _readOnlyLeftRow(v.itemName.toUpperCase(), '= ITEM'),
+                  if (widget.isCatalogueMode) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Container(
+                          width: 158,
+                          height: 36,
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: AdminColors.border,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: TextField(
+                            controller: _variantNameCtrl,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: AdminColors.charcoal,
+                            ),
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              border: InputBorder.none,
+                              contentPadding: EdgeInsets.zero,
+                              hintText: 'Variant Name',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text('= VARIANT NAME', style: _rowLabelStyle),
+                      ],
+                    ),
+                  ],
+                  if (!widget.isCatalogueMode &&
+                      widget.availableVariants.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _variantPickerRow(),
+                  ],
                   const SizedBox(height: 10),
 
                   // 3. RATE (+ Static / Dynamic Gold / Dynamic Silver dropdown in Catalogue mode)
@@ -554,6 +616,33 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _compactBox(
+                        _va1AmtCtrl,
+                        width: 112,
+                        onChanged: (_) => _onAmountEdited(
+                          stage: 1,
+                          base: c.rate,
+                          pctCtrl: _va1PctCtrl,
+                          amtCtrl: _va1AmtCtrl,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text('+ VA ', style: _rowLabelStyle),
+                      _smallPctBox(
+                        _va1PctCtrl,
+                        onChanged: (_) => _onPercentEdited(1),
+                      ),
+                      const Text(' %', style: _rowLabelStyle),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  _subTotalLeftLine(
+                    _fmtClean(c.rate + c.va1Amt),
+                    '= SUB TOTAL',
+                  ),
+                  const SizedBox(height: 8),
 
                   // 4. Less 1
                   Row(
@@ -562,17 +651,17 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                         _less1AmtCtrl,
                         width: 112,
                         onChanged: (_) => _onAmountEdited(
-                          stage: 1,
-                          base: c.rate,
+                          stage: 2,
+                          base: c.rate + c.va1Amt,
                           pctCtrl: _less1PctCtrl,
                           amtCtrl: _less1AmtCtrl,
                         ),
                       ),
                       const SizedBox(width: 8),
-                      const Text('= Less ', style: _rowLabelStyle),
+                      const Text('- Less ', style: _rowLabelStyle),
                       _smallPctBox(
                         _less1PctCtrl,
-                        onChanged: (_) => _onPercentEdited(1),
+                        onChanged: (_) => _onPercentEdited(2),
                       ),
                       const Text(' %', style: _rowLabelStyle),
                     ],
@@ -590,17 +679,17 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                         _less2AmtCtrl,
                         width: 112,
                         onChanged: (_) => _onAmountEdited(
-                          stage: 2,
+                          stage: 3,
                           base: c.sub1,
                           pctCtrl: _less2PctCtrl,
                           amtCtrl: _less2AmtCtrl,
                         ),
                       ),
                       const SizedBox(width: 8),
-                      const Text('= Less ', style: _rowLabelStyle),
+                      const Text('- Less ', style: _rowLabelStyle),
                       _smallPctBox(
                         _less2PctCtrl,
-                        onChanged: (_) => _onPercentEdited(2),
+                        onChanged: (_) => _onPercentEdited(3),
                       ),
                       const Text(' %', style: _rowLabelStyle),
                     ],
@@ -609,30 +698,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
                   // 7. SUB TOTAL 2
                   _subTotalLeftLine(_fmtClean(c.sub2), '= SUB TOTAL'),
-                  const SizedBox(height: 8),
+                  // const SizedBox(height: 8),
 
                   // 8. VA 1 (adds into price!)
-                  Row(
-                    children: [
-                      _compactBox(
-                        _va1AmtCtrl,
-                        width: 112,
-                        onChanged: (_) => _onAmountEdited(
-                          stage: 3,
-                          base: c.sub2,
-                          pctCtrl: _va1PctCtrl,
-                          amtCtrl: _va1AmtCtrl,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text('= VA ', style: _rowLabelStyle),
-                      _smallPctBox(
-                        _va1PctCtrl,
-                        onChanged: (_) => _onPercentEdited(3),
-                      ),
-                      const Text(' %', style: _rowLabelStyle),
-                    ],
-                  ),
                   const SizedBox(height: 6),
 
                   // 10. unitRate X [ qty ] pc/gr = [ qtyTotal ]
@@ -759,7 +827,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      const Text('value addition ', style: _rowLabelStyle),
+                      const Text('+ value addition ', style: _rowLabelStyle),
                       _smallPctBox(
                         _va2PctCtrl,
                         width: 44,
@@ -885,14 +953,14 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
                   // 15. igst
                   _summaryRightRow(
-                    'igst ${_fmtClean(c.halfGstPct)}% =',
+                    '+ igst ${_fmtClean(c.halfGstPct)}% =',
                     _fmt2(c.igstAmt),
                   ),
                   const SizedBox(height: 4),
 
                   // 16. utgst
                   _summaryRightRow(
-                    'utgst ${_fmtClean(c.halfGstPct)}% =',
+                    '+ utgst ${_fmtClean(c.halfGstPct)}% =',
                     _fmt2(c.utgstAmt),
                   ),
                   const SizedBox(height: 10),
@@ -1310,6 +1378,68 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _variantPickerRow() {
+    final list = widget.availableVariants;
+    final currentId = list.any((x) => x.id == _selectedVariant.id)
+        ? _selectedVariant.id
+        : list.first.id;
+    return Row(
+      children: [
+        Container(
+          width: 158,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.centerLeft,
+          decoration: BoxDecoration(
+            color: AdminColors.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AdminColors.border),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: currentId,
+              isExpanded: true,
+              isDense: true,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AdminColors.charcoal,
+              ),
+              items: list
+                  .map(
+                    (vr) => DropdownMenuItem<String>(
+                      value: vr.id,
+                      child: Text(
+                        vr.variantName,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (id) {
+                if (id == null) return;
+                final chosen = list.where((x) => x.id == id).firstOrNull;
+                if (chosen == null) return;
+                setState(() {
+                  _selectedVariant = chosen;
+                  _rateCtrl.text = _fmtClean(chosen.rate);
+                  _less1PctCtrl.text = _fmtClean(chosen.discountPercent);
+                  _va1PctCtrl.text = _fmtClean(chosen.valueAdditionPercent);
+                  final u = chosen.unit.toLowerCase();
+                  _unit = (u == 'gr' || u == 'gm') ? 'gr' : 'pc';
+                  _manualTotalOverride = null;
+                  _cascadeFromTop(fromStage: 1);
+                });
+              },
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        const Text('= VARIANT', style: _rowLabelStyle),
+      ],
     );
   }
 

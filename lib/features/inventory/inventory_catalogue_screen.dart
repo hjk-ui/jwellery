@@ -303,10 +303,10 @@ class _InventoryCatalogueScreenState
                                   child: InkWell(
                                     onTap: activeItemId == null
                                         ? null
-                                        : () => _showVariantDialog(
+                                        : () => _openNewVariantCalcEditor(
                                             cats,
                                             items,
-                                            defaultItemId: activeItemId,
+                                            activeItemId,
                                           ),
                                     child: const Padding(
                                       padding: EdgeInsets.symmetric(
@@ -593,22 +593,40 @@ class _InventoryCatalogueScreenState
           color: !v.isActive ? const Color(0xFF2B2D31) : Colors.transparent,
           border: const Border(bottom: BorderSide(color: AdminColors.border)),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            Text(
-              v.variantName,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: !v.isActive ? Colors.white : AdminColors.charcoal,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    v.variantName,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: !v.isActive ? Colors.white : AdminColors.charcoal,
+                    ),
+                  ),
+                  Text(
+                    '${isWt ? 'open' : '₹${v.rate.toStringAsFixed(0)}'}${!v.isActive ? ' · Off' : ''}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: !v.isActive ? Colors.white70 : AdminColors.muted,
+                    ),
+                  ),
+                ],
               ),
             ),
-            Text(
-              '${isWt ? 'open' : '₹${v.rate.toStringAsFixed(0)}'}${!v.isActive ? ' · Off' : ''}',
-              style: TextStyle(
-                fontSize: 11,
-                color: !v.isActive ? Colors.white70 : AdminColors.muted,
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => _openVariantCalcEditor(v),
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Icon(
+                  Icons.edit_outlined,
+                  size: 16,
+                  color: !v.isActive ? Colors.white70 : AdminColors.charcoalSoft,
+                ),
               ),
             ),
           ],
@@ -617,10 +635,38 @@ class _InventoryCatalogueScreenState
     );
   }
 
-  Future<void> _openVariantCalcEditor(VariantModel v) async {
-    final usedInBill = await ref
-        .read(itemsRepositoryProvider)
-        .isVariantUsedInBill(v.id);
+  Future<void> _openNewVariantCalcEditor(
+    List<CategoryModel> cats,
+    List<ItemModel> items,
+    String itemId,
+  ) async {
+    final item = items.where((i) => i.id == itemId).firstOrNull;
+    if (item == null) return;
+    final cat = cats.where((c) => c.id == item.categoryId).firstOrNull;
+    final draftVariant = VariantModel(
+      id: '',
+      categoryId: item.categoryId,
+      categoryName: cat?.name ?? item.categoryName,
+      itemId: item.id,
+      itemName: item.name,
+      hsnCode: item.hsnCode.isNotEmpty ? item.hsnCode : (cat?.hsnCode ?? ''),
+      variantName: '',
+      rate: 0,
+      gstPercent: item.gstPercent > 0
+          ? item.gstPercent
+          : (cat?.gstPercent ?? 3.0),
+      unit: 'PC',
+    );
+    await _openVariantCalcEditor(draftVariant, isNew: true);
+  }
+
+  Future<void> _openVariantCalcEditor(
+    VariantModel v, {
+    bool isNew = false,
+  }) async {
+    final usedInBill = isNew
+        ? false
+        : await ref.read(itemsRepositoryProvider).isVariantUsedInBill(v.id);
     final rawSettings =
         ref.read(incentiveSettingsProvider).value ??
         await ref.read(incentivesRepositoryProvider).fetchSettings();
@@ -658,9 +704,11 @@ class _InventoryCatalogueScreenState
           line: draft,
           employees: const [],
           isCatalogueMode: true,
-          titleOverride: '${v.itemName.toUpperCase()} (${v.variantName})',
+          titleOverride: isNew
+              ? '${v.itemName.toUpperCase()} (NEW VARIANT)'
+              : '${v.itemName.toUpperCase()} (${v.variantName})',
           incentiveRules: rules,
-          onDelete: usedInBill
+          onDelete: (isNew || usedInBill)
               ? null
               : () async {
                   final ok = await showDialog<bool>(
@@ -710,14 +758,21 @@ class _InventoryCatalogueScreenState
     );
     if (updated == null || !mounted) return;
 
+    final editedName = updated.variantNameOverride?.trim() ?? '';
+    final finalName = editedName.isNotEmpty
+        ? editedName
+        : (v.variantName.trim().isNotEmpty
+              ? v.variantName.trim()
+              : '${v.itemName} @ ${updated.effectiveRate.toStringAsFixed(0)}');
+
     try {
       await ref
           .read(itemsRepositoryProvider)
           .saveVariant(
-            id: v.id,
+            id: isNew ? null : v.id,
             categoryId: v.categoryId,
             itemId: v.itemId,
-            variantName: v.variantName,
+            variantName: finalName,
             pricingMode: (updated.rateSource == 'dynamic_gold' ||
                     updated.rateSource == 'dynamic_silver')
                 ? updated.rateSource!
@@ -736,9 +791,9 @@ class _InventoryCatalogueScreenState
           );
       ref.invalidate(variantsListProvider);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('${v.variantName} updated!')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$finalName ${isNew ? 'added' : 'updated'}!')),
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -958,6 +1013,7 @@ class _InventoryCatalogueScreenState
                     initialValue: cats.any((c) => c.id == catId)
                         ? catId
                         : (cats.isNotEmpty ? cats.first.id : null),
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Category *'),
                     items: cats
                         .map(
@@ -973,7 +1029,7 @@ class _InventoryCatalogueScreenState
                             cats.where((c) => c.id == v).firstOrNull;
                         setLocal(() {
                           catId = v;
-                          if (existing == null && pickedCat != null) {
+                          if (pickedCat != null) {
                             if (pickedCat.hsnCode.isNotEmpty) {
                               hsnCtrl.text = pickedCat.hsnCode;
                             }
@@ -993,15 +1049,20 @@ class _InventoryCatalogueScreenState
                   const SizedBox(height: 10),
                   TextFormField(
                     controller: hsnCtrl,
-                    decoration: const InputDecoration(labelText: 'HSN Code'),
+                    readOnly: true,
+                    enabled: false,
+                    decoration: const InputDecoration(
+                      labelText: 'HSN Code (from Category)',
+                    ),
                   ),
                   const SizedBox(height: 10),
                   TextFormField(
                     controller: gstCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+                    readOnly: true,
+                    enabled: false,
+                    decoration: const InputDecoration(
+                      labelText: 'GST % (from Category)',
                     ),
-                    decoration: const InputDecoration(labelText: 'GST %'),
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -1100,200 +1161,6 @@ class _InventoryCatalogueScreenState
                         isActive: active,
                       );
                   ref.invalidate(itemsListProvider);
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(SupabaseService.readableError(e))),
-                    );
-                  }
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showVariantDialog(
-    List<CategoryModel> cats,
-    List<ItemModel> items, {
-    VariantModel? existing,
-    String? defaultItemId,
-  }) async {
-    final usedInBill = existing != null
-        ? await ref
-              .read(itemsRepositoryProvider)
-              .isVariantUsedInBill(existing.id)
-        : false;
-    if (!mounted) return;
-
-    final formKey = GlobalKey<FormState>();
-    String itemId =
-        existing?.itemId ??
-        defaultItemId ??
-        (items.isNotEmpty ? items.first.id : '');
-    final nameCtrl = TextEditingController(text: existing?.variantName ?? '');
-    final rateCtrl = TextEditingController(
-      text: (existing?.rate ?? 0).toStringAsFixed(0),
-    );
-    String unit = existing?.unit ?? 'PC';
-    bool active = existing?.isActive ?? true;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? 'Add Variant' : 'Edit Variant'),
-          content: Form(
-            key: formKey,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Variant Name * (e.g. @1100)',
-                    ),
-                    validator: (v) =>
-                        AppValidators.requiredField(v, 'Variant name'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: rateCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: 'Rate (₹)'),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue:
-                        ['PC', 'GR', 'KG', 'SET'].contains(unit.toUpperCase())
-                        ? unit.toUpperCase()
-                        : 'PC',
-                    decoration: const InputDecoration(labelText: 'Unit'),
-                    items: const [
-                      DropdownMenuItem(value: 'PC', child: Text('PC')),
-                      DropdownMenuItem(value: 'GR', child: Text('GR')),
-                      DropdownMenuItem(value: 'KG', child: Text('KG')),
-                      DropdownMenuItem(value: 'SET', child: Text('SET')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setLocal(() => unit = v);
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Active'),
-                    value: active,
-                    onChanged: (v) => setLocal(() => active = v),
-                  ),
-                  if (usedInBill)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 4),
-                      child: Text(
-                        'Bill generated for this variant — cannot be deleted.',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: AdminColors.warning,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            if (existing != null && !usedInBill)
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: AdminColors.danger,
-                ),
-                icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                label: const Text('Delete'),
-                onPressed: () async {
-                  final ok = await showDialog<bool>(
-                    context: ctx,
-                    builder: (dCtx) => AlertDialog(
-                      title: const Text('Delete Variant'),
-                      content: Text(
-                        'Delete "${existing.variantName}"? This cannot be undone.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dCtx).pop(false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AdminColors.danger,
-                          ),
-                          onPressed: () => Navigator.of(dCtx).pop(true),
-                          child: const Text('Delete'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (ok != true) return;
-                  try {
-                    await ref
-                        .read(itemsRepositoryProvider)
-                        .deleteVariant(existing.id);
-                    ref.invalidate(variantsListProvider);
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('${existing.variantName} deleted'),
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(SupabaseService.readableError(e)),
-                        ),
-                      );
-                    }
-                  }
-                },
-              ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                final item = items.where((i) => i.id == itemId).firstOrNull;
-                if (item == null) return;
-                try {
-                  await ref
-                      .read(itemsRepositoryProvider)
-                      .saveVariant(
-                        id: existing?.id,
-                        categoryId: item.categoryId,
-                        itemId: item.id,
-                        variantName: nameCtrl.text,
-                        pricingMode: existing?.pricingMode ?? 'fixed',
-                        rate: double.tryParse(rateCtrl.text.trim()) ?? 0,
-                        discountPercent: existing?.discountPercent ?? 0,
-                        valueAdditionPercent:
-                            existing?.valueAdditionPercent ?? 0,
-                        unit: unit,
-                        gstPercent: existing?.gstPercent ?? item.gstPercent,
-                        incentivePerPiece: existing?.incentivePerPiece ?? 0,
-                        weightGrams: existing?.weightGrams ?? 0,
-                        availableQty: existing?.availableQty ?? 0,
-                        isActive: active,
-                      );
-                  ref.invalidate(variantsListProvider);
                   if (ctx.mounted) Navigator.of(ctx).pop();
                 } catch (e) {
                   if (mounted) {
