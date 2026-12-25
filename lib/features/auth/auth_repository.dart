@@ -44,7 +44,7 @@ class AuthRepository {
     return _resolveMember(session.user.id);
   }
 
-  /// Accepts either Admin email OR 10-digit Staff phone number + password.
+  /// Accepts Name, 10-digit Staff phone number, or Admin email + password.
   Future<AdminUser> signIn({
     required String identifier,
     required String password,
@@ -53,12 +53,59 @@ class AuthRepository {
     final String email;
     if (input.contains('@')) {
       email = input;
-    } else {
+    } else if (RegExp(r'^[\d\s+\-()]+$').hasMatch(input)) {
       final digits = input.replaceAll(RegExp(r'\D'), '');
       if (digits.length != 10) {
         throw Exception('Enter a valid 10-digit phone number or Admin email.');
       }
       email = staffEmailFromPhone(digits);
+    } else {
+      final c = SupabaseService.client;
+      final empRows = List<Map<String, dynamic>>.from(
+        await c
+                .from('employees')
+                .select('phone, future_username')
+                .ilike('full_name', input)
+                .limit(2)
+            as List,
+      );
+      if (empRows.length > 1) {
+        throw Exception(
+          'Multiple users found with this name. Please use your Phone Number.',
+        );
+      }
+      if (empRows.length == 1) {
+        final digits = (empRows.first['phone'] as String? ?? '')
+            .replaceAll(RegExp(r'\D'), '');
+        final savedAuthEmail =
+            (empRows.first['future_username'] as String? ?? '').trim();
+        if (digits.length == 10) {
+          email = staffEmailFromPhone(digits);
+        } else if (savedAuthEmail.contains('@')) {
+          email = savedAuthEmail;
+        } else {
+          throw Exception(
+            'This user does not have a valid phone number or login account.',
+          );
+        }
+      } else {
+        final adminRows = List<Map<String, dynamic>>.from(
+          await c
+                  .from('admin_users')
+                  .select('email')
+                  .ilike('full_name', input)
+                  .limit(2)
+              as List,
+        );
+        if (adminRows.length == 1 &&
+            (adminRows.first['email'] as String? ?? '').trim().isNotEmpty) {
+          email = (adminRows.first['email'] as String).trim();
+        } else {
+          throw Exception(
+            'User not found. Check your Name, Phone Number, or Email.',
+          );
+        }
+      }
     }
 
     final res = await SupabaseService.client.auth.signInWithPassword(

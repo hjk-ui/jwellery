@@ -81,13 +81,16 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   final _cashCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
   final _bankCtrl = TextEditingController();
-  final _promiseCtrl = TextEditingController(text: 'nil');
+  final _promiseCtrl = TextEditingController();
 
   String? _billerId;
   String? _cashierId;
   bool _syncing = false;
   List<Map<String, dynamic>> _customers = const [];
   bool _showPhoneSuggestions = false;
+  final _phoneLayerLink = LayerLink();
+  final _phoneRowKey = GlobalKey();
+  OverlayEntry? _phoneOverlayEntry;
 
   @override
   void initState() {
@@ -102,10 +105,12 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     );
     final rawBase = _rawTaxableTotal;
     final initialPct = rawBase > 0 ? (initialBillOffAmt * 100 / rawBase) : 0.0;
-    _lessAmtCtrl.text =
-        initialBillOffAmt.abs() < 0.005 ? '0' : _fmt(initialBillOffAmt);
-    _lessPctCtrl.text =
-        initialBillOffAmt.abs() < 0.005 ? '0' : _fmt(initialPct);
+    _lessAmtCtrl.text = initialBillOffAmt.abs() < 0.005
+        ? '0'
+        : _fmt(initialBillOffAmt);
+    _lessPctCtrl.text = initialBillOffAmt.abs() < 0.005
+        ? '0'
+        : _fmt(initialPct);
     _loadCustomers();
   }
 
@@ -124,6 +129,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
 
   @override
   void dispose() {
+    _removePhoneOverlay();
     _phoneCtrl.dispose();
     _buyerCtrl.dispose();
     _addr1Ctrl.dispose();
@@ -226,10 +232,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
               onPressed: () {
                 ScaffoldMessenger.of(context).hideCurrentSnackBar();
               },
-              child: const Text(
-                'No',
-                style: TextStyle(color: Colors.white70),
-              ),
+              child: const Text('No', style: TextStyle(color: Colors.white70)),
             ),
             TextButton(
               onPressed: () {
@@ -259,7 +262,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       _cashCtrl.clear();
       _upiCtrl.clear();
       _bankCtrl.clear();
-      _promiseCtrl.text = 'nil';
+      _promiseCtrl.clear();
     });
   }
 
@@ -309,8 +312,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   Widget build(BuildContext context) {
     final rawTaxable = _rawTaxableTotal;
     final lessAmt = _d(_lessAmtCtrl).clamp(0.0, rawTaxable);
-    final taxableAfterLess =
-        (rawTaxable - lessAmt).clamp(0.0, double.infinity).toDouble();
+    final taxableAfterLess = (rawTaxable - lessAmt)
+        .clamp(0.0, double.infinity)
+        .toDouble();
     final scale = rawTaxable > 0 ? (taxableAfterLess / rawTaxable) : 1.0;
 
     // Group taxable amounts by GST %
@@ -386,117 +390,34 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             const Divider(height: 10),
 
             // Customer / Buyer / Address / State grid
-            _sheetInputRow(
-              'phone',
-              _phoneCtrl,
-              keyboardType: TextInputType.phone,
-              onPlusTap: _openCustomerPickerSheet,
-              onChanged: (val) {
-                setState(() {
-                  _showPhoneSuggestions = val.trim().isNotEmpty;
-                });
+            TapRegion(
+              groupId: 'phone_suggestions',
+              onTapOutside: (_) {
+                if (_showPhoneSuggestions) {
+                  _showPhoneSuggestions = false;
+                  _removePhoneOverlay();
+                }
               },
-            ),
-            if (_showPhoneSuggestions && _phoneCtrl.text.trim().isNotEmpty)
-              Builder(
-                builder: (_) {
-                  final phoneQ = _phoneCtrl.text.trim().toLowerCase();
-                  final phoneDigits = phoneQ.replaceAll(RegExp(r'\D'), '');
-                  final matches = _customers.where((c) {
-                    final p = (c['phone'] as String? ?? '').toLowerCase();
-                    final pDigits = p.replaceAll(RegExp(r'\D'), '');
-                    if (phoneDigits.isNotEmpty &&
-                        pDigits.contains(phoneDigits)) {
-                      return true;
-                    }
-                    return p.contains(phoneQ);
-                  }).toList();
-                  if (matches.isEmpty) return const SizedBox.shrink();
-                  return Container(
-                    margin: const EdgeInsets.only(top: 4, bottom: 4),
-                    constraints: const BoxConstraints(maxHeight: 168),
-                    decoration: BoxDecoration(
-                      color: AdminColors.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AdminColors.border),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.06),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      padding: EdgeInsets.zero,
-                      itemCount: matches.length,
-                      separatorBuilder: (_, _) =>
-                          const Divider(height: 1, thickness: 0.6),
-                      itemBuilder: (_, idx) {
-                        final c = matches[idx];
-                        final name = (c['name'] as String? ?? '').trim();
-                        final phone = (c['phone'] as String? ?? '').trim();
-                        final addr = (c['address'] as String? ?? '').trim();
-                        final meta = _parseCustomerMeta(c['notes'] as String?);
-                        final subParts = <String>[
-                          if (phone.isNotEmpty) phone,
-                          if (addr.isNotEmpty) addr,
-                          if (meta.state.isNotEmpty) meta.state,
-                        ];
-                        return InkWell(
-                          onTap: () {
-                            FocusScope.of(context).unfocus();
-                            _applySelectedCustomer(c);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.person_outline_rounded,
-                                  size: 18,
-                                  color: AdminColors.muted,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        name.isEmpty ? 'Unnamed Customer' : name,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: AdminColors.charcoal,
-                                        ),
-                                      ),
-                                      if (subParts.isNotEmpty)
-                                        Text(
-                                          subParts.join(' • '),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            color: AdminColors.muted,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  );
-                },
+              child: CompositedTransformTarget(
+                link: _phoneLayerLink,
+                child: KeyedSubtree(
+                  key: _phoneRowKey,
+                  child: _sheetInputRow(
+                    'phone',
+                    _phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    onPlusTap: () {
+                      _removePhoneOverlay();
+                      _openCustomerPickerSheet();
+                    },
+                    onChanged: (val) {
+                      _showPhoneSuggestions = val.trim().isNotEmpty;
+                      _updatePhoneOverlay();
+                    },
+                  ),
+                ),
               ),
+            ),
             _sheetInputRow('CUSTOMER NAME', _buyerCtrl),
             _sheetInputRow('ADDRESS', _addr1Ctrl),
             _sheetInputRow(
@@ -570,8 +491,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                     ),
                   ),
                 ),
-                const Spacer(),
-                const Text('-', style: TextStyle(fontWeight: FontWeight.w700)),
+                SizedBox(width: 2),
+                // const Spacer(),
+                //const Text('-', style: TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(width: 2),
                 _miniBox(
                   _lessPctCtrl,
@@ -580,13 +502,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                   onChanged: _onLessPctChanged,
                 ),
                 const SizedBox(width: 10),
-                const Text('-', style: TextStyle(fontWeight: FontWeight.w700)),
+                const Text('=', style: TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(width: 2),
-                _miniBox(
-                  _lessAmtCtrl,
-                  width: 72,
-                  onChanged: _onLessAmtChanged,
-                ),
+                _miniBox(_lessAmtCtrl, width: 72, onChanged: _onLessAmtChanged),
               ],
             ),
             const Divider(height: 14, color: AdminColors.charcoal),
@@ -626,7 +544,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                         final g = sortedSlabs[i];
                         final st = _stateCtrl.text.trim().toLowerCase();
                         final isChandigarh =
-                            st.isEmpty || st == '0' || st.contains('chandigarh');
+                            st.isEmpty ||
+                            st == '0' ||
+                            st.contains('chandigarh');
                         final taxBase = slabTaxable[g] ?? 0;
                         final halfBase = taxBase / 2;
                         final halfPct = g / 2;
@@ -668,7 +588,10 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                     decoration: const BoxDecoration(
                       color: AdminColors.surfaceAlt,
                       border: Border(
-                        top: BorderSide(color: AdminColors.charcoal, width: 1.2),
+                        top: BorderSide(
+                          color: AdminColors.charcoal,
+                          width: 1.2,
+                        ),
                       ),
                     ),
                     child: IntrinsicHeight(
@@ -796,30 +719,6 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             const SizedBox(height: 6),
 
             // Yellow update button
-            Row(
-              children: [
-                const Spacer(),
-                InkWell(
-                  onTap: _submitUpdate,
-                  child: Container(
-                    width: 96,
-                    padding: const EdgeInsets.symmetric(vertical: 7),
-                    color: _yellowBtn,
-                    alignment: Alignment.center,
-                    child: const Text(
-                      'update',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: AdminColors.charcoal,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 24),
-              ],
-            ),
-
             const SizedBox(height: 12),
 
             // Payments & Staff: CASH, UPI, BANK, BALANCE, PROMISE DATE, biller, Cashier
@@ -886,12 +785,8 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
               'PROMISE DATE =',
               _promiseCtrl,
               keyboardType: TextInputType.number,
+              hintText: 'DD/MM/YYYY',
               inputFormatters: [_DateSlashInputFormatter()],
-              onTap: () {
-                if (_promiseCtrl.text.trim().toLowerCase() == 'nil') {
-                  _promiseCtrl.clear();
-                }
-              },
             ),
             _staffDropdownRow(
               'biller =',
@@ -1186,6 +1081,142 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     return (state: state, gstin: gstin);
   }
 
+  void _removePhoneOverlay() {
+    _phoneOverlayEntry?.remove();
+    _phoneOverlayEntry = null;
+  }
+
+  List<Map<String, dynamic>> _matchingPhoneCustomers() {
+    final phoneQ = _phoneCtrl.text.trim().toLowerCase();
+    if (!_showPhoneSuggestions || phoneQ.isEmpty) return const [];
+    final phoneDigits = phoneQ.replaceAll(RegExp(r'\D'), '');
+    return _customers.where((c) {
+      final p = (c['phone'] as String? ?? '').toLowerCase();
+      final pDigits = p.replaceAll(RegExp(r'\D'), '');
+      if (phoneDigits.isNotEmpty && pDigits.contains(phoneDigits)) {
+        return true;
+      }
+      return p.contains(phoneQ);
+    }).toList();
+  }
+
+  void _updatePhoneOverlay() {
+    final matches = _matchingPhoneCustomers();
+    if (matches.isEmpty || !mounted) {
+      _removePhoneOverlay();
+      return;
+    }
+    if (_phoneOverlayEntry != null) {
+      _phoneOverlayEntry!.markNeedsBuild();
+      return;
+    }
+    final box =
+        _phoneRowKey.currentContext?.findRenderObject() as RenderBox?;
+    final width = box?.size.width ?? (MediaQuery.sizeOf(context).width - 24);
+    _phoneOverlayEntry = OverlayEntry(
+      builder: (_) {
+        final currentMatches = _matchingPhoneCustomers();
+        if (currentMatches.isEmpty) return const SizedBox.shrink();
+        return Positioned(
+          width: width,
+          child: CompositedTransformFollower(
+            link: _phoneLayerLink,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomLeft,
+            followerAnchor: Alignment.topLeft,
+            offset: const Offset(0, 2),
+            child: TapRegion(
+              groupId: 'phone_suggestions',
+              child: Material(
+                elevation: 8,
+                borderRadius: BorderRadius.circular(10),
+                color: AdminColors.surface,
+                child: Container(
+                  constraints: const BoxConstraints(maxHeight: 200),
+                  decoration: BoxDecoration(
+                    color: AdminColors.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AdminColors.border),
+                  ),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: EdgeInsets.zero,
+                    itemCount: currentMatches.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, thickness: 0.6),
+                    itemBuilder: (_, idx) {
+                      final c = currentMatches[idx];
+                      final name = (c['name'] as String? ?? '').trim();
+                      final phone = (c['phone'] as String? ?? '').trim();
+                      final addr = (c['address'] as String? ?? '').trim();
+                      final meta = _parseCustomerMeta(c['notes'] as String?);
+                      final subParts = <String>[
+                        if (phone.isNotEmpty) phone,
+                        if (addr.isNotEmpty) addr,
+                        if (meta.state.isNotEmpty) meta.state,
+                      ];
+                      return InkWell(
+                        onTap: () {
+                          FocusScope.of(context).unfocus();
+                          _removePhoneOverlay();
+                          _applySelectedCustomer(c);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.person_outline_rounded,
+                                size: 18,
+                                color: AdminColors.muted,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name.isEmpty
+                                          ? 'Unnamed Customer'
+                                          : name,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                    ),
+                                    if (subParts.isNotEmpty)
+                                      Text(
+                                        subParts.join(' • '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: AdminColors.muted,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    Overlay.of(context).insert(_phoneOverlayEntry!);
+  }
+
   void _applySelectedCustomer(Map<String, dynamic> c) {
     final meta = _parseCustomerMeta(c['notes'] as String?);
     setState(() {
@@ -1357,7 +1388,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     return Container(
       height: 36,
       decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AdminColors.border, width: 0.7)),
+        border: Border(
+          bottom: BorderSide(color: AdminColors.border, width: 0.7),
+        ),
       ),
       child: Row(
         children: [
@@ -1442,9 +1475,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
         controller: ctrl,
         textAlign: TextAlign.right,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [
-          FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-        ],
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
         style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
         decoration: InputDecoration(
           isDense: true,
@@ -1472,9 +1503,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     const vBorder = BorderSide(color: AdminColors.border, width: 0.7);
     return Container(
       decoration: bottomBorder
-          ? const BoxDecoration(
-              border: Border(bottom: vBorder),
-            )
+          ? const BoxDecoration(border: Border(bottom: vBorder))
           : null,
       child: IntrinsicHeight(
         child: Row(
@@ -1515,7 +1544,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                   vertical: c4Widget != null ? 3 : 6,
                 ),
                 alignment: Alignment.centerRight,
-                child: c4Widget ?? Text(c4, textAlign: TextAlign.right, style: style),
+                child:
+                    c4Widget ??
+                    Text(c4, textAlign: TextAlign.right, style: style),
               ),
             ),
           ],
@@ -1576,6 +1607,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     TextEditingController ctrl, {
     bool readOnly = false,
     VoidCallback? onTap,
+    String? hintText,
     List<TextInputFormatter>? inputFormatters,
     TextInputType keyboardType = const TextInputType.numberWithOptions(
       decimal: true,
@@ -1615,6 +1647,12 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                 ),
                 decoration: InputDecoration(
                   isDense: true,
+                  hintText: hintText,
+                  hintStyle: const TextStyle(
+                    fontSize: 12,
+                    color: AdminColors.muted,
+                    fontWeight: FontWeight.w500,
+                  ),
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 8,
                     vertical: 6,
@@ -1680,7 +1718,10 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                   border: OutlineInputBorder(),
                 ),
                 items: [
-                  const DropdownMenuItem<String?>(value: null, child: Text('-')),
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('-'),
+                  ),
                   ...widget.employees.map(
                     (e) => DropdownMenuItem<String?>(
                       value: e.id,

@@ -79,7 +79,8 @@ class LeadModel {
     return LeadModel(
       id: json['id'] as String,
       leadNumber: json['lead_number'] as String? ?? '',
-      leadDate: DateTime.tryParse(json['lead_date'] as String? ?? '') ??
+      leadDate:
+          DateTime.tryParse(json['lead_date'] as String? ?? '') ??
           DateTime.now(),
       customerName: json['customer_name'] as String? ?? '',
       customerPhone: json['customer_phone'] as String? ?? '',
@@ -224,16 +225,19 @@ class LeadsRepository {
           .single();
       leadId = inserted['id'] as String;
     } else {
-      await c.from('leads').update({
-        'customer_name': customerName.trim(),
-        'customer_phone': customerPhone.trim(),
-        'requirement': requirement.trim(),
-        'team_id': teamId,
-        'team_leader_id': teamLeaderId,
-        'notes': notes.trim(),
-        'status': status,
-        'history': history,
-      }).eq('id', id);
+      await c
+          .from('leads')
+          .update({
+            'customer_name': customerName.trim(),
+            'customer_phone': customerPhone.trim(),
+            'requirement': requirement.trim(),
+            'team_id': teamId,
+            'team_leader_id': teamLeaderId,
+            'notes': notes.trim(),
+            'status': status,
+            'history': history,
+          })
+          .eq('id', id);
       leadId = id;
     }
 
@@ -312,7 +316,8 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                   controller: _searchCtrl,
                   onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
-                    hintText: 'Search lead #, customer, phone or requirement...',
+                    hintText:
+                        'Search lead #, customer, phone or requirement...',
                     prefixIcon: Icon(Icons.search),
                   ),
                 ),
@@ -325,8 +330,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                       ChoiceChip(
                         label: const Text('All'),
                         selected: _statusFilter == null,
-                        onSelected: (_) =>
-                            setState(() => _statusFilter = null),
+                        onSelected: (_) => setState(() => _statusFilter = null),
                       ),
                       const SizedBox(width: 8),
                       for (final s in [
@@ -421,8 +425,9 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                         color: AdminColors.goldSoft,
                                         borderRadius: BorderRadius.circular(6),
                                         border: Border.all(
-                                          color: AdminColors.gold
-                                              .withValues(alpha: 0.55),
+                                          color: AdminColors.gold.withValues(
+                                            alpha: 0.55,
+                                          ),
                                         ),
                                       ),
                                       child: Text(
@@ -486,14 +491,15 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                         ),
                                         decoration: BoxDecoration(
                                           color: AdminColors.surfaceAlt,
-                                          borderRadius:
-                                              BorderRadius.circular(6),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
                                           border: Border.all(
                                             color: AdminColors.border,
                                           ),
                                         ),
                                         child: Text(
-                                          req,
+                                          "Requirement: ${req}",
                                           style: const TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w600,
@@ -597,9 +603,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
 
   void _openLeadForm(BuildContext context, {LeadModel? existing}) {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => LeadEditorScreen(existing: existing),
-      ),
+      MaterialPageRoute(builder: (_) => LeadEditorScreen(existing: existing)),
     );
   }
 
@@ -645,9 +649,9 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
       await ref.read(leadsRepositoryProvider).deleteLead(lead.id);
       ref.invalidate(leadsListProvider);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${lead.leadNumber} deleted')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('${lead.leadNumber} deleted')));
       }
     } catch (e) {
       if (context.mounted) {

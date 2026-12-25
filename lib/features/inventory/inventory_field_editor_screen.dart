@@ -11,7 +11,7 @@ import '../items/item_models.dart';
 import '../items/items_repository.dart';
 
 enum InventoryFieldType {
-  itemIndex('Index', Icons.format_list_numbered_rounded),
+  itemIndex('Inventory Index', Icons.format_list_numbered_rounded),
   category('Category', Icons.category_outlined),
   items('Items', Icons.diamond_outlined),
   variant('Variant', Icons.style_outlined),

@@ -174,7 +174,6 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
   ];
 
   final Map<String, TextEditingController> _pctCtrls = {};
-  final Map<String, TextEditingController> _amtCtrls = {};
   final Map<String, String?> _existingIds = {};
   bool _initializedFromDb = false;
   bool _saving = false;
@@ -184,16 +183,12 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
     super.initState();
     for (final r in _roles) {
       _pctCtrls[r.code] = TextEditingController(text: '0.00');
-      _amtCtrls[r.code] = TextEditingController(text: '0.00');
     }
   }
 
   @override
   void dispose() {
     for (final c in _pctCtrls.values) {
-      c.dispose();
-    }
-    for (final c in _amtCtrls.values) {
       c.dispose();
     }
     super.dispose();
@@ -210,15 +205,12 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
       if (match != null) {
         _existingIds[r.code] = match['id'] as String?;
         final pct = (match['percentage'] as num?)?.toDouble() ?? 0;
-        final amt = (match['per_piece_amount'] as num?)?.toDouble() ?? 0;
         _pctCtrls[r.code]!.text = pct.toStringAsFixed(2);
-        _amtCtrls[r.code]!.text = amt.toStringAsFixed(2);
       }
     }
   }
 
-  double _val(TextEditingController c) =>
-      double.tryParse(c.text.trim()) ?? 0.0;
+  double _val(TextEditingController c) => double.tryParse(c.text.trim()) ?? 0.0;
 
   Future<void> _saveAll() async {
     setState(() => _saving = true);
@@ -226,24 +218,23 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
       final repo = ref.read(incentivesRepositoryProvider);
       for (final r in _roles) {
         final pct = _val(_pctCtrls[r.code]!);
-        final amt = _val(_amtCtrls[r.code]!);
         await repo.saveSetting(
           id: _existingIds[r.code],
           roleCode: r.code,
           roleName: r.label,
           itemId: null,
           percentage: pct,
-          perPieceAmount: amt,
+          perPieceAmount: 0,
           incentiveBase: 'variant_pool',
-          isActive: pct > 0 || amt > 0,
+          isActive: pct > 0,
         );
       }
       _initializedFromDb = false;
       ref.invalidate(incentiveSettingsProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Incentive rules saved!')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Incentive rules saved!')));
       }
     } catch (e) {
       if (mounted) {
@@ -260,7 +251,8 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
   Widget build(BuildContext context) {
     final async = ref.watch(incentiveSettingsProvider);
     final admin = ref.watch(adminAuthProvider).admin;
-    final canEditRule = admin == null ||
+    final canEditRule =
+        admin == null ||
         admin.permissions.canEdit('incentive') ||
         admin.permissions.canAdd('incentive');
 
@@ -276,10 +268,8 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
       data: (rows) {
         _syncFromRows(rows);
         double totalPct = 0;
-        double totalAmt = 0;
         for (final r in _roles) {
           totalPct += _val(_pctCtrls[r.code]!);
-          totalAmt += _val(_amtCtrls[r.code]!);
         }
 
         return RefreshIndicator(
@@ -336,19 +326,6 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
                               flex: 3,
                               child: Text(
                                 'percentage',
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: AdminColors.charcoal,
-                                ),
-                              ),
-                            ),
-                            SizedBox(width: 8),
-                            Expanded(
-                              flex: 3,
-                              child: Text(
-                                'amt',
                                 textAlign: TextAlign.right,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -431,54 +408,10 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
                                   ],
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                flex: 3,
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    SizedBox(
-                                      width: 68,
-                                      height: 32,
-                                      child: TextField(
-                                        controller: _amtCtrls[r.code],
-                                        enabled: canEditRule,
-                                        textAlign: TextAlign.right,
-                                        keyboardType:
-                                            const TextInputType.numberWithOptions(
-                                              decimal: true,
-                                            ),
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                        decoration: const InputDecoration(
-                                          isDense: true,
-                                          contentPadding: EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 6,
-                                          ),
-                                          border: OutlineInputBorder(),
-                                        ),
-                                        onChanged: (_) => setState(() {}),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    const Text(
-                                      '₹',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: AdminColors.muted,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             ],
                           ),
                         ),
-                      // Footer: total | <sum %> | ₹ <sum amt>
+                      // Footer: total | <sum %>
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -518,19 +451,6 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              flex: 3,
-                              child: Text(
-                                '${totalAmt.toStringAsFixed(2)} ₹',
-                                textAlign: TextAlign.right,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: AdminColors.charcoal,
-                                ),
-                              ),
-                            ),
                           ],
                         ),
                       ),
@@ -553,7 +473,9 @@ class _RulesTabState extends ConsumerState<_RulesTab> {
                               ),
                             )
                           : const Icon(Icons.save_rounded),
-                      label: Text(_saving ? 'Saving...' : 'Save Incentive Rules'),
+                      label: Text(
+                        _saving ? 'Saving...' : 'Save Incentive Rules',
+                      ),
                     ),
                   ),
                 ],

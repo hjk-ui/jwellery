@@ -405,6 +405,12 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                               permKey: 'roles',
                             ),
                             (
+                              label: 'Team Index',
+                              icon: Icons.groups_outlined,
+                              targetIdx: 7,
+                              permKey: 'users',
+                            ),
+                            (
                               label: 'Permission',
                               icon: Icons.verified_user_outlined,
                               targetIdx: 6,
@@ -456,6 +462,9 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                                   builder: (_) => switch (sub.label) {
                                     'Index' => const PermissionUsersScreen(
                                       breadcrumb: 'Staff › Index',
+                                    ),
+                                    'Team Index' => const TeamsAdminScreen(
+                                      breadcrumb: 'Staff › Team Index',
                                     ),
                                     'Permission' =>
                                       const PermissionUsersScreen(

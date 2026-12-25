@@ -11,6 +11,8 @@ import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../shared/admin_shell.dart';
+import '../auth/auth_provider.dart';
+import '../auth/auth_repository.dart';
 import '../roles/roles_screen.dart';
 import 'employee_model.dart';
 import 'employees_repository.dart';
@@ -442,16 +444,39 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
             ),
           );
 
-      // Provision Staff login (Phone + Password) when Admin enters 10-digit phone & >=6 char password
-      if (cleanPhone.length == 10 && pass.length >= 6) {
-        await SupabaseService.client.rpc(
-          'sync_staff_auth_login',
-          params: {
-            'p_employee_id': savedId,
-            'p_phone': cleanPhone,
-            'p_password': pass,
-          },
-        );
+      // Provision Staff login when >=6 char password is provided (with 10-digit phone OR without phone)
+      if (pass.length >= 6) {
+        if (cleanPhone.length == 10) {
+          await SupabaseService.client.rpc(
+            'sync_staff_auth_login',
+            params: {
+              'p_employee_id': savedId,
+              'p_phone': cleanPhone,
+              'p_password': pass,
+            },
+          );
+        } else if (cleanPhone.isEmpty) {
+          final authKey = savedId.hashCode
+              .abs()
+              .toString()
+              .padLeft(10, '9')
+              .substring(0, 10);
+          await SupabaseService.client.rpc(
+            'sync_staff_auth_login',
+            params: {
+              'p_employee_id': savedId,
+              'p_phone': authKey,
+              'p_password': pass,
+            },
+          );
+          await SupabaseService.client
+              .from('employees')
+              .update({
+                'phone': '',
+                'future_username': AuthRepository.staffEmailFromPhone(authKey),
+              })
+              .eq('id', savedId);
+        }
       }
 
       ref.invalidate(employeesListProvider);
@@ -517,6 +542,51 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _deleteEmployee() async {
+    final existing = widget.existing;
+    if (existing == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Staff User?'),
+        content: Text(
+          'Are you sure you want to permanently delete "${existing.fullName}"?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(employeesRepositoryProvider).deleteEmployee(existing.id);
+      ref.invalidate(employeesListProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${existing.fullName} deleted.')),
+        );
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(SupabaseService.readableError(e))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -1042,13 +1112,59 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
               ),
             ),
             const SizedBox(height: 18),
-            SizedBox(
-              height: 52,
-              child: FilledButton.icon(
-                onPressed: _saving ? null : _save,
-                icon: const Icon(Icons.save_outlined),
-                label: Text(_saving ? 'Saving...' : 'Save Account'),
-              ),
+            Builder(
+              builder: (_) {
+                final admin = ref.watch(adminAuthProvider).admin;
+                final canDelete =
+                    admin == null ||
+                    admin.isAdmin ||
+                    admin.permissions.canDelete('users');
+                final showAdminDelete =
+                    !widget.isSelfSignup &&
+                    widget.existing != null &&
+                    canDelete &&
+                    admin?.employeeId != widget.existing!.id;
+                if (!showAdminDelete) {
+                  return SizedBox(
+                    height: 52,
+                    child: FilledButton.icon(
+                      onPressed: _saving ? null : _save,
+                      icon: const Icon(Icons.save_outlined),
+                      label: Text(_saving ? 'Saving...' : 'Save Account'),
+                    ),
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 52,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AdminColors.danger,
+                            side: const BorderSide(color: AdminColors.danger),
+                          ),
+                          onPressed: _saving ? null : _deleteEmployee,
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          label: const Text('Delete'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: SizedBox(
+                        height: 52,
+                        child: FilledButton.icon(
+                          onPressed: _saving ? null : _save,
+                          icon: const Icon(Icons.save_outlined),
+                          label: Text(_saving ? 'Saving...' : 'Save Account'),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 24),
           ],

@@ -280,22 +280,25 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                             const SizedBox(height: 18),
                             TextFormField(
                               controller: _emailCtrl,
-                              keyboardType: TextInputType.emailAddress,
+                              keyboardType: TextInputType.text,
                               enabled: !needsConfig && !auth.loading,
                               decoration: const InputDecoration(
-                                labelText: 'Phone Number or Admin Email',
-                                hintText: '10-digit phone or admin@email.com',
+                                labelText: 'Name, Phone Number or Email',
+                                hintText: 'Enter name, 10-digit phone or email',
                                 prefixIcon: Icon(Icons.person_outline_rounded),
                               ),
                               validator: (v) {
                                 final s = (v ?? '').trim();
                                 if (s.isEmpty) {
-                                  return 'Enter phone number or email';
+                                  return 'Enter name, phone number or email';
                                 }
                                 if (s.contains('@')) {
                                   return AppValidators.email(s);
                                 }
-                                return AppValidators.phone(s);
+                                if (RegExp(r'^[\d\s+\-()]+$').hasMatch(s)) {
+                                  return AppValidators.phone(s);
+                                }
+                                return null;
                               },
                             ),
                             const SizedBox(height: 12),
