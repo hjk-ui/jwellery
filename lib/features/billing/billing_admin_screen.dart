@@ -21,6 +21,7 @@ import '../leads/leads_screen.dart';
 import '../payments/payments_screen.dart';
 import '../users/employees_repository.dart';
 import 'bill_line_editor_screen.dart';
+import 'bill_save_summary_screen.dart';
 
 class DraftBillLine {
   final VariantModel variant;
@@ -1169,21 +1170,51 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     );
   }
 
-  Future<void> _saveBill() async {
+  Future<void> _openSaveSummaryAndSave() async {
+    if (_lines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add at least one bill item.')),
+      );
+      return;
+    }
+    final employees = ref.read(employeesListProvider).value ?? [];
+    final currentAdmin = ref.read(adminAuthProvider).admin;
+    final res = await Navigator.of(context).push<BillSaveSummaryResult>(
+      MaterialPageRoute(
+        builder: (_) => BillSaveSummaryScreen(
+          lines: List<DraftBillLine>.from(_lines),
+          employees: employees,
+          initialPhone: _phoneCtrl.text.trim(),
+          initialBuyer: _nameCtrl.text.trim(),
+          initialBillerId: currentAdmin?.id,
+          initialCashierId: _cashierId,
+        ),
+      ),
+    );
+    if (res == null || !mounted) return;
+    await _saveBill(summary: res);
+  }
+
+  Future<void> _saveBill({BillSaveSummaryResult? summary}) async {
     final leads = ref.read(leadsListProvider).value ?? [];
     final selectedLead =
         leads.where((x) => x.id == _leadId).firstOrNull ?? widget.initialLead;
     final hasEmptyLeadName =
         selectedLead != null && selectedLead.customerName.trim().isEmpty;
 
-    final effectiveName = _nameCtrl.text.trim().isNotEmpty
-        ? _nameCtrl.text.trim()
-        : (hasEmptyLeadName ? selectedLead.requirement.trim() : '');
-    final effectivePhone = _phoneCtrl.text.trim().isNotEmpty
-        ? _phoneCtrl.text.trim()
-        : (selectedLead?.customerPhone.trim() ?? '');
+    final effectiveName = (summary?.buyer.isNotEmpty == true)
+        ? summary!.buyer
+        : (_nameCtrl.text.trim().isNotEmpty
+              ? _nameCtrl.text.trim()
+              : (hasEmptyLeadName ? selectedLead.requirement.trim() : ''));
+    final effectivePhone = (summary?.phone.isNotEmpty == true)
+        ? summary!.phone
+        : (_phoneCtrl.text.trim().isNotEmpty
+              ? _phoneCtrl.text.trim()
+              : (selectedLead?.customerPhone.trim() ?? ''));
 
     if (!hasEmptyLeadName &&
+        summary == null &&
         (effectiveName.isEmpty || effectivePhone.isEmpty)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Customer name and phone are required.')),
@@ -1197,12 +1228,56 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       return;
     }
 
-    final totalAmt = _lines.fold<double>(0, (s, l) => s + l.lineFinalAmount);
-    final finalAmount = _roundOff ? totalAmt.roundToDouble() : totalAmt;
-    final rawAmt = _payAmtCtrl.text.trim();
-    final paidAmt = rawAmt.isEmpty
-        ? finalAmount
-        : (double.tryParse(rawAmt) ?? 0);
+    final linesToSave = (summary != null && summary.billLessPercent > 0)
+        ? _lines
+              .map(
+                (l) => l.copyWith(
+                  billLevelOffPercent: summary.billLessPercent,
+                  applyBillLevelOff: true,
+                  clearManualTotal: true,
+                ),
+              )
+              .toList()
+        : _lines;
+
+    final List<({String method, double amount, String ref})> paymentsToSave;
+    if (summary != null) {
+      paymentsToSave = [
+        if (summary.cashAmount > 0)
+          (method: 'cash', amount: summary.cashAmount, ref: ''),
+        if (summary.upiAmount > 0)
+          (method: 'upi', amount: summary.upiAmount, ref: ''),
+        if (summary.bankAmount > 0)
+          (method: 'bank_transfer', amount: summary.bankAmount, ref: ''),
+      ];
+    } else {
+      final totalAmt = linesToSave.fold<double>(
+        0,
+        (s, l) => s + l.lineFinalAmount,
+      );
+      final finalAmount = _roundOff ? totalAmt.roundToDouble() : totalAmt;
+      final rawAmt = _payAmtCtrl.text.trim();
+      final paidAmt = rawAmt.isEmpty
+          ? finalAmount
+          : (double.tryParse(rawAmt) ?? 0);
+      paymentsToSave = paidAmt > 0
+          ? [(method: _payMethod, amount: paidAmt, ref: _payRefCtrl.text)]
+          : [];
+    }
+
+    final extraNotes = [
+      if (_notesCtrl.text.trim().isNotEmpty) _notesCtrl.text.trim(),
+      if (summary != null && summary.address.isNotEmpty)
+        'Address: ${summary.address}',
+      if (summary != null &&
+          summary.state.isNotEmpty &&
+          summary.state != '0')
+        'State: ${summary.state}',
+      if (summary != null &&
+          summary.promiseDate.isNotEmpty &&
+          summary.promiseDate.toLowerCase() != 'nil')
+        'Promise Date: ${summary.promiseDate}',
+    ].join(' | ');
 
     setState(() => _saving = true);
     try {
@@ -1216,13 +1291,11 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             rmId: _rmId,
             receptionistId: _recId,
             consultantId: _consId,
-            cashierId: _cashierId,
-            lines: _lines,
+            cashierId: summary?.cashierId ?? _cashierId,
+            lines: linesToSave,
             roundToNearestRupee: _roundOff,
-            payments: paidAmt > 0
-                ? [(method: _payMethod, amount: paidAmt, ref: _payRefCtrl.text)]
-                : [],
-            notes: _notesCtrl.text,
+            payments: paymentsToSave,
+            notes: extraNotes,
           );
       final savedLeadId = _leadId;
       _QuickBillDraftStore.clear(savedLeadId);
@@ -1246,13 +1319,15 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              widget.existingBill != null
-                  ? 'Bill updated & saved!'
-                  : 'Bill saved, stock updated & incentives calculated!',
+              summary?.isComplete == true
+                  ? 'Bill completed successfully!'
+                  : (widget.existingBill != null
+                        ? 'Bill updated & saved!'
+                        : 'Bill saved, stock updated & incentives calculated!'),
             ),
           ),
         );
-        if (widget.existingBill != null) {
+        if (widget.existingBill != null || summary?.isComplete == true) {
           Navigator.of(context).pop();
         }
       }
@@ -2147,7 +2222,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                               );
                               return;
                             }
-                            _saveBill();
+                            _openSaveSummaryAndSave();
                           },
                   ),
                   const SizedBox(width: 6),
