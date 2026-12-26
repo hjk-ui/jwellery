@@ -434,6 +434,7 @@ class VariantCalcMeta {
   final String description;
   final bool incentiveByPercent;
   final double incentivePercent;
+  final double incentivePerPiece;
 
   const VariantCalcMeta({
     this.less1 = 0,
@@ -447,6 +448,7 @@ class VariantCalcMeta {
     this.description = '',
     this.incentiveByPercent = false,
     this.incentivePercent = 0,
+    this.incentivePerPiece = 0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -461,6 +463,7 @@ class VariantCalcMeta {
     if (description.isNotEmpty) 'description': description,
     if (incentiveByPercent) 'incentive_by_percent': incentiveByPercent,
     if (incentivePercent > 0) 'incentive_percent': incentivePercent,
+    if (incentivePerPiece > 0) 'incentive_per_piece': incentivePerPiece,
   };
 
   factory VariantCalcMeta.fromJson(Map<String, dynamic> j) => VariantCalcMeta(
@@ -475,6 +478,7 @@ class VariantCalcMeta {
     description: (j['description'] as String? ?? '').trim(),
     incentiveByPercent: j['incentive_by_percent'] as bool? ?? false,
     incentivePercent: (j['incentive_percent'] as num?)?.toDouble() ?? 0,
+    incentivePerPiece: (j['incentive_per_piece'] as num?)?.toDouble() ?? 0,
   );
 }
 

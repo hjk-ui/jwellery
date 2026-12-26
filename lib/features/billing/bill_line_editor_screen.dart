@@ -74,6 +74,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   bool _incentiveByPercent = false;
   bool _syncing = false;
   late String _unit;
+  late String _calcMode;
   late String _rateSource;
   late VariantModel _selectedVariant;
   List<RateEntry> _dailyRates = const [];
@@ -132,6 +133,13 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _manualTotalOverride = l.manualTotalOverride;
     final rawUnit = l.unit.toLowerCase();
     _unit = (rawUnit == 'gr' || rawUnit == 'gm') ? 'gr' : 'pc';
+    if (l.less1Percent > 0 || l.less2Percent > 0) {
+      _calcMode = 'discount';
+    } else if (_unit == 'gr') {
+      _calcMode = 'weight';
+    } else {
+      _calcMode = 'pc';
+    }
     final pm = l.variant.pricingMode;
     _rateSource =
         (pm == 'dynamic_gold' ||
@@ -326,17 +334,20 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
     final rate = _d(_rateCtrl);
 
-    // Stage 1: VA 1 (on rate) -> ADDS into afterVa1!
-    double va1Amt = _d(_va1AmtCtrl);
-    if (fromStage <= 1) {
+    // Stage 1: VA 1 (on rate; skipped in discount mode)
+    double va1Amt = _calcMode == 'discount' ? 0.0 : _d(_va1AmtCtrl);
+    if (_calcMode == 'discount') {
+      _va1PctCtrl.text = '0';
+      _va1AmtCtrl.text = '0';
+    } else if (fromStage <= 1) {
       va1Amt = rate * _d(_va1PctCtrl) / 100;
       _va1AmtCtrl.text = _fmtClean(va1Amt);
     }
     final afterVa1 = rate + va1Amt;
 
-    // Stage 2: Less 1 (on afterVa1; skipped for gram items)
-    double less1Amt = _unit == 'gr' ? 0.0 : _d(_less1AmtCtrl);
-    if (_unit == 'gr') {
+    // Stage 2: Less 1 (on afterVa1; active only in discount mode)
+    double less1Amt = _calcMode != 'discount' ? 0.0 : _d(_less1AmtCtrl);
+    if (_calcMode != 'discount') {
       _less1PctCtrl.text = '0';
       _less1AmtCtrl.text = '0';
     } else if (fromStage <= 2) {
@@ -345,9 +356,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     }
     final sub1 = (afterVa1 - less1Amt).clamp(0, double.infinity).toDouble();
 
-    // Stage 3: Less 2 (on sub1; skipped for gram items)
-    double less2Amt = _unit == 'gr' ? 0.0 : _d(_less2AmtCtrl);
-    if (_unit == 'gr') {
+    // Stage 3: Less 2 (on sub1; active only in discount mode)
+    double less2Amt = _calcMode != 'discount' ? 0.0 : _d(_less2AmtCtrl);
+    if (_calcMode != 'discount') {
       _less2PctCtrl.text = '0';
       _less2AmtCtrl.text = '0';
     } else if (fromStage <= 3) {
@@ -551,9 +562,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           ? editedVariantName
           : null,
       customRate: c.rate,
-      less1Percent: _unit == 'gr' ? 0.0 : _d(_less1PctCtrl),
-      less2Percent: _unit == 'gr' ? 0.0 : _d(_less2PctCtrl),
-      va1Percent: _d(_va1PctCtrl),
+      less1Percent: _calcMode == 'discount' ? _d(_less1PctCtrl) : 0.0,
+      less2Percent: _calcMode == 'discount' ? _d(_less2PctCtrl) : 0.0,
+      va1Percent: _calcMode == 'discount' ? 0.0 : _d(_va1PctCtrl),
       quantity: c.qty,
       unit: _unit,
       rateSource: _rateSource,
@@ -755,6 +766,65 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                     const SizedBox(height: 8),
                     _variantPickerRow(),
                   ],
+                  const SizedBox(height: 8),
+                  if (widget.isCatalogueMode)
+                    Row(
+                      children: [
+                        Container(
+                          width: 158,
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: AdminColors.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AdminColors.border),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: _calcMode,
+                              isExpanded: true,
+                              isDense: true,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AdminColors.charcoal,
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'weight',
+                                  child: Text('by weight'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'pc',
+                                  child: Text('by pc'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'discount',
+                                  child: Text('by discount'),
+                                ),
+                              ],
+                              onChanged: (val) {
+                                if (val == null || val == _calcMode) return;
+                                setState(() {
+                                  _calcMode = val;
+                                  _unit = val == 'weight' ? 'gr' : 'pc';
+                                });
+                                _cascadeFromTop(fromStage: 1);
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text('= CALCULATION', style: _rowLabelStyle),
+                      ],
+                    )
+                  else
+                    _readOnlyLeftRow(
+                      _calcMode == 'weight'
+                          ? 'by weight'
+                          : (_calcMode == 'discount' ? 'by discount' : 'by pc'),
+                      '= CALCULATION',
+                    ),
                   const SizedBox(height: 10),
 
                   // 3. RATE (+ Static / Dynamic Gold / Dynamic Silver dropdown in Catalogue mode)
@@ -876,35 +946,37 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      _compactBox(
-                        _va1AmtCtrl,
-                        width: 112,
-                        onChanged: (_) => _onAmountEdited(
-                          stage: 1,
-                          base: c.rate,
-                          pctCtrl: _va1PctCtrl,
-                          amtCtrl: _va1AmtCtrl,
+                  if (_calcMode != 'discount') ...[
+                    Row(
+                      children: [
+                        _compactBox(
+                          _va1AmtCtrl,
+                          width: 112,
+                          onChanged: (_) => _onAmountEdited(
+                            stage: 1,
+                            base: c.rate,
+                            pctCtrl: _va1PctCtrl,
+                            amtCtrl: _va1AmtCtrl,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text('+ VA ', style: _rowLabelStyle),
-                      _smallPctBox(
-                        _va1PctCtrl,
-                        onChanged: (_) => _onPercentEdited(1),
-                      ),
-                      const Text(' %', style: _rowLabelStyle),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  _subTotalLeftLine(
-                    _fmtClean(c.rate + c.va1Amt),
-                    '= SUB TOTAL',
-                  ),
-                  const SizedBox(height: 8),
+                        const SizedBox(width: 8),
+                        const Text('+ VA ', style: _rowLabelStyle),
+                        _smallPctBox(
+                          _va1PctCtrl,
+                          onChanged: (_) => _onPercentEdited(1),
+                        ),
+                        const Text(' %', style: _rowLabelStyle),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    _subTotalLeftLine(
+                      _fmtClean(c.rate + c.va1Amt),
+                      '= SUB TOTAL',
+                    ),
+                    const SizedBox(height: 8),
+                  ],
 
-                  if (_unit != 'gr') ...[
+                  if (_calcMode == 'discount') ...[
                     // 4. Less 1
                     Row(
                       children: [
@@ -1923,6 +1995,11 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
             if (val != null) {
               setState(() {
                 _unit = val;
+                if (val == 'gr') {
+                  _calcMode = 'weight';
+                } else if (_calcMode == 'weight') {
+                  _calcMode = 'pc';
+                }
                 if (val == 'gr' && !_isDynamicRate && _dailyRates.isNotEmpty) {
                   final inferred = inferGramRateSource(
                     _selectedVariant.categoryName,

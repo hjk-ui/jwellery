@@ -140,7 +140,9 @@ class DraftBillLine {
     }
     final perPc = (!incentiveByPercent && incentivePerPieceOverride != null)
         ? incentivePerPieceOverride!
-        : variant.incentivePerPiece;
+        : (variant.incentivePerPiece > 0
+              ? variant.incentivePerPiece
+              : (calcMeta?.incentivePerPiece ?? 0));
     return perPc * effectivePieces;
   }
 
@@ -2634,9 +2636,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                 formulaBuf.write(
                                   ' X ${_fmtNum(l.weightGrams)} gr =${_fmtNum(gramGross)}',
                                 );
-                                if (l.va2Percent > 0) {
+                                if (l.va2Amt > 0) {
                                   formulaBuf.write(
-                                    '+VA${_fmtNum(l.va2Amt)}=${_fmtNum(gramGross + l.va2Amt)}',
+                                    '+VA ${l.va2Amt > 0 ? _fmtNum(l.va2Amt) : ''}=${_fmtNum(gramGross + l.va2Amt)}',
                                   );
                                 }
                               } else {
@@ -2655,6 +2657,26 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                     '-${_fmtNum(l.less2Percent)}%=${_fmtNum(l.afterLess2)}',
                                   );
                                 }
+                                formulaBuf.write(
+                                  ' X ${_fmtNum(l.effectivePieces)} PC=${_fmtNum(l.sumAfterQty)}',
+                                );
+                                if (l.va2Amt > 0) {
+                                  formulaBuf.write(
+                                    '+VA ${_fmtNum(l.va2Amt)}=${_fmtNum(l.sumAfterQty + l.va2Amt)}',
+                                  );
+                                }
+                              }
+                              final totalROff =
+                                  l.roundOffRupees +
+                                  (l.applyBillLevelOff ? l.billLevelOffAmt : 0.0);
+                              if (totalROff > 0.005) {
+                                formulaBuf.write(
+                                  '-R.off ${_fmtNum(totalROff)}=${_fmtNum(l.taxableValue)}',
+                                );
+                              } else if (totalROff < -0.005) {
+                                formulaBuf.write(
+                                  '+R.off ${_fmtNum(totalROff.abs())}=${_fmtNum(l.taxableValue)}',
+                                );
                               }
 
                               final totalWithVa =
@@ -2867,62 +2889,6 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 2),
-                                    // Detailed adjustments breakdown: Incl. (-50%-20% off ₹3125) (-R. off 100) (-Bill off 50)
-                                    if (l.less1Percent > 0 ||
-                                        l.less2Percent > 0 ||
-                                        l.roundOffRupees.abs() > 0.005 ||
-                                        (l.applyBillLevelOff &&
-                                            l.billLevelOffPercent > 0)) ...[
-                                      const SizedBox(height: 2),
-                                      Builder(
-                                        builder: (_) {
-                                          final parts = <String>[];
-                                          if (l.less1Percent > 0 ||
-                                              l.less2Percent > 0) {
-                                            final lb = StringBuffer('(');
-                                            if (l.less1Percent > 0) {
-                                              lb.write(
-                                                '-${_fmtNum(l.less1Percent)}%',
-                                              );
-                                            }
-                                            if (l.less2Percent > 0) {
-                                              lb.write(
-                                                '-${_fmtNum(l.less2Percent)}%',
-                                              );
-                                            }
-                                            final lessOffAmt =
-                                                (l.less1Amt + l.less2Amt) *
-                                                l.effectiveQty;
-                                            lb.write(
-                                              ' off ₹${_fmtNum(lessOffAmt)})',
-                                            );
-                                            parts.add(lb.toString());
-                                          }
-                                          if (l.roundOffRupees.abs() > 0.005) {
-                                            parts.add(
-                                              l.roundOffRupees > 0
-                                                  ? '(-R. off ${_fmtNum(l.roundOffRupees)})'
-                                                  : '(+R. off ${_fmtNum(l.roundOffRupees.abs())})',
-                                            );
-                                          }
-                                          if (l.applyBillLevelOff &&
-                                              l.billLevelOffPercent > 0) {
-                                            parts.add(
-                                              '(-Bill off ${_fmtNum(l.billLevelOffAmt)})',
-                                            );
-                                          }
-                                          return Text(
-                                            'Incl. ${parts.join(' ')}',
-                                            style: const TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: AdminColors.charcoalSoft,
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    ],
                                     const SizedBox(height: 2),
                                     Row(
                                       children: [

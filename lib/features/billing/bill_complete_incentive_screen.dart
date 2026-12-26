@@ -622,7 +622,8 @@ class _BillCompleteIncentiveScreenState
                     ],
                   ),
                   const Divider(height: 16),
-                  if (_shares.isEmpty)
+                  if (_shares.isEmpty &&
+                      (_bill['bill_items'] as List? ?? const []).isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 16),
                       child: Center(

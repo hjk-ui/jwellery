@@ -859,6 +859,7 @@ class _InventoryCatalogueScreenState
           description: updated.note,
           incentiveByPercent: updated.incentiveByPercent,
           incentivePercent: updated.incentivePercent,
+          incentivePerPiece: updated.incentivePerPieceOverride ?? 0,
         ),
       );
       final rs = updated.rateSource;
