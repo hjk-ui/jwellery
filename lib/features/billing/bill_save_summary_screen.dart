@@ -85,6 +85,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
 
   String? _billerId;
   String? _cashierId;
+  String? _paymentError;
+  String? _promiseError;
+  String? _cashierError;
   bool _syncing = false;
   List<Map<String, dynamic>> _customers = const [];
   bool _showPhoneSuggestions = false;
@@ -300,11 +303,14 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       final dd = picked.day.toString().padLeft(2, '0');
       final mm = picked.month.toString().padLeft(2, '0');
       final yyyy = picked.year.toString().padLeft(4, '0');
-      setState(() => _promiseCtrl.text = '$dd/$mm/$yyyy');
+      setState(() {
+        _promiseCtrl.text = '$dd/$mm/$yyyy';
+        _promiseError = null;
+      });
     }
   }
 
-  void _submitUpdate({bool isComplete = false}) {
+  void _submitUpdate({bool isComplete = false, double grandTotal = 0}) {
     final gstin = _gstinCtrl.text.trim().toUpperCase();
     if (!_isValidGstin(gstin)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -316,6 +322,29 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       );
       return;
     }
+
+    if (isComplete) {
+      final totalPaid = _d(_cashCtrl) + _d(_upiCtrl) + _d(_bankCtrl);
+      final balance = grandTotal - totalPaid;
+      final payErr = grandTotal > 0.01 && totalPaid <= 0.005
+          ? 'Enter Cash, UPI or Bank amount'
+          : null;
+      final promErr = balance > 0.01 && _promiseCtrl.text.trim().isEmpty
+          ? 'Select promise date for balance'
+          : null;
+      final cashierErr = (_cashierId == null || _cashierId!.trim().isEmpty)
+          ? 'Select cashier'
+          : null;
+      if (payErr != null || promErr != null || cashierErr != null) {
+        setState(() {
+          _paymentError = payErr;
+          _promiseError = promErr;
+          _cashierError = cashierErr;
+        });
+        return;
+      }
+    }
+
     final addr = _addr1Ctrl.text.trim();
 
     Navigator.of(context).pop(
@@ -755,16 +784,19 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             _paymentInputRow(
               'CASH =',
               _cashCtrl,
+              errorText: _paymentError,
               onTap: () => _autoFillRemainingPayment(_cashCtrl, grandTotal),
             ),
             _paymentInputRow(
               'UPI =',
               _upiCtrl,
+              errorText: _paymentError,
               onTap: () => _autoFillRemainingPayment(_upiCtrl, grandTotal),
             ),
             _paymentInputRow(
               'BANK =',
               _bankCtrl,
+              errorText: _paymentError,
               onTap: () => _autoFillRemainingPayment(_bankCtrl, grandTotal),
             ),
             Padding(
@@ -817,6 +849,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
               readOnly: true,
               onTap: _pickPromiseDate,
               hintText: 'DD/MM/YYYY',
+              errorText: _promiseError,
             ),
             _staffDropdownRow(
               'biller =',
@@ -826,7 +859,13 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             _staffDropdownRow(
               'Cashier =',
               _cashierId,
-              (v) => setState(() => _cashierId = v),
+              (v) => setState(() {
+                _cashierId = v;
+                if (v != null && v.trim().isNotEmpty) {
+                  _cashierError = null;
+                }
+              }),
+              errorText: _cashierError,
             ),
             const SizedBox(height: 16),
             SizedBox(
@@ -836,7 +875,8 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF3E6E58),
                 ),
-                onPressed: () => _submitUpdate(isComplete: true),
+                onPressed: () =>
+                    _submitUpdate(isComplete: true, grandTotal: grandTotal),
                 icon: const Icon(Icons.check_circle_outline_rounded),
                 label: const Text(
                   'Complete',
@@ -1629,6 +1669,8 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
         baseOffset: 0,
         extentOffset: txt.length,
       );
+      _paymentError = null;
+      _promiseError = null;
     });
   }
 
@@ -1638,70 +1680,109 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     bool readOnly = false,
     VoidCallback? onTap,
     String? hintText,
+    String? errorText,
     List<TextInputFormatter>? inputFormatters,
     TextInputType keyboardType = const TextInputType.numberWithOptions(
       decimal: true,
     ),
   }) {
+    final hasError = errorText != null && errorText.isNotEmpty;
+    final errorBorder = OutlineInputBorder(
+      borderSide: BorderSide(color: AdminColors.danger, width: 1.5),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             flex: 6,
-            child: Text(
-              label,
-              textAlign: TextAlign.right,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AdminColors.charcoal,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                label,
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AdminColors.charcoal,
+                ),
               ),
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
             flex: 4,
-            child: SizedBox(
-              height: 32,
-              child: TextField(
-                controller: ctrl,
-                readOnly: readOnly,
-                onTap: onTap,
-                inputFormatters: inputFormatters,
-                textAlign: TextAlign.right,
-                keyboardType: keyboardType,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: 32,
+                  child: TextField(
+                    controller: ctrl,
+                    readOnly: readOnly,
+                    onTap: onTap,
+                    inputFormatters: inputFormatters,
+                    textAlign: TextAlign.right,
+                    keyboardType: keyboardType,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: hintText,
+                      hintStyle: const TextStyle(
+                        fontSize: 12,
+                        color: AdminColors.muted,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
+                      border: hasError
+                          ? errorBorder
+                          : const OutlineInputBorder(),
+                      enabledBorder: hasError ? errorBorder : null,
+                      focusedBorder: hasError ? errorBorder : null,
+                      prefixIcon: readOnly && onTap != null
+                          ? const Icon(
+                              Icons.calendar_today_rounded,
+                              size: 14,
+                              color: AdminColors.muted,
+                            )
+                          : null,
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                    ),
+                    onChanged: (_) => setState(() {
+                      if (_d(_cashCtrl) + _d(_upiCtrl) + _d(_bankCtrl) > 0) {
+                        _paymentError = null;
+                      }
+                      if (_promiseCtrl.text.trim().isNotEmpty) {
+                        _promiseError = null;
+                      }
+                    }),
+                  ),
                 ),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: hintText,
-                  hintStyle: const TextStyle(
-                    fontSize: 12,
-                    color: AdminColors.muted,
-                    fontWeight: FontWeight.w500,
+                if (hasError)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, right: 2),
+                    child: Text(
+                      errorText,
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: AdminColors.danger,
+                      ),
+                    ),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  border: const OutlineInputBorder(),
-                  prefixIcon: readOnly && onTap != null
-                      ? const Icon(
-                          Icons.calendar_today_rounded,
-                          size: 14,
-                          color: AdminColors.muted,
-                        )
-                      : null,
-                  prefixIconConstraints: const BoxConstraints(
-                    minWidth: 28,
-                    minHeight: 28,
-                  ),
-                ),
-                onChanged: (_) => setState(() {}),
-              ),
+              ],
             ),
           ),
         ],
@@ -1712,59 +1793,160 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   Widget _staffDropdownRow(
     String label,
     String? value,
-    ValueChanged<String?> onChanged,
-  ) {
-    final validVal = widget.employees.any((e) => e.id == value) ? value : null;
+    ValueChanged<String?> onChanged, {
+    String? errorText,
+  }) {
+    final matched = widget.employees.where((e) => e.id == value).firstOrNull;
+    final displayText = matched?.fullName ?? '-';
+    final hasError = errorText != null && errorText.isNotEmpty;
+    final errorBorder = OutlineInputBorder(
+      borderSide: BorderSide(color: AdminColors.danger, width: 1.5),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             flex: 6,
-            child: Text(
-              label,
-              textAlign: TextAlign.right,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AdminColors.charcoal,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 7),
+              child: Text(
+                label,
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AdminColors.charcoal,
+                ),
               ),
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
             flex: 4,
-            child: SizedBox(
-              height: 34,
-              child: DropdownButtonFormField<String?>(
-                initialValue: validVal,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  const DropdownMenuItem<String?>(
-                    value: null,
-                    child: Text('-'),
-                  ),
-                  ...widget.employees.map(
-                    (e) => DropdownMenuItem<String?>(
-                      value: e.id,
-                      child: Text(
-                        e.fullName,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Builder(
+                  builder: (btnCtx) => InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () async {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      final box = btnCtx.findRenderObject() as RenderBox?;
+                      final overlay =
+                          Overlay.of(btnCtx).context.findRenderObject()
+                              as RenderBox?;
+                      if (box == null || overlay == null) return;
+                      final topLeft = box.localToGlobal(
+                        Offset.zero,
+                        ancestor: overlay,
+                      );
+                      final bottomRight = box.localToGlobal(
+                        box.size.bottomRight(Offset.zero),
+                        ancestor: overlay,
+                      );
+                      final options = <({String? value, String label})>[
+                        (value: null, label: '-'),
+                        ...widget.employees.map(
+                          (e) => (value: e.id, label: e.fullName),
+                        ),
+                      ];
+                      final picked = await showMenu<({String? value})>(
+                        context: btnCtx,
+                        color: AdminColors.surface,
+                        surfaceTintColor: Colors.transparent,
+                        elevation: 4,
+                        constraints: BoxConstraints(
+                          minWidth: box.size.width,
+                          maxWidth: box.size.width,
+                          maxHeight: 260,
+                        ),
+                        position: RelativeRect.fromLTRB(
+                          topLeft.dx,
+                          bottomRight.dy + 2,
+                          overlay.size.width - bottomRight.dx,
+                          overlay.size.height - bottomRight.dy,
+                        ),
+                        items: options
+                            .map(
+                              (opt) => PopupMenuItem<({String? value})>(
+                                value: (value: opt.value),
+                                height: 30,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                child: Text(
+                                  opt.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: AdminColors.charcoal,
+                                  ),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      );
+                      if (picked != null) {
+                        onChanged(picked.value);
+                      }
+                    },
+                    child: SizedBox(
+                      height: 34,
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          border: hasError
+                              ? errorBorder
+                              : const OutlineInputBorder(),
+                          enabledBorder: hasError ? errorBorder : null,
+                          focusedBorder: hasError ? errorBorder : null,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                displayText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                            const Icon(
+                              Icons.arrow_drop_down,
+                              size: 18,
+                              color: AdminColors.muted,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ],
-                onChanged: onChanged,
-              ),
+                ),
+                if (hasError)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, right: 2),
+                    child: Text(
+                      errorText,
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: AdminColors.danger,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

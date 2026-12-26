@@ -78,6 +78,24 @@ class _BillCompleteIncentiveScreenState
     (s, r) => s + ((r['amount'] as num?)?.toDouble() ?? 0),
   );
 
+  double get _totalPieces {
+    final items = List<Map<String, dynamic>>.from(
+      _bill['bill_items'] as List? ?? const [],
+    );
+    if (items.isNotEmpty) {
+      final sum = items.fold<double>(
+        0,
+        (s, it) => s + ((it['quantity'] as num?)?.toDouble() ?? 1),
+      );
+      if (sum > 0) return sum;
+    }
+    return widget.itemCount.toDouble();
+  }
+
+  String _fmtPc(double v) => (v - v.roundToDouble()).abs() < 0.005
+      ? v.round().toString()
+      : v.toStringAsFixed(1);
+
   String _pdfSafe(String s) => s
       .replaceAll('—', '-')
       .replaceAll('–', '-')
@@ -589,7 +607,7 @@ class _BillCompleteIncentiveScreenState
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          'Total: ${AppFormat.inrExact(_totalIncentive)}',
+                          'Total: ${_fmtPc(_totalPieces)} pc',
                           style: const TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
@@ -611,259 +629,7 @@ class _BillCompleteIncentiveScreenState
                       ),
                     )
                   else ...[
-                    // 1. Easy Staff-wise Summary: how much each person gets
-                    Builder(
-                      builder: (_) {
-                        final byEmp =
-                            <
-                              String,
-                              ({
-                                String name,
-                                Set<String> roles,
-                                Set<String> items,
-                                double total,
-                              })
-                            >{};
-                        for (final r in _shares) {
-                          final name =
-                              (r['employee_name'] as String? ?? 'Staff').trim();
-                          final key = name.toLowerCase();
-                          final role = (r['role_name'] as String? ?? '').trim();
-                          final item = (r['item_name'] as String? ?? '').trim();
-                          final amt = (r['amount'] as num?)?.toDouble() ?? 0;
-                          final prev = byEmp[key];
-                          if (prev == null) {
-                            byEmp[key] = (
-                              name: name,
-                              roles: {if (role.isNotEmpty) role},
-                              items: {if (item.isNotEmpty) item},
-                              total: amt,
-                            );
-                          } else {
-                            if (role.isNotEmpty) prev.roles.add(role);
-                            if (item.isNotEmpty) prev.items.add(item);
-                            byEmp[key] = (
-                              name: prev.name,
-                              roles: prev.roles,
-                              items: prev.items,
-                              total: prev.total + amt,
-                            );
-                          }
-                        }
-                        final empSummaries = byEmp.values.toList()
-                          ..sort((a, b) => b.total.compareTo(a.total));
-
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Staff Earnings',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: AdminColors.muted,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            for (final emp in empSummaries)
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AdminColors.surfaceAlt,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: AdminColors.border),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            emp.name,
-                                            style: const TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: AdminColors.charcoal,
-                                            ),
-                                          ),
-                                          if (emp.roles.isNotEmpty ||
-                                              emp.items.isNotEmpty)
-                                            Text(
-                                              '${emp.roles.join(', ')}${emp.roles.isNotEmpty && emp.items.isNotEmpty ? ' • ' : ''}${emp.items.join(', ')}',
-                                              style: const TextStyle(
-                                                fontSize: 11.5,
-                                                color: AdminColors.muted,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: AdminColors.successSoft,
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        AppFormat.inrExact(emp.total),
-                                        style: const TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: AdminColors.success,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    // 2. Item-wise Breakdown Table
-                    const Text(
-                      'Item-wise Breakdown',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: AdminColors.muted,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      decoration: BoxDecoration(
-                        border: Border.all(color: AdminColors.border),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(
-                        children: [
-                          Container(
-                            color: AdminColors.surfaceAlt,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 7,
-                            ),
-                            child: const Row(
-                              children: [
-                                Expanded(
-                                  flex: 3,
-                                  child: Text(
-                                    'Item',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 4,
-                                  child: Text(
-                                    'Staff (Role)',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 2,
-                                  child: Text(
-                                    '%',
-                                    textAlign: TextAlign.right,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 2,
-                                  child: Text(
-                                    'Amt',
-                                    textAlign: TextAlign.right,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Divider(height: 1),
-                          for (var i = 0; i < _shares.length; i++)
-                            Container(
-                              color: i.isEven
-                                  ? AdminColors.surface
-                                  : AdminColors.background,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 7,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    flex: 3,
-                                    child: Text(
-                                      '${_shares[i]['item_name'] ?? ''}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: AdminColors.charcoal,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 4,
-                                    child: Text(
-                                      '${_shares[i]['employee_name'] ?? ''} (${_shares[i]['role_name'] ?? ''})',
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        color: AdminColors.muted,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 2,
-                                    child: Text(
-                                      '${((_shares[i]['percentage_applied'] as num?)?.toDouble() ?? 0).toStringAsFixed(1)}%',
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(fontSize: 11.5),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 2,
-                                    child: Text(
-                                      AppFormat.inrExact(
-                                        (_shares[i]['amount'] as num?)
-                                                ?.toDouble() ??
-                                            0,
-                                      ),
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                        color: AdminColors.success,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                    _buildRoleMatrixTable(),
                   ],
                 ],
               ),
@@ -944,6 +710,375 @@ class _BillCompleteIncentiveScreenState
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRoleMatrixTable() {
+    const roleOrder = <({String code, String label})>[
+      (code: 'rm', label: 'RM'),
+      (code: 'receptionist', label: 'RECEPTIONIST'),
+      (code: 'team', label: 'TEAM'),
+      (code: 'incharge', label: 'INCHARGE'),
+      (code: 'consultant', label: 'CONSULTANT'),
+      (code: 'salesman', label: 'SALESMAN'),
+      (code: 'helper', label: 'HELPER'),
+      (code: 'assembler', label: 'ASSEMBLER'),
+      (code: 'biller', label: 'BILLER'),
+      (code: 'cashier', label: 'CASHIER'),
+      (code: 'all_team_members', label: 'all members'),
+    ];
+
+    String normRole(Map<String, dynamic> r) {
+      final code = (r['role_code'] as String? ?? '').trim().toLowerCase();
+      if (code.isNotEmpty) return code;
+      final name = (r['role_name'] as String? ?? '').trim().toLowerCase();
+      if (name.contains('all')) return 'all_team_members';
+      if (name.contains('recept')) return 'receptionist';
+      if (name.contains('bill')) return 'biller';
+      return name;
+    }
+
+    const splitRoles = {'salesman', 'helper', 'assembler'};
+    final billItems = List<Map<String, dynamic>>.from(
+      _bill['bill_items'] as List? ?? const [],
+    );
+
+    // Compute per-role per-worker piece counts directly from bill_items first,
+    // so items with 0 incentive still count toward worker pc totals.
+    final itemQtyByRoleStaff = <String, Map<String, double>>{
+      'salesman': {},
+      'helper': {},
+      'assembler': {},
+    };
+    for (final it in billItems) {
+      final q = (it['quantity'] as num?)?.toDouble() ?? 1.0;
+      void addItemStaff(String role, String nameKey) {
+        final name = (it[nameKey] as String? ?? '').trim().toUpperCase();
+        if (name.isEmpty) return;
+        itemQtyByRoleStaff[role]![name] =
+            (itemQtyByRoleStaff[role]![name] ?? 0) + q;
+      }
+
+      addItemStaff('salesman', 'salesman_name');
+      addItemStaff('helper', 'helper_name');
+      addItemStaff('assembler', 'assembler_name');
+    }
+
+    final staffCols = <String>[];
+    for (final role in ['salesman', 'helper', 'assembler']) {
+      for (final emp in itemQtyByRoleStaff[role]!.keys) {
+        if (!staffCols.contains(emp)) staffCols.add(emp);
+      }
+    }
+    for (final r in _shares) {
+      final rc = normRole(r);
+      if (splitRoles.contains(rc)) {
+        final emp = (r['employee_name'] as String? ?? '').trim().toUpperCase();
+        if (emp.isNotEmpty && !staffCols.contains(emp)) {
+          staffCols.add(emp);
+        }
+      }
+    }
+
+    double totalPct = 0;
+    final totalByStaff = <String, double>{for (final s in staffCols) s: 0};
+
+    // Precompute per-role data
+    final rowData =
+        <
+          ({
+            String code,
+            String label,
+            double pct,
+            String nameCol,
+            Map<String, String> staffVals,
+          })
+        >[];
+
+    for (final role in roleOrder) {
+      final matches = _shares.where((r) => normRole(r) == role.code).toList();
+      final pct = matches.isNotEmpty
+          ? ((matches.first['percentage_applied'] as num?)?.toDouble() ?? 0)
+          : 0.0;
+      totalPct += pct;
+
+      String nameCol = '';
+      final staffVals = <String, String>{for (final s in staffCols) s: ''};
+
+      if (role.code == 'all_team_members') {
+        nameCol = 'all members';
+      } else if (splitRoles.contains(role.code)) {
+        if (role.code == 'salesman') {
+          final pcs = _totalPieces;
+          nameCol = pcs > 0 ? '${_fmtPc(pcs)} pc' : '';
+        }
+        final fromItems = itemQtyByRoleStaff[role.code] ?? const {};
+        if (fromItems.isNotEmpty) {
+          for (final entry in fromItems.entries) {
+            final emp = entry.key;
+            final qty = entry.value;
+            if (staffVals.containsKey(emp)) {
+              totalByStaff[emp] = (totalByStaff[emp] ?? 0) + qty;
+              staffVals[emp] = _fmtPc(qty);
+            }
+          }
+        } else {
+          final qtyByStaff = <String, double>{for (final s in staffCols) s: 0};
+          for (final m in matches) {
+            final emp = (m['employee_name'] as String? ?? '')
+                .trim()
+                .toUpperCase();
+            final qty = (m['quantity'] as num?)?.toDouble() ?? 1.0;
+            if (emp.isNotEmpty && staffVals.containsKey(emp)) {
+              totalByStaff[emp] = (totalByStaff[emp] ?? 0) + qty;
+              qtyByStaff[emp] = (qtyByStaff[emp] ?? 0) + qty;
+              staffVals[emp] = _fmtPc(qtyByStaff[emp]!);
+            }
+          }
+        }
+      } else {
+        final names = matches
+            .map((m) => (m['employee_name'] as String? ?? '').trim())
+            .where((s) => s.isNotEmpty)
+            .toSet()
+            .toList();
+        if (names.isEmpty) {
+          final fallback = switch (role.code) {
+            'rm' => (_bill['rm_name'] as String? ?? '').trim(),
+            'receptionist' =>
+              (_bill['receptionist_name'] as String? ?? '').trim(),
+            'team' => (_bill['team_name'] as String? ?? '').trim(),
+            'incharge' => (_bill['incharge_name'] as String? ?? '').trim(),
+            'consultant' =>
+              (_bill['consultant_name'] as String? ?? '').trim(),
+            'biller' => (_bill['biller_name'] as String? ?? '').trim(),
+            'cashier' => (_bill['cashier_name'] as String? ?? '').trim(),
+            _ => '',
+          };
+          if (fallback.isNotEmpty) names.add(fallback);
+        }
+        nameCol = names.join(', ');
+      }
+
+      rowData.add((
+        code: role.code,
+        label: role.label,
+        pct: pct,
+        nameCol: nameCol,
+        staffVals: staffVals,
+      ));
+    }
+
+    const gridSide = BorderSide(color: AdminColors.border, width: 0.8);
+    const thickSide = BorderSide(color: AdminColors.charcoal, width: 1.5);
+    const cellStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      color: AdminColors.charcoal,
+    );
+    const hdrStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w800,
+      color: AdminColors.charcoal,
+    );
+
+    Widget boxCell(
+      Widget child, {
+      required double width,
+      Alignment alignment = Alignment.centerLeft,
+      bool rightBorder = true,
+      bool bottomBorder = true,
+      EdgeInsets padding = const EdgeInsets.symmetric(
+        horizontal: 6,
+        vertical: 5,
+      ),
+    }) {
+      return Container(
+        width: width,
+        padding: padding,
+        alignment: alignment,
+        decoration: BoxDecoration(
+          border: Border(
+            right: rightBorder ? gridSide : BorderSide.none,
+            bottom: bottomBorder ? gridSide : BorderSide.none,
+          ),
+        ),
+        child: child,
+      );
+    }
+
+    const double roleW = 104;
+    const double pctW = 54;
+    const double nameW = 108;
+    const double staffW = 46;
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Container(
+        decoration: BoxDecoration(
+          color: AdminColors.surface,
+          border: Border.all(color: AdminColors.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header row with vertical staff names
+            Container(
+              decoration: const BoxDecoration(
+                color: AdminColors.surfaceAlt,
+                border: Border(bottom: thickSide),
+              ),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    boxCell(
+                      const Text('roles', style: hdrStyle),
+                      width: roleW,
+                      alignment: Alignment.bottomLeft,
+                      bottomBorder: false,
+                    ),
+                    boxCell(
+                      const Text('%', style: hdrStyle),
+                      width: pctW,
+                      alignment: Alignment.bottomRight,
+                      bottomBorder: false,
+                    ),
+                    boxCell(
+                      const Text('NAMES', style: hdrStyle),
+                      width: nameW,
+                      alignment: Alignment.bottomLeft,
+                      bottomBorder: false,
+                      rightBorder: staffCols.isNotEmpty,
+                    ),
+                    for (var idx = 0; idx < staffCols.length; idx++)
+                      boxCell(
+                        RotatedBox(
+                          quarterTurns: 3,
+                          child: Text(
+                            staffCols[idx],
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: AdminColors.charcoal,
+                            ),
+                          ),
+                        ),
+                        width: staffW,
+                        alignment: Alignment.bottomCenter,
+                        bottomBorder: false,
+                        rightBorder: idx < staffCols.length - 1,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 8,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            // 11 role rows
+            for (final row in rowData)
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    boxCell(
+                      Text(
+                        row.label,
+                        textAlign: TextAlign.right,
+                        style: cellStyle,
+                      ),
+                      width: roleW,
+                      alignment: Alignment.centerRight,
+                    ),
+                    boxCell(
+                      Text(
+                        '${row.pct == row.pct.roundToDouble() ? row.pct.round() : row.pct.toStringAsFixed(1)}%',
+                        textAlign: TextAlign.right,
+                        style: cellStyle,
+                      ),
+                      width: pctW,
+                      alignment: Alignment.centerRight,
+                    ),
+                    boxCell(
+                      Text(
+                        row.nameCol,
+                        textAlign: splitRoles.contains(row.code)
+                            ? TextAlign.center
+                            : TextAlign.left,
+                        style: cellStyle,
+                      ),
+                      width: nameW,
+                      alignment: splitRoles.contains(row.code)
+                          ? Alignment.center
+                          : Alignment.centerLeft,
+                      rightBorder: staffCols.isNotEmpty,
+                    ),
+                    for (var idx = 0; idx < staffCols.length; idx++)
+                      boxCell(
+                        Text(
+                          row.staffVals[staffCols[idx]] ?? '',
+                          textAlign: TextAlign.right,
+                          style: cellStyle,
+                        ),
+                        width: staffW,
+                        alignment: Alignment.centerRight,
+                        rightBorder: idx < staffCols.length - 1,
+                      ),
+                  ],
+                ),
+              ),
+            // Footer row: total % & per-staff ₹ totals
+            Container(
+              decoration: const BoxDecoration(
+                color: AdminColors.surfaceAlt,
+                border: Border(top: thickSide),
+              ),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    boxCell(
+                      const SizedBox(),
+                      width: roleW,
+                      bottomBorder: false,
+                    ),
+                    boxCell(
+                      Text(
+                        '${totalPct == totalPct.roundToDouble() ? totalPct.round() : totalPct.toStringAsFixed(1)}%',
+                        textAlign: TextAlign.right,
+                        style: hdrStyle,
+                      ),
+                      width: pctW,
+                      alignment: Alignment.centerRight,
+                      bottomBorder: false,
+                    ),
+                    boxCell(
+                      const SizedBox(),
+                      width: nameW,
+                      bottomBorder: false,
+                      rightBorder: staffCols.isNotEmpty,
+                    ),
+                    for (var idx = 0; idx < staffCols.length; idx++)
+                      boxCell(
+                        Text(
+                          _fmtPc(totalByStaff[staffCols[idx]] ?? 0),
+                          textAlign: TextAlign.right,
+                          style: hdrStyle,
+                        ),
+                        width: staffW,
+                        alignment: Alignment.centerRight,
+                        bottomBorder: false,
+                        rightBorder: idx < staffCols.length - 1,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

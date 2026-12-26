@@ -208,9 +208,34 @@ class LeadsRepository {
         }
       }
 
+      final nowIst = DateTime.now().toUtc().add(
+        const Duration(hours: 5, minutes: 30),
+      );
+      final dd = nowIst.day.toString().padLeft(2, '0');
+      final mm = nowIst.month.toString().padLeft(2, '0');
+      final yyyy = nowIst.year.toString().padLeft(4, '0');
+      final datePrefix = '$dd$mm$yyyy-';
+      var maxSeq = 0;
+      try {
+        final todayRows = await c
+            .from('leads')
+            .select('lead_number')
+            .ilike('lead_number', '$datePrefix%');
+        for (final row in (todayRows as List)) {
+          final ln = (row['lead_number'] as String? ?? '').trim();
+          if (ln.startsWith(datePrefix)) {
+            final seq = int.tryParse(ln.substring(datePrefix.length)) ?? 0;
+            if (seq > maxSeq) maxSeq = seq;
+          }
+        }
+      } catch (_) {}
+      final generatedLeadNo =
+          '$datePrefix${(maxSeq + 1).toString().padLeft(2, '0')}';
+
       final inserted = await c
           .from('leads')
           .insert({
+            'lead_number': generatedLeadNo,
             'customer_id': ?custId,
             'customer_name': customerName.trim(),
             'customer_phone': phone,

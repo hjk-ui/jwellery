@@ -23,6 +23,7 @@ import '../items/items_repository.dart';
 import '../leads/leads_screen.dart';
 import '../payments/payments_screen.dart';
 import '../rates/rates_screen.dart';
+import '../teams/teams_screen.dart';
 import '../users/employees_repository.dart';
 import 'bill_complete_incentive_screen.dart';
 import 'bill_line_editor_screen.dart';
@@ -357,12 +358,17 @@ class BillingRepository {
     final billId = billRow['id'] as String;
     final billNo = billRow['bill_number'] as String;
 
-    // Fetch live incentive rules & employees/teams maps
-    final rulesRows = await c
-        .from('incentive_settings')
-        .select()
-        .eq('is_active', true);
-    final rules = (rulesRows as List)
+    // Fetch live incentive rules, employees, and teams in parallel
+    final lookupResults = await Future.wait<dynamic>([
+      c.from('incentive_settings').select().eq('is_active', true),
+      c.from('employees').select('id, full_name'),
+      c.from('teams').select('id, name, leader_id'),
+    ]);
+    final rulesRows = lookupResults[0] as List;
+    final empRows = lookupResults[1] as List;
+    final teamRows = lookupResults[2] as List;
+
+    final rules = rulesRows
         .map(
           (r) => IncentiveRuleInput(
             roleCode: r['role_code'] as String,
@@ -376,21 +382,19 @@ class BillingRepository {
         )
         .toList();
 
-    final empRows = await c.from('employees').select('id, full_name');
     final empNames = {
-      for (final e in (empRows as List))
-        e['id'] as String: e['full_name'] as String,
+      for (final e in empRows) e['id'] as String: e['full_name'] as String,
     };
-    final teamRows = await c.from('teams').select('id, name');
     final teamNames = {
-      for (final t in (teamRows as List))
-        t['id'] as String: t['name'] as String,
+      for (final t in teamRows) t['id'] as String: t['name'] as String,
+    };
+    final teamLeaders = {
+      for (final t in teamRows)
+        if (t['leader_id'] != null) t['id'] as String: t['leader_id'] as String,
     };
 
-    // Insert bill_items, deduct inventory, generate incentive_transactions
-    final allInsertedShares = <Map<String, dynamic>>[];
-    final insertedItems = <Map<String, dynamic>>[];
-    for (final line in lines) {
+    // Batch-insert all bill_items in a single request
+    final itemPayloads = lines.map((line) {
       final isGramItem =
           line.variant.pricingMode == 'weight' ||
           line.unit.toLowerCase() == 'gm' ||
@@ -399,56 +403,76 @@ class BillingRepository {
           ? (line.variant.incentivePerPiece * line.weightGrams) /
                 line.effectiveQty
           : line.variant.incentivePerPiece * line.effectiveQty;
-      final itemRow = await c
-          .from('bill_items')
-          .insert({
-            'bill_id': billId,
-            'category_id': line.variant.categoryId,
-            'item_id': line.variant.itemId,
-            'variant_id': line.variant.id,
-            'category_name': line.variant.categoryName,
-            'item_name': line.variant.itemName,
-            'variant_name': line.variant.variantName,
-            'hsn_code': line.variant.hsnCode,
-            'unit': line.unit.toUpperCase(),
-            'pricing_mode': line.variant.pricingMode,
-            'quantity': line.effectiveQty,
-            'weight_grams': line.weightGrams,
-            'unit_price': line.effectiveRate,
-            'gross_amount': line.totalBeforeLess,
-            'discount_percent': line.less1Percent + line.less2Percent,
-            'discount_amount': line.lessTotal,
-            'value_addition_percent': line.va1Percent + line.va2Percent,
-            'value_addition_amount':
-                (line.va1Amt * line.effectiveQty) + line.va2Amt,
-            'taxable_amount': line.taxableValue,
-            'gst_percent': line.variant.gstPercent,
-            'gst_amount': line.gstAmount,
-            'final_amount': line.lineFinalAmount,
-            'incentive_pool': incentivePool,
-            'salesman_id': line.salesmanId,
-            'helper_id': line.helperId,
-            'assembler_id': line.assemblerId,
-            'team_id': line.teamId,
-          })
-          .select()
-          .single();
-      insertedItems.add(Map<String, dynamic>.from(itemRow));
+      return {
+        'bill_id': billId,
+        'category_id': line.variant.categoryId,
+        'item_id': line.variant.itemId,
+        'variant_id': line.variant.id,
+        'category_name': line.variant.categoryName,
+        'item_name': line.variant.itemName,
+        'variant_name': line.variant.variantName,
+        'hsn_code': line.variant.hsnCode,
+        'unit': line.unit.toUpperCase(),
+        'pricing_mode': line.variant.pricingMode,
+        'quantity': line.effectiveQty,
+        'weight_grams': line.weightGrams,
+        'unit_price': line.effectiveRate,
+        'gross_amount': line.totalBeforeLess,
+        'discount_percent': line.less1Percent + line.less2Percent,
+        'discount_amount': line.lessTotal,
+        'value_addition_percent': line.va1Percent + line.va2Percent,
+        'value_addition_amount':
+            (line.va1Amt * line.effectiveQty) + line.va2Amt,
+        'taxable_amount': line.taxableValue,
+        'gst_percent': line.variant.gstPercent,
+        'gst_amount': line.gstAmount,
+        'final_amount': line.lineFinalAmount,
+        'incentive_pool': incentivePool,
+        'salesman_id': line.salesmanId,
+        'helper_id': line.helperId,
+        'assembler_id': line.assemblerId,
+        'team_id': line.teamId,
+      };
+    }).toList();
 
-      // Deduct stock
+    final insertedItems = List<Map<String, dynamic>>.from(
+      await c.from('bill_items').insert(itemPayloads).select() as List,
+    );
+
+    // Prepare batched inventory, incentive, and payment writes
+    final allInsertedShares = <Map<String, dynamic>>[];
+    final invTxRows = <Map<String, dynamic>>[];
+    final stockFutures = <Future<dynamic>>[];
+
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final itemRow = insertedItems[i];
+      final isGramItem =
+          line.variant.pricingMode == 'weight' ||
+          line.unit.toLowerCase() == 'gm' ||
+          line.unit.toLowerCase() == 'gr';
+      final incentivePool = (isGramItem && line.weightGrams > 0)
+          ? (line.variant.incentivePerPiece * line.weightGrams) /
+                line.effectiveQty
+          : line.variant.incentivePerPiece * line.effectiveQty;
+
       final nextQty = (line.variant.availableQty - line.effectiveQty).clamp(
         0.0,
         9999999.0,
       );
-      await c
-          .from('item_variants')
-          .update({'available_qty': nextQty})
-          .eq('id', line.variant.id);
-      await c.from('inventory').upsert({
-        'variant_id': line.variant.id,
-        'quantity': nextQty,
-      }, onConflict: 'variant_id');
-      await c.from('inventory_transactions').insert({
+      stockFutures.add(
+        c
+            .from('item_variants')
+            .update({'available_qty': nextQty})
+            .eq('id', line.variant.id),
+      );
+      stockFutures.add(
+        c.from('inventory').upsert({
+          'variant_id': line.variant.id,
+          'quantity': nextQty,
+        }, onConflict: 'variant_id'),
+      );
+      invTxRows.add({
         'variant_id': line.variant.id,
         'tx_type': 'sale',
         'quantity_change': -line.effectiveQty,
@@ -458,7 +482,6 @@ class BillingRepository {
         'notes': 'Sold on $billNo',
       });
 
-      // Distribute configurable incentives per bill item
       final assigned = <String, ({String id, String name})>{};
       void addRole(String code, String? id) {
         if (id != null && empNames.containsKey(id)) {
@@ -473,6 +496,13 @@ class BillingRepository {
       addRole('salesman', line.salesmanId);
       addRole('helper', line.helperId);
       addRole('assembler', line.assemblerId);
+      final tId = line.teamId;
+      if (tId != null && teamNames.containsKey(tId)) {
+        final tLeader = teamLeaders[tId];
+        if (tLeader != null && empNames.containsKey(tLeader)) {
+          assigned['team'] = (id: tLeader, name: teamNames[tId]!);
+        }
+      }
 
       final shares = AdminIncentiveCalculator.distributeForBillItem(
         rules: rules,
@@ -485,49 +515,53 @@ class BillingRepository {
       );
 
       if (shares.isNotEmpty) {
-        final shareRows = shares
-            .map(
-              (s) => {
-                'bill_id': billId,
-                'bill_item_id': itemRow['id'],
-                'bill_number': billNo,
-                'employee_id': s.employeeId,
-                'employee_name': s.employeeName,
-                'role_code': s.roleCode,
-                'role_name': s.roleName,
-                'team_id': line.teamId,
-                'team_name': teamNames[line.teamId] ?? '',
-                'item_id': line.variant.itemId,
-                'item_name': line.variant.itemName,
-                'category_id': line.variant.categoryId,
-                'category_name': line.variant.categoryName,
-                'base_amount': s.baseAmount,
-                'percentage_applied': s.percentageApplied,
-                'amount': s.amount,
-                'status': 'pending',
-              },
-            )
-            .toList();
-        allInsertedShares.addAll(shareRows);
-        await c.from('incentive_transactions').insert(shareRows);
+        allInsertedShares.addAll(
+          shares.map(
+            (s) => {
+              'bill_id': billId,
+              'bill_item_id': itemRow['id'],
+              'bill_number': billNo,
+              'employee_id': s.employeeId,
+              'employee_name': s.employeeName,
+              'role_code': s.roleCode,
+              'role_name': s.roleName,
+              'team_id': line.teamId,
+              'team_name': teamNames[line.teamId] ?? '',
+              'item_id': line.variant.itemId,
+              'item_name': line.variant.itemName,
+              'category_id': line.variant.categoryId,
+              'category_name': line.variant.categoryName,
+              'base_amount': s.baseAmount,
+              'percentage_applied': s.percentageApplied,
+              'amount': s.amount,
+              'status': 'pending',
+            },
+          ),
+        );
       }
     }
 
-    // Insert payments
-    for (final p in payments) {
-      if (p.amount <= 0) continue;
-      await c.from('payments').insert({
-        'bill_id': billId,
-        'method': p.method,
-        'amount': p.amount,
-        'reference_no': p.ref,
-      });
-    }
+    final paymentRows = payments
+        .where((p) => p.amount > 0)
+        .map(
+          (p) => {
+            'bill_id': billId,
+            'method': p.method,
+            'amount': p.amount,
+            'reference_no': p.ref,
+          },
+        )
+        .toList();
 
-    // Mark linked lead as Won
-    if (leadId != null) {
-      await c.from('leads').update({'status': 'won'}).eq('id', leadId);
-    }
+    await Future.wait<dynamic>([
+      ...stockFutures,
+      if (invTxRows.isNotEmpty) c.from('inventory_transactions').insert(invTxRows),
+      if (allInsertedShares.isNotEmpty)
+        c.from('incentive_transactions').insert(allInsertedShares),
+      if (paymentRows.isNotEmpty) c.from('payments').insert(paymentRows),
+      if (leadId != null && leadId.isNotEmpty)
+        c.from('leads').update({'status': 'won'}).eq('id', leadId),
+    ]);
 
     return {
       ...billRow,
@@ -1035,7 +1069,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       final gstPct = (it['gst_percent'] as num?)?.toDouble() ?? 3;
       final discPct = (it['discount_percent'] as num?)?.toDouble() ?? 0;
       final vaPct = (it['value_addition_percent'] as num?)?.toDouble() ?? 0;
-      final incPerPiece = (it['incentive_per_piece'] as num?)?.toDouble() ?? 0;
+      final rawIncPerPc = (it['incentive_per_piece'] as num?)?.toDouble();
+      final incPool = (it['incentive_pool'] as num?)?.toDouble() ?? 0;
+      final incPerPiece = rawIncPerPc ?? (qty > 0 ? incPool / qty : incPool);
       final variant = VariantModel(
         id: it['variant_id'] as String? ?? '',
         itemId: it['item_id'] as String? ?? '',
@@ -1745,6 +1781,10 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           )
           .toList();
 
+      final teams = ref.read(teamsListProvider).value ?? const [];
+      final selectedTeamObj = teams
+          .where((t) => t.id == _teamId)
+          .firstOrNull;
       final previewShares = <Map<String, dynamic>>[];
       for (final line in linesToSave) {
         final isGramItem =
@@ -1766,9 +1806,24 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         addRole('receptionist', _recId);
         addRole('consultant', _consId);
         addRole('cashier', resolvedCashierId);
+        addRole('biller', summary?.billerId);
         addRole('salesman', line.salesmanId);
         addRole('helper', line.helperId);
         addRole('assembler', line.assemblerId);
+        final lineTeam = teams
+            .where((t) => t.id == (line.teamId ?? _teamId))
+            .firstOrNull;
+        if (lineTeam != null) {
+          assigned['team'] = (
+            id: lineTeam.leaderId ?? lineTeam.id,
+            name: lineTeam.name,
+          );
+          if (lineTeam.leaderId != null) {
+            addRole('incharge', lineTeam.leaderId);
+          }
+        } else if (selectedLead?.teamLeaderId != null) {
+          addRole('incharge', selectedLead!.teamLeaderId);
+        }
 
         final shares = AdminIncentiveCalculator.distributeForBillItem(
           rules: rules,
@@ -1783,7 +1838,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           previewShares.add({
             'item_name': line.variant.itemName,
             'employee_name': s.employeeName,
+            'role_code': s.roleCode,
             'role_name': s.roleName,
+            'quantity': line.effectiveQty,
             'percentage_applied': s.percentageApplied,
             'amount': s.amount,
           });
@@ -1819,6 +1876,12 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
               'gst_percent': line.variant.gstPercent,
               'gst_amount': line.gstAmount,
               'final_amount': line.lineFinalAmount,
+              'salesman_id': line.salesmanId,
+              'helper_id': line.helperId,
+              'assembler_id': line.assemblerId,
+              'salesman_name': empNames[line.salesmanId ?? ''] ?? '',
+              'helper_name': empNames[line.helperId ?? ''] ?? '',
+              'assembler_name': empNames[line.assemblerId ?? ''] ?? '',
             },
           )
           .toList();
@@ -1827,11 +1890,21 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         0,
         (s, l) => s + l.lessTotal,
       );
+      final rmName = empNames[_rmId ?? ''] ?? (selectedLead?.rmName ?? '');
+      final recName =
+          empNames[_recId ?? ''] ?? (selectedLead?.receptionistName ?? '');
+      final consName =
+          empNames[_consId ?? ''] ?? (selectedLead?.consultantName ?? '');
       final billerName =
+          empNames[summary?.billerId ?? ''] ??
           ref.read(adminAuthProvider).admin?.fullName ??
           empNames[_salesId ?? _rmId ?? ''] ??
           '';
       final cashierName = empNames[resolvedCashierId ?? ''] ?? '';
+      final teamName = selectedTeamObj?.name ?? (selectedLead?.teamName ?? '');
+      final inchargeName =
+          empNames[selectedTeamObj?.leaderId ?? selectedLead?.teamLeaderId ?? ''] ??
+          (selectedLead?.teamLeaderName ?? '');
 
       final previewBill = <String, dynamic>{
         'bill_number':
@@ -1847,8 +1920,13 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         'upi_amount': summary?.upiAmount ?? 0.0,
         'bank_amount': summary?.bankAmount ?? 0.0,
         'card_amount': 0.0,
+        'rm_name': rmName,
+        'receptionist_name': recName,
+        'consultant_name': consName,
         'biller_name': billerName,
         'cashier_name': cashierName,
+        'team_name': teamName,
+        'incharge_name': inchargeName,
         'total_discount': previewDiscount,
         'notes': extraNotes,
         'taxable_amount': previewTaxable,
@@ -1982,6 +2060,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     final variants = ref.watch(variantsListProvider).value ?? [];
     final employees = ref.watch(employeesListProvider).value ?? [];
     final rates = ref.watch(ratesListProvider).value ?? [];
+    ref.watch(incentiveSettingsProvider);
+    ref.watch(teamsListProvider);
 
     // Ensure valid category & item selections for quick picker
     final activeCategoryId = categories.any((c) => c.id == _selectedCategoryId)
@@ -3491,6 +3571,12 @@ class _BillsRegisterTable extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         gridCell(
+                          'S.NO',
+                          flex: 1,
+                          style: hStyle,
+                          align: TextAlign.center,
+                        ),
+                        gridCell(
                           'V NO',
                           flex: 2,
                           style: hStyle,
@@ -3598,6 +3684,12 @@ class _BillsRegisterTable extends StatelessWidget {
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                gridCell(
+                                  '${i + 1}',
+                                  flex: 1,
+                                  style: cellStyle,
+                                  align: TextAlign.center,
+                                ),
                                 gridCell(
                                   rows[i].vNo,
                                   flex: 2,
@@ -4207,6 +4299,12 @@ class _BillsPendingApprovalScreenState
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               gridCell(
+                                'S.NO',
+                                flex: 1,
+                                style: hStyle,
+                                align: TextAlign.center,
+                              ),
+                              gridCell(
                                 'V NO',
                                 flex: 2,
                                 style: hStyle,
@@ -4434,6 +4532,12 @@ class _BillsPendingApprovalScreenState
                                       crossAxisAlignment:
                                           CrossAxisAlignment.stretch,
                                       children: [
+                                        gridCell(
+                                          '${i + 1}',
+                                          flex: 1,
+                                          style: cellStyle,
+                                          align: TextAlign.center,
+                                        ),
                                         gridCell(
                                           vNo.isEmpty ? '-' : vNo,
                                           flex: 2,

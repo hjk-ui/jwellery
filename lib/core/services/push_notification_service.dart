@@ -169,6 +169,9 @@ class PushNotificationService {
             importance: Importance.max,
             priority: Priority.high,
             icon: '@mipmap/ic_launcher',
+            largeIcon: const DrawableResourceAndroidBitmap(
+              '@mipmap/ic_launcher',
+            ),
           ),
           iOS: const DarwinNotificationDetails(),
         ),
@@ -212,6 +215,9 @@ class PushNotificationService {
             importance: Importance.max,
             priority: Priority.high,
             icon: '@mipmap/ic_launcher',
+            largeIcon: const DrawableResourceAndroidBitmap(
+              '@mipmap/ic_launcher',
+            ),
           ),
           iOS: const DarwinNotificationDetails(),
         ),
@@ -253,6 +259,9 @@ class PushNotificationService {
           importance: Importance.max,
           priority: Priority.high,
           icon: '@mipmap/ic_launcher',
+          largeIcon: const DrawableResourceAndroidBitmap(
+            '@mipmap/ic_launcher',
+          ),
         ),
       ),
     );

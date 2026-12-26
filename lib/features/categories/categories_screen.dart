@@ -118,12 +118,28 @@ final categoriesListProvider = FutureProvider<List<CategoryModel>>((ref) {
   return ref.read(categoriesRepositoryProvider).fetchAll();
 });
 
-class CategoriesAdminScreen extends ConsumerWidget {
+class CategoriesAdminScreen extends ConsumerStatefulWidget {
   const CategoriesAdminScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CategoriesAdminScreen> createState() =>
+      _CategoriesAdminScreenState();
+}
+
+class _CategoriesAdminScreenState extends ConsumerState<CategoriesAdminScreen> {
+  final _searchCtrl = TextEditingController();
+  bool? _activeFilter; // null = All, true = Active, false = Inactive
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(categoriesListProvider);
+    final q = _searchCtrl.text.trim().toLowerCase();
 
     return Scaffold(
       drawer: const AdminDrawer(),
@@ -154,48 +170,156 @@ class CategoriesAdminScreen extends ConsumerWidget {
               onAction: () => _showDialog(context, ref),
             );
           }
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(categoriesListProvider),
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
-              itemCount: list.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (_, idx) {
-                final c = list[idx];
-                return Card(
-                  child: ListTile(
-                    title: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            c.name,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        AdminStatusBadge.active(c.isActive),
-                      ],
-                    ),
-                    subtitle: Text(
-                      'HSN: ${c.hsnCode.isEmpty ? "-" : c.hsnCode}  •  GST: ${c.gstPercent}%',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    trailing: IconButton(
-                      tooltip: 'Edit',
-                      icon: const Icon(Icons.edit_outlined),
-                      onPressed: () => confirmEditWithSnackBar(
-                        context,
-                        label: c.name,
-                        onConfirm: () => _showDialog(context, ref, existing: c),
+
+          final filtered = list.where((c) {
+            if (_activeFilter != null && c.isActive != _activeFilter) {
+              return false;
+            }
+            if (q.isNotEmpty) {
+              final matchesName = c.name.toLowerCase().contains(q);
+              final matchesHsn = c.hsnCode.toLowerCase().contains(q);
+              final matchesGst = c.gstPercent.toString().contains(q);
+              if (!matchesName && !matchesHsn && !matchesGst) return false;
+            }
+            return true;
+          }).toList();
+
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _searchCtrl,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Search category by name, HSN or GST...',
+                        isDense: true,
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: _searchCtrl.text.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.clear_rounded),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() {});
+                                },
+                              ),
                       ),
                     ),
-                  ),
-                );
-              },
-            ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        _filterChip('All (${list.length})', null),
+                        const SizedBox(width: 6),
+                        _filterChip(
+                          'Active (${list.where((c) => c.isActive).length})',
+                          true,
+                        ),
+                        const SizedBox(width: 6),
+                        _filterChip(
+                          'Inactive (${list.where((c) => !c.isActive).length})',
+                          false,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: () async => ref.invalidate(categoriesListProvider),
+                  child: filtered.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: const [
+                            SizedBox(height: 60),
+                            Center(
+                              child: Text(
+                                'No categories match your filter.',
+                                style: TextStyle(color: AdminColors.muted),
+                              ),
+                            ),
+                          ],
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 90),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (_, idx) {
+                            final c = filtered[idx];
+                            final sNo = idx + 1;
+                            return Card(
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor: AdminColors.goldSoft,
+                                  child: Text(
+                                    '$sNo',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: AdminColors.goldDark,
+                                    ),
+                                  ),
+                                ),
+                                title: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        c.name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    AdminStatusBadge.active(c.isActive),
+                                  ],
+                                ),
+                                subtitle: Text(
+                                  'HSN: ${c.hsnCode.isEmpty ? "-" : c.hsnCode}  •  GST: ${c.gstPercent}%',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                trailing: IconButton(
+                                  tooltip: 'Edit',
+                                  icon: const Icon(Icons.edit_outlined),
+                                  onPressed: () => confirmEditWithSnackBar(
+                                    context,
+                                    label: c.name,
+                                    onConfirm: () =>
+                                        _showDialog(context, ref, existing: c),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ),
+            ],
           );
         },
       ),
+    );
+  }
+
+  Widget _filterChip(String label, bool? activeVal) {
+    final selected = _activeFilter == activeVal;
+    return ChoiceChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+          color: selected ? AdminColors.goldDark : AdminColors.charcoal,
+        ),
+      ),
+      selected: selected,
+      selectedColor: AdminColors.goldSoft,
+      onSelected: (_) => setState(() => _activeFilter = activeVal),
     );
   }
 

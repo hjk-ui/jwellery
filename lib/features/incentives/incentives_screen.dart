@@ -22,11 +22,19 @@ class IncentivesRepository {
   }
 
   Future<List<Map<String, dynamic>>> fetchTransactions() async {
-    final rows = await SupabaseService.client
-        .from('incentive_transactions')
-        .select()
-        .order('created_at', ascending: false);
-    return List<Map<String, dynamic>>.from(rows as List);
+    try {
+      final rows = await SupabaseService.client
+          .from('incentive_transactions')
+          .select('*, bill_items(quantity, unit)')
+          .order('created_at', ascending: false);
+      return List<Map<String, dynamic>>.from(rows as List);
+    } catch (_) {
+      final rows = await SupabaseService.client
+          .from('incentive_transactions')
+          .select()
+          .order('created_at', ascending: false);
+      return List<Map<String, dynamic>>.from(rows as List);
+    }
   }
 
   Future<void> saveSetting({
@@ -1323,4 +1331,550 @@ class _SheetRowData {
     this.highlightFirst = false,
     this.onTap,
   });
+}
+
+class IncentiveByWorkerScreen extends ConsumerStatefulWidget {
+  final String? breadcrumb;
+  const IncentiveByWorkerScreen({super.key, this.breadcrumb});
+
+  @override
+  ConsumerState<IncentiveByWorkerScreen> createState() =>
+      _IncentiveByWorkerScreenState();
+}
+
+class _IncentiveByWorkerScreenState
+    extends ConsumerState<IncentiveByWorkerScreen> {
+  final _searchCtrl = TextEditingController();
+  DateTime? _filterDate;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  DateTime _txDate(Map<String, dynamic> r) {
+    return DateTime.tryParse(r['created_at'] as String? ?? '')?.toLocal() ??
+        DateTime.now();
+  }
+
+  double _txPieces(Map<String, dynamic> r) {
+    final bi = r['bill_items'];
+    if (bi is Map) {
+      final q = (bi['quantity'] as num?)?.toDouble();
+      if (q != null && q > 0) return q;
+    }
+    return 1;
+  }
+
+  String _fmtPc(double v) => (v - v.roundToDouble()).abs() < 0.01
+      ? v.round().toString()
+      : v.toStringAsFixed(2);
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _filterDate ?? now,
+      firstDate: DateTime(2023),
+      lastDate: DateTime(2032),
+    );
+    if (picked != null) {
+      setState(() => _filterDate = picked);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(incentiveTxListProvider);
+    final pad = Responsive.pagePadding(context);
+
+    return Scaffold(
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        leading: const AdminDrawerMenuButton(),
+        title: Text(widget.breadcrumb ?? 'Staff › Incentive by Worker'),
+        actions: [
+          IconButton(
+            tooltip: _filterDate == null ? 'Filter by date' : 'Change date',
+            icon: Icon(
+              Icons.calendar_today_rounded,
+              color: _filterDate != null ? AdminColors.goldDark : null,
+            ),
+            onPressed: _pickDate,
+          ),
+          if (_filterDate != null)
+            IconButton(
+              tooltip: 'Clear date filter',
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () => setState(() => _filterDate = null),
+            ),
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(incentiveTxListProvider),
+          ),
+          const BackButton(),
+        ],
+      ),
+      body: async.when(
+        loading: () =>
+            const AdminLoadingView(message: 'Loading worker incentives...'),
+        error: (e, _) => AdminErrorView(
+          error: e.toString(),
+          onRetry: () => ref.invalidate(incentiveTxListProvider),
+        ),
+        data: (allRows) {
+          final query = _searchCtrl.text.trim().toLowerCase();
+          final rows = allRows.where((r) {
+            if ((r['status'] as String? ?? '') == 'reversed') return false;
+            if (_filterDate != null) {
+              final d = _txDate(r);
+              if (d.year != _filterDate!.year ||
+                  d.month != _filterDate!.month ||
+                  d.day != _filterDate!.day) {
+                return false;
+              }
+            }
+            if (query.isNotEmpty) {
+              final name = (r['employee_name'] as String? ?? '').toLowerCase();
+              final item = (r['item_name'] as String? ?? '').toLowerCase();
+              final bill = (r['bill_number'] as String? ?? '').toLowerCase();
+              if (!name.contains(query) &&
+                  !item.contains(query) &&
+                  !bill.contains(query)) {
+                return false;
+              }
+            }
+            return true;
+          }).toList();
+
+          // Group by worker (employee_id or employee_name)
+          final byWorker = <String, List<Map<String, dynamic>>>{};
+          for (final r in rows) {
+            final empId = (r['employee_id'] as String? ?? '').trim();
+            final empName = (r['employee_name'] as String? ?? 'Staff').trim();
+            final key = empId.isNotEmpty ? empId : empName.toLowerCase();
+            byWorker.putIfAbsent(key, () => []).add(r);
+          }
+
+          final workerGroups =
+              byWorker.values.map((list) {
+                final name =
+                    (list.first['employee_name'] as String? ?? 'Staff').trim();
+                final roles = <String>{};
+                final seenBillItems = <String, double>{};
+                double fallbackPieces = 0;
+                double totalAmt = 0;
+                double paidAmt = 0;
+                double pendingAmt = 0;
+
+                for (final r in list) {
+                  final role = (r['role_name'] as String? ?? '').trim();
+                  if (role.isNotEmpty) roles.add(role);
+                  final amt = (r['amount'] as num?)?.toDouble() ?? 0;
+                  totalAmt += amt;
+                  if ((r['status'] as String? ?? 'pending') == 'paid') {
+                    paidAmt += amt;
+                  } else {
+                    pendingAmt += amt;
+                  }
+                  final pc = _txPieces(r);
+                  final biId = (r['bill_item_id'] as String? ?? '').trim();
+                  if (biId.isNotEmpty) {
+                    seenBillItems.putIfAbsent(biId, () => pc);
+                  } else {
+                    fallbackPieces += pc;
+                  }
+                }
+                final totalPc =
+                    seenBillItems.values.fold<double>(0, (s, v) => s + v) +
+                    fallbackPieces;
+
+                return (
+                  name: name,
+                  roles: roles,
+                  entries: list,
+                  totalPc: totalPc,
+                  totalAmt: totalAmt,
+                  paidAmt: paidAmt,
+                  pendingAmt: pendingAmt,
+                );
+              }).toList()..sort((a, b) {
+                final cmp = b.totalAmt.compareTo(a.totalAmt);
+                return cmp != 0 ? cmp : a.name.compareTo(b.name);
+              });
+
+          final grandTotalAmt = workerGroups.fold<double>(
+            0,
+            (s, w) => s + w.totalAmt,
+          );
+          final grandTotalPc = workerGroups.fold<double>(
+            0,
+            (s, w) => s + w.totalPc,
+          );
+
+          return RefreshIndicator(
+            color: AdminColors.goldDark,
+            onRefresh: () => ref.refresh(incentiveTxListProvider.future),
+            child: ResponsiveContainer(
+              maxWidth: 960,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.all(pad),
+                children: [
+                  TextField(
+                    controller: _searchCtrl,
+                    decoration: InputDecoration(
+                      hintText: 'Search worker, product, or bill no...',
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      suffixIcon: _searchCtrl.text.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.clear_rounded),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() {});
+                              },
+                            ),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  const SizedBox(height: 10),
+                  // Overall summary strip
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AdminColors.charcoal,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _filterDate == null
+                                    ? 'ALL WORKERS INCENTIVE'
+                                    : 'DATE: ${AppFormat.dateShort(_filterDate!)}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.goldLight,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${workerGroups.length} Workers • ${_fmtPc(grandTotalPc)} pc',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: Colors.white70,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AdminColors.goldDark,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            AppFormat.inrExact(grandTotalAmt),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (workerGroups.isEmpty)
+                    const AdminEmptyView(
+                      icon: Icons.payments_outlined,
+                      title: 'No worker incentives found',
+                      subtitle:
+                          'Completed bills with assigned staff will appear here.',
+                    )
+                  else
+                    for (final w in workerGroups)
+                      Card(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        clipBehavior: Clip.antiAlias,
+                        child: ExpansionTile(
+                          initiallyExpanded: workerGroups.length <= 5,
+                          tilePadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  w.name,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: AdminColors.charcoal,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AdminColors.goldSoft,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${_fmtPc(w.totalPc)} pc',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: AdminColors.goldDark,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AdminColors.successSoft,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  AppFormat.inrExact(w.totalAmt),
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AdminColors.success,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              '${w.roles.join(', ')} • Paid: ${AppFormat.inrExact(w.paidAmt)} • Pending: ${AppFormat.inrExact(w.pendingAmt)}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AdminColors.muted,
+                              ),
+                            ),
+                          ),
+                          children: [
+                            Container(
+                              color: AdminColors.infoSoft.withValues(
+                                alpha: 0.65,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              child: const Row(
+                                children: [
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                      'DATE',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 4,
+                                    child: Text(
+                                      'PRODUCT',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 1,
+                                    child: Text(
+                                      'PC',
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                      'EARNING',
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            for (final e in w.entries)
+                              Container(
+                                decoration: const BoxDecoration(
+                                  border: Border(
+                                    top: BorderSide(color: AdminColors.border),
+                                  ),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        AppFormat.dateShort(_txDate(e)),
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 4,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            (e['item_name'] as String? ?? '-')
+                                                .trim(),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: AdminColors.charcoal,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${e['bill_number'] ?? '-'} • ${e['role_name'] ?? ''}',
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              color: AdminColors.muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 1,
+                                      child: Text(
+                                        _fmtPc(_txPieces(e)),
+                                        textAlign: TextAlign.right,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        AppFormat.inrExact(
+                                          (e['amount'] as num?)?.toDouble() ??
+                                              0,
+                                        ),
+                                        textAlign: TextAlign.right,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.success,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            Container(
+                              color: AdminColors.goldSoft.withValues(
+                                alpha: 0.45,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  const Expanded(
+                                    flex: 6,
+                                    child: Text(
+                                      'TOTAL',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 1,
+                                    child: Text(
+                                      _fmtPc(w.totalPc),
+                                      textAlign: TextAlign.right,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminColors.goldDark,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                      AppFormat.inrExact(w.totalAmt),
+                                      textAlign: TextAlign.right,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }

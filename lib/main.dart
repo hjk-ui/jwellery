@@ -98,11 +98,10 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
                 },
               ),
               Expanded(
-                child: SafeArea(
-                  top: false,
-                  left: false,
-                  right: false,
-                  bottom: true,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.paddingOf(context).bottom,
+                  ),
                   child: child ?? const SizedBox.shrink(),
                 ),
               ),

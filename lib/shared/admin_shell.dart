@@ -442,10 +442,21 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                               targetIdx: 11,
                               permKey: 'incentive',
                             ),
+                            (
+                              label: 'Incentive by Worker',
+                              icon: Icons.payments_outlined,
+                              targetIdx: 11,
+                              permKey: '__admin_only__',
+                            ),
                           ])
-                        if (admin == null ||
-                            admin.isAdmin ||
-                            _canAccessStatic(admin.permissions, sub.permKey))
+                        if (sub.permKey == '__admin_only__'
+                            ? (admin == null || admin.isAdmin)
+                            : (admin == null ||
+                                  admin.isAdmin ||
+                                  _canAccessStatic(
+                                    admin.permissions,
+                                    sub.permKey,
+                                  )))
                           _drawerSubItemStatic(
                             icon: sub.icon,
                             label: sub.label,
@@ -468,6 +479,8 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                                       ),
                                     'Incentive Rules' =>
                                       const IncentiveRulesEditorScreen(),
+                                    'Incentive by Worker' =>
+                                      const IncentiveByWorkerScreen(),
                                     _ => buildScreenForIndex(sub.targetIdx),
                                   },
                                 ),

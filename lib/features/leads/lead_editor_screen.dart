@@ -358,40 +358,18 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               box.size.bottomRight(Offset.zero),
               ancestor: overlay,
             );
-            final picked = await showMenu<({String? value})>(
+            final picked = await showDialog<({String? value})>(
               context: btnCtx,
-              color: AdminColors.surface,
-              surfaceTintColor: Colors.transparent,
-              elevation: 4,
-              constraints: BoxConstraints(
-                minWidth: box.size.width,
-                maxWidth: box.size.width,
-                maxHeight: 260,
+              barrierColor: Colors.transparent,
+              useSafeArea: false,
+              builder: (_) => _SearchableDropdownDialog(
+                topLeft: topLeft,
+                bottomRight: bottomRight,
+                overlaySize: overlay.size,
+                boxWidth: box.size.width,
+                selectedLabel: selectedLabel,
+                options: options,
               ),
-              position: RelativeRect.fromLTRB(
-                topLeft.dx,
-                bottomRight.dy + 2,
-                overlay.size.width - bottomRight.dx,
-                overlay.size.height - bottomRight.dy,
-              ),
-              items: options
-                  .map(
-                    (opt) => PopupMenuItem<({String? value})>(
-                      value: (value: opt.value),
-                      height: 30,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Text(
-                        opt.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AdminColors.charcoal,
-                        ),
-                      ),
-                    ),
-                  )
-                  .toList(),
             );
             if (picked != null) {
               onSelected(picked.value);
@@ -689,105 +667,67 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                             ),
                                           )
                                           .toList();
-                                final rows = <List<String>>[];
-                                for (
-                                  var i = 0;
-                                  i < quickItems.length;
-                                  i += 5
-                                ) {
-                                  rows.add(
-                                    quickItems.sublist(
-                                      i,
-                                      (i + 5 > quickItems.length)
-                                          ? quickItems.length
-                                          : i + 5,
-                                    ),
-                                  );
-                                }
                                 return Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    for (final rowItems in rows)
-                                      Padding(
-                                        padding: const EdgeInsets.only(
-                                          bottom: 4,
-                                        ),
-                                        child: Row(
-                                          children: List.generate(5, (idx) {
-                                            if (idx >= rowItems.length) {
-                                              return const Expanded(
-                                                child: SizedBox(),
-                                              );
-                                            }
-                                            final item = rowItems[idx];
-                                            final picked = selectedReqs
-                                                .contains(item.toLowerCase());
-                                            return Expanded(
-                                              child: Padding(
-                                                padding: EdgeInsets.only(
-                                                  right: idx == 4 ? 0 : 4,
+                                    Wrap(
+                                      spacing: 5,
+                                      runSpacing: 5,
+                                      children: [
+                                        for (final item in quickItems)
+                                          Builder(
+                                            builder: (_) {
+                                              final picked = selectedReqs
+                                                  .contains(item.toLowerCase());
+                                              return InkWell(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                onTap: () => _toggleRequirement(
+                                                  item,
+                                                  clearSearch:
+                                                      lastToken.isNotEmpty &&
+                                                      !picked,
                                                 ),
-                                                child: InkWell(
-                                                  borderRadius:
-                                                      BorderRadius.circular(7),
-                                                  onTap: () =>
-                                                      _toggleRequirement(
-                                                        item,
-                                                        clearSearch:
-                                                            lastToken
-                                                                .isNotEmpty &&
-                                                            !picked,
+                                                child: Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 5,
                                                       ),
-                                                  child: Container(
-                                                    height: 26,
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 4,
+                                                  decoration: BoxDecoration(
+                                                    color: picked
+                                                        ? AdminColors.goldSoft
+                                                        : AdminColors.surface,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          8,
                                                         ),
-                                                    alignment: Alignment.center,
-                                                    decoration: BoxDecoration(
+                                                    border: Border.all(
                                                       color: picked
-                                                          ? AdminColors.goldSoft
-                                                          : AdminColors.surface,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            8,
-                                                          ),
-                                                      border: Border.all(
-                                                        color: picked
-                                                            ? AdminColors
-                                                                  .goldDark
-                                                            : AdminColors
-                                                                  .border,
-                                                        width: picked ? 1.2 : 1,
-                                                      ),
+                                                          ? AdminColors.goldDark
+                                                          : AdminColors.border,
+                                                      width: picked ? 1.2 : 1,
                                                     ),
-                                                    child: Text(
-                                                      item,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      style: TextStyle(
-                                                        fontSize: 10.5,
-                                                        fontWeight: picked
-                                                            ? FontWeight.w700
-                                                            : FontWeight.w600,
-                                                        color: picked
-                                                            ? AdminColors
-                                                                  .goldDark
-                                                            : AdminColors
-                                                                  .charcoal,
-                                                      ),
+                                                  ),
+                                                  child: Text(
+                                                    item,
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight: picked
+                                                          ? FontWeight.w700
+                                                          : FontWeight.w600,
+                                                      color: picked
+                                                          ? AdminColors.goldDark
+                                                          : AdminColors
+                                                                .charcoal,
                                                     ),
                                                   ),
                                                 ),
-                                              ),
-                                            );
-                                          }),
-                                        ),
-                                      ),
+                                              );
+                                            },
+                                          ),
+                                      ],
+                                    ),
                                     if (lastToken.isNotEmpty &&
                                         !isExactExisting)
                                       Padding(
@@ -1475,4 +1415,193 @@ Widget _historyPill(String text, Color fg, Color bg) {
       style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: fg),
     ),
   );
+}
+
+class _SearchableDropdownDialog extends StatefulWidget {
+  final Offset topLeft;
+  final Offset bottomRight;
+  final Size overlaySize;
+  final double boxWidth;
+  final String? selectedLabel;
+  final List<({String? value, String label})> options;
+
+  const _SearchableDropdownDialog({
+    required this.topLeft,
+    required this.bottomRight,
+    required this.overlaySize,
+    required this.boxWidth,
+    required this.selectedLabel,
+    required this.options,
+  });
+
+  @override
+  State<_SearchableDropdownDialog> createState() =>
+      _SearchableDropdownDialogState();
+}
+
+class _SearchableDropdownDialogState extends State<_SearchableDropdownDialog> {
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewInsets = MediaQuery.of(context).viewInsets.bottom;
+    final usableBottom = widget.overlaySize.height - viewInsets - 12;
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.options
+        : widget.options
+              .where((o) => o.label.toLowerCase().contains(q))
+              .toList();
+    const double searchHeaderH = 40;
+    const double rowH = 34;
+    final listH = (filtered.isEmpty ? 1 : filtered.length) * rowH;
+    final desiredH = (searchHeaderH + listH + 4).clamp(80.0, 260.0);
+    final availBelow = usableBottom - (widget.bottomRight.dy + 2);
+    final showBelow =
+        availBelow >= 130 || availBelow >= (widget.topLeft.dy - 16);
+    final maxH = showBelow
+        ? availBelow.clamp(110.0, 260.0)
+        : (widget.topLeft.dy - 16).clamp(110.0, 260.0);
+    final popupH = desiredH.clamp(80.0, maxH);
+    final topPos = showBelow
+        ? (widget.bottomRight.dy + 2).clamp(
+            12.0,
+            (usableBottom - popupH).clamp(12.0, usableBottom),
+          )
+        : (widget.topLeft.dy - popupH - 2).clamp(12.0, usableBottom);
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => Navigator.of(context).pop(),
+          ),
+        ),
+        Positioned(
+          left: widget.topLeft.dx,
+          top: topPos,
+          width: widget.boxWidth,
+          height: popupH,
+          child: Material(
+            color: AdminColors.surface,
+            elevation: 6,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: const BorderSide(color: AdminColors.border),
+            ),
+            child: Column(
+              children: [
+                SizedBox(
+                  height: searchHeaderH,
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (_) => setState(() {}),
+                    style: const TextStyle(fontSize: 12.5),
+                    decoration: InputDecoration(
+                      hintText: 'Search...',
+                      hintStyle: const TextStyle(
+                        fontSize: 12,
+                        color: AdminColors.muted,
+                      ),
+                      isDense: true,
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        size: 16,
+                        color: AdminColors.muted,
+                      ),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 30,
+                        minHeight: 30,
+                      ),
+                      suffixIcon: _searchCtrl.text.isEmpty
+                          ? null
+                          : IconButton(
+                              padding: EdgeInsets.zero,
+                              iconSize: 15,
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: AdminColors.muted,
+                              ),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() {});
+                              },
+                            ),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1, color: AdminColors.border),
+                Expanded(
+                  child: filtered.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'No match',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AdminColors.muted,
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: EdgeInsets.zero,
+                          itemCount: filtered.length,
+                          itemBuilder: (_, idx) {
+                            final opt = filtered[idx];
+                            final isSelected =
+                                opt.label == widget.selectedLabel;
+                            return InkWell(
+                              onTap: () => Navigator.of(
+                                context,
+                              ).pop((value: opt.value)),
+                              child: Container(
+                                height: rowH,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                color: isSelected
+                                    ? AdminColors.goldSoft
+                                    : null,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  opt.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: isSelected
+                                        ? AdminColors.goldDark
+                                        : AdminColors.charcoal,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
