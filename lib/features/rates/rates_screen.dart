@@ -1232,11 +1232,7 @@ class _RatesScreenState extends ConsumerState<RatesScreen> {
               _showAddRateDialog(list);
             },
           ),
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(ratesListProvider),
-          ),
+
           const BackButton(),
         ],
       ),

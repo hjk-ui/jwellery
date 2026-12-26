@@ -213,7 +213,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           _selectedRateCategory = match.category;
           _selectedCommodityName = match.commodity;
         }
-        if (dyn != null && dyn > 0) {
+        if (dyn != null &&
+            dyn > 0 &&
+            (widget.line.customRate == null || _d(_rateCtrl) <= 0)) {
           _rateCtrl.text = _fmtClean(dyn);
           _cascadeFromTop(fromStage: 0);
         }
@@ -318,17 +320,23 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     }
     final afterVa1 = rate + va1Amt;
 
-    // Stage 2: Less 1 (on afterVa1)
-    double less1Amt = _d(_less1AmtCtrl);
-    if (fromStage <= 2) {
+    // Stage 2: Less 1 (on afterVa1; skipped for gram items)
+    double less1Amt = _unit == 'gr' ? 0.0 : _d(_less1AmtCtrl);
+    if (_unit == 'gr') {
+      _less1PctCtrl.text = '0';
+      _less1AmtCtrl.text = '0';
+    } else if (fromStage <= 2) {
       less1Amt = afterVa1 * _d(_less1PctCtrl) / 100;
       _less1AmtCtrl.text = _fmtClean(less1Amt);
     }
     final sub1 = (afterVa1 - less1Amt).clamp(0, double.infinity).toDouble();
 
-    // Stage 3: Less 2 (on sub1)
-    double less2Amt = _d(_less2AmtCtrl);
-    if (fromStage <= 3) {
+    // Stage 3: Less 2 (on sub1; skipped for gram items)
+    double less2Amt = _unit == 'gr' ? 0.0 : _d(_less2AmtCtrl);
+    if (_unit == 'gr') {
+      _less2PctCtrl.text = '0';
+      _less2AmtCtrl.text = '0';
+    } else if (fromStage <= 3) {
       less2Amt = sub1 * _d(_less2PctCtrl) / 100;
       _less2AmtCtrl.text = _fmtClean(less2Amt);
     }
@@ -529,8 +537,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           ? editedVariantName
           : null,
       customRate: c.rate,
-      less1Percent: _d(_less1PctCtrl),
-      less2Percent: _d(_less2PctCtrl),
+      less1Percent: _unit == 'gr' ? 0.0 : _d(_less1PctCtrl),
+      less2Percent: _unit == 'gr' ? 0.0 : _d(_less2PctCtrl),
       va1Percent: _d(_va1PctCtrl),
       quantity: c.qty,
       unit: _unit,
@@ -880,57 +888,59 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   ),
                   const SizedBox(height: 8),
 
-                  // 4. Less 1
-                  Row(
-                    children: [
-                      _compactBox(
-                        _less1AmtCtrl,
-                        width: 112,
-                        onChanged: (_) => _onAmountEdited(
-                          stage: 2,
-                          base: c.rate + c.va1Amt,
-                          pctCtrl: _less1PctCtrl,
-                          amtCtrl: _less1AmtCtrl,
+                  if (_unit != 'gr') ...[
+                    // 4. Less 1
+                    Row(
+                      children: [
+                        _compactBox(
+                          _less1AmtCtrl,
+                          width: 112,
+                          onChanged: (_) => _onAmountEdited(
+                            stage: 2,
+                            base: c.rate + c.va1Amt,
+                            pctCtrl: _less1PctCtrl,
+                            amtCtrl: _less1AmtCtrl,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text('- Less ', style: _rowLabelStyle),
-                      _smallPctBox(
-                        _less1PctCtrl,
-                        onChanged: (_) => _onPercentEdited(2),
-                      ),
-                      const Text(' %', style: _rowLabelStyle),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-
-                  // 5. SUB TOTAL 1
-                  _subTotalLeftLine(_fmtClean(c.sub1), '= SUB TOTAL'),
-                  const SizedBox(height: 8),
-
-                  // 6. Less 2
-                  Row(
-                    children: [
-                      _compactBox(
-                        _less2AmtCtrl,
-                        width: 112,
-                        onChanged: (_) => _onAmountEdited(
-                          stage: 3,
-                          base: c.sub1,
-                          pctCtrl: _less2PctCtrl,
-                          amtCtrl: _less2AmtCtrl,
+                        const SizedBox(width: 8),
+                        const Text('- Less ', style: _rowLabelStyle),
+                        _smallPctBox(
+                          _less1PctCtrl,
+                          onChanged: (_) => _onPercentEdited(2),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text('- Less ', style: _rowLabelStyle),
-                      _smallPctBox(
-                        _less2PctCtrl,
-                        onChanged: (_) => _onPercentEdited(3),
-                      ),
-                      const Text(' %', style: _rowLabelStyle),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
+                        const Text(' %', style: _rowLabelStyle),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+
+                    // 5. SUB TOTAL 1
+                    _subTotalLeftLine(_fmtClean(c.sub1), '= SUB TOTAL'),
+                    const SizedBox(height: 8),
+
+                    // 6. Less 2
+                    Row(
+                      children: [
+                        _compactBox(
+                          _less2AmtCtrl,
+                          width: 112,
+                          onChanged: (_) => _onAmountEdited(
+                            stage: 3,
+                            base: c.sub1,
+                            pctCtrl: _less2PctCtrl,
+                            amtCtrl: _less2AmtCtrl,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text('- Less ', style: _rowLabelStyle),
+                        _smallPctBox(
+                          _less2PctCtrl,
+                          onChanged: (_) => _onPercentEdited(3),
+                        ),
+                        const Text(' %', style: _rowLabelStyle),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                  ],
 
                   // 7. SUB TOTAL 2
                   // _subTotalLeftLine(_fmtClean(c.sub2), '= SUB TOTAL'),
@@ -988,12 +998,12 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                     ),
                     const SizedBox(height: 6),
                     Align(
-                      alignment: Alignment.centerRight,
+                      alignment: Alignment.centerLeft,
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
+                        alignment: Alignment.centerLeft,
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
+                          mainAxisAlignment: MainAxisAlignment.start,
                           children: [
                             Text(
                               '${_fmtClean(c.qtyTotal)} / ',
@@ -1039,15 +1049,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                                 ),
                               ),
                             ),
-                            const Text(' pc = ', style: _rowLabelStyle),
-                            _readOnlyAmtBox(
-                              _fmtClean(
-                                c.qtyTotal /
-                                    ((_d(_pcCountCtrl) <= 0)
-                                        ? 1
-                                        : _d(_pcCountCtrl)),
-                              ),
-                              width: 108,
+                            Text(
+                              ' pc = ${_fmtClean(c.qtyTotal / ((_d(_pcCountCtrl) <= 0) ? 1 : _d(_pcCountCtrl)))}',
+                              style: _rowLabelStyle,
                             ),
                           ],
                         ),

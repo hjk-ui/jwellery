@@ -209,7 +209,7 @@ class AdminTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        insetPadding: const EdgeInsets.fromLTRB(24, 0, 24, 280),
+        insetPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         backgroundColor: AdminColors.charcoal,
         contentTextStyle: const TextStyle(color: Colors.white),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

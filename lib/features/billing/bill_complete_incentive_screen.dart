@@ -85,7 +85,11 @@ class _BillCompleteIncentiveScreenState
     if (items.isNotEmpty) {
       final sum = items.fold<double>(
         0,
-        (s, it) => s + ((it['quantity'] as num?)?.toDouble() ?? 1),
+        (s, it) =>
+            s +
+            ((it['piece_count'] as num?)?.toDouble() ??
+                (it['quantity'] as num?)?.toDouble() ??
+                1),
       );
       if (sum > 0) return sum;
     }
@@ -753,7 +757,10 @@ class _BillCompleteIncentiveScreenState
       'assembler': {},
     };
     for (final it in billItems) {
-      final q = (it['quantity'] as num?)?.toDouble() ?? 1.0;
+      final q =
+          (it['piece_count'] as num?)?.toDouble() ??
+          (it['quantity'] as num?)?.toDouble() ??
+          1.0;
       void addItemStaff(String role, String nameKey) {
         final name = (it[nameKey] as String? ?? '').trim().toUpperCase();
         if (name.isEmpty) return;
@@ -830,7 +837,10 @@ class _BillCompleteIncentiveScreenState
             final emp = (m['employee_name'] as String? ?? '')
                 .trim()
                 .toUpperCase();
-            final qty = (m['quantity'] as num?)?.toDouble() ?? 1.0;
+            final qty =
+                (m['piece_count'] as num?)?.toDouble() ??
+                (m['quantity'] as num?)?.toDouble() ??
+                1.0;
             if (emp.isNotEmpty && staffVals.containsKey(emp)) {
               totalByStaff[emp] = (totalByStaff[emp] ?? 0) + qty;
               qtyByStaff[emp] = (qtyByStaff[emp] ?? 0) + qty;
