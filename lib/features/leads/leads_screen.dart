@@ -336,7 +336,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                       for (final s in [
                         ('won', 'Won'),
                         ('lost', 'Lost'),
-                        ('on_hold', 'On Hold'),
+                        ('open', 'Open'),
                       ])
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
