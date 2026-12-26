@@ -102,7 +102,9 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
                   padding: EdgeInsets.only(
                     bottom: MediaQuery.paddingOf(context).bottom,
                   ),
-                  child: child ?? const SizedBox.shrink(),
+                  child: _KeyboardAutoScrollWrapper(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ],
@@ -112,4 +114,72 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
       home: home,
     );
   }
+}
+
+/// Ensures any focused TextField/TextFormField across the entire app
+/// smoothly scrolls into view above the on-screen keyboard whenever the
+/// keyboard opens or focus moves between fields.
+class _KeyboardAutoScrollWrapper extends StatefulWidget {
+  final Widget child;
+  const _KeyboardAutoScrollWrapper({required this.child});
+
+  @override
+  State<_KeyboardAutoScrollWrapper> createState() =>
+      _KeyboardAutoScrollWrapperState();
+}
+
+class _KeyboardAutoScrollWrapperState extends State<_KeyboardAutoScrollWrapper>
+    with WidgetsBindingObserver {
+  double _lastViewInsetsBottom = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    FocusManager.instance.addListener(_onFocusChanged);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_onFocusChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final bottom = view?.viewInsets.bottom ?? 0;
+    if (bottom > 0 && bottom != _lastViewInsetsBottom) {
+      _scrollFocusedIntoView();
+    }
+    _lastViewInsetsBottom = bottom;
+  }
+
+  void _onFocusChanged() {
+    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final bottom = view?.viewInsets.bottom ?? 0;
+    if (bottom > 0) {
+      _scrollFocusedIntoView();
+    }
+  }
+
+  void _scrollFocusedIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final focusCtx = FocusManager.instance.primaryFocus?.context;
+      if (focusCtx == null || !focusCtx.mounted) return;
+      if (Scrollable.maybeOf(focusCtx) == null) return;
+      try {
+        Scrollable.ensureVisible(
+          focusCtx,
+          alignment: 0.4,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      } catch (_) {}
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

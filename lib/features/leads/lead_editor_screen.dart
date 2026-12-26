@@ -45,7 +45,9 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
   ];
 
   final _formKey = GlobalKey<FormState>();
+  final _reqKey = GlobalKey();
   final _reqFocus = FocusNode();
+  bool _showReqSuggestions = false;
   late final TextEditingController _nameCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _reqCtrl;
@@ -92,10 +94,21 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     _asmId = e?.assemblerId;
     _billerId = e?.billerId;
     _cashierId = e?.cashierId;
+    _reqFocus.addListener(_onReqFocusChanged);
+  }
+
+  void _onReqFocusChanged() {
+    if (!mounted) return;
+    if (_reqFocus.hasFocus && !_showReqSuggestions) {
+      setState(() => _showReqSuggestions = true);
+    } else if (!_reqFocus.hasFocus && _showReqSuggestions) {
+      setState(() => _showReqSuggestions = false);
+    }
   }
 
   @override
   void dispose() {
+    _reqFocus.removeListener(_onReqFocusChanged);
     _reqFocus.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
@@ -104,10 +117,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     super.dispose();
   }
 
-  void _toggleRequirement(
-    String item, {
-    bool clearSearch = false,
-  }) {
+  void _toggleRequirement(String item, {bool clearSearch = false}) {
     final trimmed = item.trim();
     if (trimmed.isEmpty) return;
     setState(() {
@@ -166,6 +176,25 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
           ),
         ),
       );
+      return;
+    }
+    if (_finalRequirementString().isEmpty) {
+      _formKey.currentState!.validate();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select or enter Customer Requirement.'),
+        ),
+      );
+      final reqCtx = _reqKey.currentContext;
+      if (reqCtx != null) {
+        Scrollable.ensureVisible(
+          reqCtx,
+          alignment: 0.2,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+      _reqFocus.requestFocus();
       return;
     }
     if (!_formKey.currentState!.validate()) return;
@@ -548,145 +577,219 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.diamond_outlined,
-                                  size: 16,
-                                  color: AdminColors.goldDark,
-                                ),
-                                const SizedBox(width: 5),
-                                const Text(
-                                  'Customer Requirement',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13.5,
-                                    color: AdminColors.charcoal,
+                    TapRegion(
+                      onTapOutside: (_) {
+                        if (_showReqSuggestions || _reqFocus.hasFocus) {
+                          _reqFocus.unfocus();
+                          setState(() => _showReqSuggestions = false);
+                        }
+                      },
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.diamond_outlined,
+                                    size: 16,
+                                    color: AdminColors.goldDark,
                                   ),
-                                ),
-                                if (_selectedReqs.isNotEmpty) ...[
-                                  const Spacer(),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 2,
+                                  const SizedBox(width: 5),
+                                  const Text(
+                                    'Customer Requirement',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                      color: AdminColors.charcoal,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: AdminColors.goldSoft,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      '${_selectedReqs.length} selected',
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: AdminColors.goldDark,
+                                  ),
+                                  if (_selectedReqs.isNotEmpty) ...[
+                                    const Spacer(),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AdminColors.goldSoft,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '${_selectedReqs.length} selected',
+                                        style: const TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AdminColors.goldDark,
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ],
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            TextFormField(
-                              controller: _reqCtrl,
-                              focusNode: _reqFocus,
-                              textInputAction: TextInputAction.done,
-                              onChanged: (_) => setState(() {}),
-                              onFieldSubmitted: (value) {
-                                if (value.trim().isNotEmpty) {
-                                  _toggleRequirement(value, clearSearch: true);
-                                }
-                              },
-                              decoration: InputDecoration(
-                                labelText: 'Search or Select Requirement *',
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 9,
-                                ),
-                                floatingLabelBehavior: _selectedReqs.isNotEmpty
-                                    ? FloatingLabelBehavior.always
-                                    : FloatingLabelBehavior.auto,
-                                hintText: _selectedReqs.isNotEmpty
-                                    ? _selectedReqs.join(', ')
-                                    : 'Type e.g. Payal, Ring, Earrings...',
-                                hintStyle: _selectedReqs.isNotEmpty
-                                    ? const TextStyle(
-                                        color: AdminColors.charcoal,
-                                        fontWeight: FontWeight.w600,
-                                      )
-                                    : null,
-                                prefixIcon: const Icon(Icons.search_rounded),
-                                suffixIcon:
-                                    (_reqCtrl.text.isNotEmpty ||
-                                        _selectedReqs.isNotEmpty)
-                                    ? IconButton(
-                                        tooltip: _reqCtrl.text.isNotEmpty
-                                            ? 'Clear search'
-                                            : 'Clear all selected',
-                                        icon: const Icon(Icons.clear, size: 18),
-                                        onPressed: () => setState(() {
-                                          if (_reqCtrl.text.isNotEmpty) {
-                                            _reqCtrl.clear();
-                                          } else {
-                                            _selectedReqs.clear();
-                                          }
-                                        }),
-                                      )
-                                    : null,
                               ),
-                              validator: (_) {
-                                if (_selectedReqs.isEmpty &&
-                                    _reqCtrl.text.trim().isEmpty) {
-                                  return 'Requirement is required';
-                                }
-                                return null;
-                              },
-                            ),
-
-                            // Filtered requirement chips container (no popup dropdown)
-                            const SizedBox(height: 6),
-                            Builder(
-                              builder: (_) {
-                                final isExactExisting = suggestions.any(
-                                  (s) => s.toLowerCase() == lastToken,
-                                );
-                                final quickItems = lastToken.isEmpty
-                                    ? suggestions.take(10).toList()
-                                    : suggestions
-                                          .where(
-                                            (s) => s.toLowerCase().contains(
-                                              lastToken,
-                                            ),
-                                          )
-                                          .toList();
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                              const SizedBox(height: 6),
+                              TextFormField(
+                                key: _reqKey,
+                                controller: _reqCtrl,
+                                focusNode: _reqFocus,
+                                textInputAction: TextInputAction.done,
+                                onTap: () {
+                                  if (!_showReqSuggestions) {
+                                    setState(() => _showReqSuggestions = true);
+                                  }
+                                },
+                                onChanged: (_) => setState(() {
+                                  _showReqSuggestions = true;
+                                }),
+                                onFieldSubmitted: (value) {
+                                  if (value.trim().isNotEmpty) {
+                                    _toggleRequirement(
+                                      value,
+                                      clearSearch: true,
+                                    );
+                                  }
+                                },
+                                decoration: InputDecoration(
+                                  labelText: 'Search or Select Requirement *',
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 9,
+                                  ),
+                                  floatingLabelBehavior:
+                                      _selectedReqs.isNotEmpty
+                                      ? FloatingLabelBehavior.always
+                                      : FloatingLabelBehavior.auto,
+                                  hintText: _selectedReqs.isNotEmpty
+                                      ? _selectedReqs.join(', ')
+                                      : 'Type e.g. Payal, Ring, Earrings...',
+                                  hintStyle: _selectedReqs.isNotEmpty
+                                      ? const TextStyle(
+                                          color: AdminColors.charcoal,
+                                          fontWeight: FontWeight.w600,
+                                        )
+                                      : null,
+                                  prefixIcon: const Icon(Icons.search_rounded),
+                                  suffixIcon:
+                                      (_reqCtrl.text.isNotEmpty ||
+                                          _selectedReqs.isNotEmpty)
+                                      ? IconButton(
+                                          tooltip: _reqCtrl.text.isNotEmpty
+                                              ? 'Clear search'
+                                              : 'Clear all selected',
+                                          icon: const Icon(
+                                            Icons.clear,
+                                            size: 18,
+                                          ),
+                                          onPressed: () => setState(() {
+                                            if (_reqCtrl.text.isNotEmpty) {
+                                              _reqCtrl.clear();
+                                            } else {
+                                              _selectedReqs.clear();
+                                            }
+                                          }),
+                                        )
+                                      : null,
+                                ),
+                                validator: (_) {
+                                  if (_selectedReqs.isEmpty &&
+                                      _reqCtrl.text.trim().isEmpty) {
+                                    return 'Requirement is required';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              if (_selectedReqs.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 5,
+                                  runSpacing: 5,
                                   children: [
-                                    Wrap(
-                                      spacing: 5,
-                                      runSpacing: 5,
+                                    for (final sel in _selectedReqs)
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: () => _toggleRequirement(sel),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AdminColors.goldSoft,
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
+                                            border: Border.all(
+                                              color: AdminColors.goldDark,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                sel,
+                                                style: const TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AdminColors.goldDark,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              const Icon(
+                                                Icons.close_rounded,
+                                                size: 13,
+                                                color: AdminColors.goldDark,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+
+                              // Filtered requirement chips container (only shown when field is tapped/focused)
+                              if (_showReqSuggestions) ...[
+                                const SizedBox(height: 6),
+                                Builder(
+                                  builder: (_) {
+                                    final available = suggestions
+                                        .where(
+                                          (s) => !selectedReqs.contains(
+                                            s.toLowerCase(),
+                                          ),
+                                        )
+                                        .toList();
+                                    final isExactExisting = suggestions.any(
+                                      (s) => s.toLowerCase() == lastToken,
+                                    );
+                                    final quickItems = lastToken.isEmpty
+                                        ? available.take(10).toList()
+                                        : available
+                                              .where(
+                                                (s) => s.toLowerCase().contains(
+                                                  lastToken,
+                                                ),
+                                              )
+                                              .toList();
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        for (final item in quickItems)
-                                          Builder(
-                                            builder: (_) {
-                                              final picked = selectedReqs
-                                                  .contains(item.toLowerCase());
-                                              return InkWell(
+                                        Wrap(
+                                          spacing: 5,
+                                          runSpacing: 5,
+                                          children: [
+                                            for (final item in quickItems)
+                                              InkWell(
                                                 borderRadius:
                                                     BorderRadius.circular(8),
                                                 onTap: () => _toggleRequirement(
                                                   item,
                                                   clearSearch:
-                                                      lastToken.isNotEmpty &&
-                                                      !picked,
+                                                      lastToken.isNotEmpty,
                                                 ),
                                                 child: Container(
                                                   padding:
@@ -695,92 +798,90 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                                         vertical: 5,
                                                       ),
                                                   decoration: BoxDecoration(
-                                                    color: picked
-                                                        ? AdminColors.goldSoft
-                                                        : AdminColors.surface,
+                                                    color: AdminColors.surface,
                                                     borderRadius:
                                                         BorderRadius.circular(
                                                           8,
                                                         ),
                                                     border: Border.all(
-                                                      color: picked
-                                                          ? AdminColors.goldDark
-                                                          : AdminColors.border,
-                                                      width: picked ? 1.2 : 1,
+                                                      color: AdminColors.border,
                                                     ),
                                                   ),
                                                   child: Text(
                                                     item,
-                                                    style: TextStyle(
+                                                    style: const TextStyle(
                                                       fontSize: 11.5,
-                                                      fontWeight: picked
-                                                          ? FontWeight.w700
-                                                          : FontWeight.w600,
-                                                      color: picked
-                                                          ? AdminColors.goldDark
-                                                          : AdminColors
-                                                                .charcoal,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color:
+                                                          AdminColors.charcoal,
                                                     ),
                                                   ),
                                                 ),
-                                              );
-                                            },
-                                          ),
-                                      ],
-                                    ),
-                                    if (lastToken.isNotEmpty &&
-                                        !isExactExisting)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 2),
-                                        child: InkWell(
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-                                          onTap: () => _toggleRequirement(
-                                            searchQuery,
-                                            clearSearch: true,
-                                          ),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 6,
+                                              ),
+                                          ],
+                                        ),
+                                        if (lastToken.isNotEmpty &&
+                                            !isExactExisting)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              top: 4,
                                             ),
-                                            decoration: BoxDecoration(
-                                              color: AdminColors.goldSoft,
+                                            child: InkWell(
                                               borderRadius:
                                                   BorderRadius.circular(8),
-                                              border: Border.all(
-                                                color: AdminColors.goldDark,
+                                              onTap: () => _toggleRequirement(
+                                                searchQuery,
+                                                clearSearch: true,
                                               ),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                const Icon(
-                                                  Icons
-                                                      .add_circle_outline_rounded,
-                                                  size: 15,
-                                                  color: AdminColors.goldDark,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                  'Add "$searchQuery"',
-                                                  style: const TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w700,
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 6,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: AdminColors.goldSoft,
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  border: Border.all(
                                                     color: AdminColors.goldDark,
                                                   ),
                                                 ),
-                                              ],
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(
+                                                      Icons
+                                                          .add_circle_outline_rounded,
+                                                      size: 15,
+                                                      color:
+                                                          AdminColors.goldDark,
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    Text(
+                                                      'Add "$searchQuery"',
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: AdminColors
+                                                            .goldDark,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ],
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1335,10 +1436,61 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               ],
 
               const SizedBox(height: 12),
-              if (_isEdit && (showBillBtn || canSave))
+              if (_isEdit) ...[
+                if (canDeleteLead || canSave)
+                  Row(
+                    children: [
+                      if (canDeleteLead)
+                        Expanded(
+                          child: SizedBox(
+                            height: 46,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AdminColors.danger,
+                                side: const BorderSide(
+                                  color: AdminColors.danger,
+                                ),
+                              ),
+                              onPressed: _deleteCurrentLead,
+                              icon: const Icon(Icons.delete_outline_rounded),
+                              label: const Text('Delete'),
+                            ),
+                          ),
+                        ),
+                      if (canDeleteLead && canSave) const SizedBox(width: 8),
+                      if (canSave)
+                        Expanded(
+                          child: SizedBox(
+                            height: 46,
+                            child: FilledButton.icon(
+                              onPressed: _saving ? null : _save,
+                              icon: const Icon(
+                                Icons.check_circle_outline_rounded,
+                              ),
+                              label: Text(
+                                _saving ? 'Saving...' : 'update',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                const SizedBox(height: 8),
                 Row(
                   children: [
-                    if (showBillBtn)
+                    Expanded(
+                      child: SizedBox(
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.exit_to_app_rounded),
+                          label: const Text('Exit'),
+                        ),
+                      ),
+                    ),
+                    if (showBillBtn) ...[
+                      const SizedBox(width: 8),
                       Expanded(
                         child: SizedBox(
                           height: 46,
@@ -1366,26 +1518,10 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                           ),
                         ),
                       ),
-                    if (showBillBtn && canSave) const SizedBox(width: 8),
-                    if (canSave)
-                      Expanded(
-                        child: SizedBox(
-                          height: 46,
-                          child: FilledButton.icon(
-                            onPressed: _saving ? null : _save,
-                            icon: const Icon(
-                              Icons.check_circle_outline_rounded,
-                            ),
-                            label: Text(
-                              _saving ? 'Saving...' : 'Save Lead Changes',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ),
+                    ],
                   ],
-                )
-              else if (!_isEdit && canSave)
+                ),
+              ] else if (!_isEdit && canSave)
                 SizedBox(
                   height: 46,
                   child: FilledButton.icon(
@@ -1566,17 +1702,14 @@ class _SearchableDropdownDialogState extends State<_SearchableDropdownDialog> {
                             final isSelected =
                                 opt.label == widget.selectedLabel;
                             return InkWell(
-                              onTap: () => Navigator.of(
-                                context,
-                              ).pop((value: opt.value)),
+                              onTap: () =>
+                                  Navigator.of(context).pop((value: opt.value)),
                               child: Container(
                                 height: rowH,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                 ),
-                                color: isSelected
-                                    ? AdminColors.goldSoft
-                                    : null,
+                                color: isSelected ? AdminColors.goldSoft : null,
                                 alignment: Alignment.centerLeft,
                                 child: Text(
                                   opt.label,

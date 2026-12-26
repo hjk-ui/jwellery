@@ -70,6 +70,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   String? _assemblerId;
   double? _manualTotalOverride;
   bool _billLevelOff = true;
+  bool _va2PerPiece = false;
+  bool _incentiveByPercent = false;
   bool _syncing = false;
   late String _unit;
   late String _rateSource;
@@ -323,9 +325,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     final qty = _d(_qtyCtrl) <= 0 ? 1.0 : _d(_qtyCtrl);
     final qtyTotal = unitRate * qty;
 
-    // Stage 5: VA 2 (on qtyTotal)
+    // Stage 5: VA 2 (on qtyTotal; when _va2PerPiece is checked, only flat amount is added without %)
     double va2Amt = _d(_va2AmtCtrl);
-    if (fromStage <= 5) {
+    if (fromStage <= 5 && !_va2PerPiece) {
       va2Amt = qtyTotal * _d(_va2PctCtrl) / 100;
       _va2AmtCtrl.text = _fmt2(va2Amt);
     }
@@ -424,6 +426,11 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     required TextEditingController amtCtrl,
   }) {
     if (_syncing) return;
+    if (stage == 5 && _va2PerPiece) {
+      _cascadeFromTop(fromStage: stage + 1);
+      setState(() {});
+      return;
+    }
     _syncing = true;
     final amt = _d(amtCtrl);
     pctCtrl.text = base > 0 ? _fmtClean(amt * 100 / base) : '0';
@@ -488,7 +495,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     final editedVariantName = _variantNameCtrl.text.trim();
     final updated = widget.line.copyWith(
       variant: _selectedVariant,
-      variantNameOverride: widget.isCatalogueMode && editedVariantName.isNotEmpty
+      variantNameOverride:
+          widget.isCatalogueMode && editedVariantName.isNotEmpty
           ? editedVariantName
           : null,
       customRate: c.rate,
@@ -498,11 +506,13 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       quantity: c.qty,
       unit: _unit,
       rateSource: _rateSource,
-      incentivePerPieceOverride: _d(_incentivePerPcCtrl),
+      incentivePerPieceOverride: _effectiveIncentivePool(c),
       weightGrams: (_unit == 'gr' || _unit == 'gm')
           ? c.qty
           : widget.line.weightGrams,
-      va2Percent: _d(_va2PctCtrl),
+      va2Percent: _va2PerPiece
+          ? (c.qtyTotal > 0 ? (c.va2Amt * 100 / c.qtyTotal) : 0.0)
+          : _d(_va2PctCtrl),
       roundOffPercent: _dSigned(_roundPctCtrl),
       roundOffRupees: c.roundAmt,
       billLevelOffPercent: _d(_billOffPctCtrl),
@@ -575,16 +585,17 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 1. CATEGORY (above ITEM)
-                  if (widget.isCatalogueMode &&
-                      widget.availableItems.isNotEmpty)
+                  if (widget.availableItems.isNotEmpty)
                     _catalogueCategoryRow(v)
                   else
-                    _readOnlyLeftRow(v.categoryName.toUpperCase(), '= CATEGORY'),
+                    _readOnlyLeftRow(
+                      v.categoryName.toUpperCase(),
+                      '= CATEGORY',
+                    ),
                   const SizedBox(height: 8),
 
                   // 2. ITEM (below CATEGORY)
-                  if (widget.isCatalogueMode &&
-                      widget.availableItems.isNotEmpty)
+                  if (widget.availableItems.isNotEmpty)
                     _catalogueItemRow(v)
                   else
                     _readOnlyLeftRow(v.itemName.toUpperCase(), '= ITEM'),
@@ -632,6 +643,54 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                         const Text('= VARIANT NAME', style: _rowLabelStyle),
                       ],
                     ),
+                    const SizedBox(height: 8),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 158,
+                          child: TextField(
+                            controller: _noteCtrl,
+                            minLines: 2,
+                            maxLines: 3,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: AdminColors.charcoal,
+                            ),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              filled: true,
+                              fillColor: Colors.white,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              hintText: 'Description',
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: const BorderSide(
+                                  color: AdminColors.border,
+                                  width: 1.2,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: const BorderSide(
+                                  color: _accentGreen,
+                                  width: 1.4,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: Text('= DESCRIPTION', style: _rowLabelStyle),
+                        ),
+                      ],
+                    ),
                   ],
                   if (!widget.isCatalogueMode &&
                       widget.availableVariants.isNotEmpty) ...[
@@ -672,13 +731,13 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                                 decoration: BoxDecoration(
                                   color: AdminColors.surface,
                                   borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(
-                                    color: AdminColors.border,
-                                  ),
+                                  border: Border.all(color: AdminColors.border),
                                 ),
                                 child: DropdownButtonHideUnderline(
                                   child: DropdownButton<String>(
-                                    value: _isDynamicRate ? 'dynamic' : 'static',
+                                    value: _isDynamicRate
+                                        ? 'dynamic'
+                                        : 'static',
                                     isExpanded: true,
                                     isDense: true,
                                     style: const TextStyle(
@@ -973,29 +1032,64 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                     ),
                   const SizedBox(height: 8),
 
-                  // 11. value addition 2 [ % ] % = [ amt ] (right-aligned)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      const Text('+ value addition ', style: _rowLabelStyle),
-                      _smallPctBox(
-                        _va2PctCtrl,
-                        width: 44,
-                        onChanged: (_) => _onPercentEdited(5),
+                  // 11. value addition 2: checkbox (flat pp amount vs %)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: Checkbox(
+                              value: _va2PerPiece,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: VisualDensity.compact,
+                              activeColor: AdminColors.goldDark,
+                              onChanged: (v) {
+                                final next = v ?? false;
+                                final curAmt = _d(_va2AmtCtrl);
+                                setState(() {
+                                  _va2PerPiece = next;
+                                  if (!next) {
+                                    _va2PctCtrl.text = c.qtyTotal > 0
+                                        ? _fmtClean(curAmt * 100 / c.qtyTotal)
+                                        : '0';
+                                  }
+                                });
+                                _cascadeFromTop(fromStage: next ? 6 : 5);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Text('value addition ', style: _rowLabelStyle),
+                          if (!_va2PerPiece) ...[
+                            _smallPctBox(
+                              _va2PctCtrl,
+                              width: 44,
+                              onChanged: (_) => _onPercentEdited(5),
+                            ),
+                            const Text(' % =', style: _rowLabelStyle),
+                          ] else
+                            const Text('pp =', style: _rowLabelStyle),
+                          const SizedBox(width: 8),
+                          _compactBox(
+                            _va2AmtCtrl,
+                            width: 108,
+                            onChanged: (_) => _onAmountEdited(
+                              stage: 5,
+                              base: c.qtyTotal,
+                              pctCtrl: _va2PctCtrl,
+                              amtCtrl: _va2AmtCtrl,
+                            ),
+                          ),
+                        ],
                       ),
-                      const Text(' % =', style: _rowLabelStyle),
-                      const SizedBox(width: 8),
-                      _compactBox(
-                        _va2AmtCtrl,
-                        width: 108,
-                        onChanged: (_) => _onAmountEdited(
-                          stage: 5,
-                          base: c.qtyTotal,
-                          pctCtrl: _va2PctCtrl,
-                          amtCtrl: _va2AmtCtrl,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                   const SizedBox(height: 8),
 
@@ -1323,8 +1417,15 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     );
   }
 
+  double _effectiveIncentivePool(_CartItemCalc c) {
+    final val = _d(_incentivePerPcCtrl);
+    if (!_incentiveByPercent) return val;
+    final perPcTotal = c.qty > 0 ? (c.grandTotal / c.qty) : c.grandTotal;
+    return perPcTotal * val / 100.0;
+  }
+
   void _syncRoleAmountsFromPool() {
-    final pool = _d(_incentivePerPcCtrl);
+    final pool = _effectiveIncentivePool(_compute());
     for (final r in _defaultIncentiveRoles) {
       final pct = _d(_rolePctCtrls[r.code]!);
       _roleAmtCtrls[r.code]!.text = (pool * pct / 100).toStringAsFixed(2);
@@ -1333,7 +1434,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   }
 
   void _onRolePctChanged(String code) {
-    final pool = _d(_incentivePerPcCtrl);
+    final pool = _effectiveIncentivePool(_compute());
     final pct = _d(_rolePctCtrls[code]!);
     _roleAmtCtrls[code]!.text = (pool * pct / 100).toStringAsFixed(2);
     setState(() {});
@@ -1344,7 +1445,15 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     for (final r in _defaultIncentiveRoles) {
       sum += _d(_roleAmtCtrls[r.code]!);
     }
-    _incentivePerPcCtrl.text = _fmtClean(sum);
+    if (_incentiveByPercent) {
+      final c = _compute();
+      final perPcTotal = c.qty > 0 ? (c.grandTotal / c.qty) : c.grandTotal;
+      _incentivePerPcCtrl.text = perPcTotal > 0
+          ? _fmtClean(sum * 100 / perPcTotal)
+          : '0';
+    } else {
+      _incentivePerPcCtrl.text = _fmtClean(sum);
+    }
     setState(() {});
   }
 
@@ -1355,6 +1464,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       totalPct += _d(_rolePctCtrls[r.code]!);
       totalAmt += _d(_roleAmtCtrls[r.code]!);
     }
+    final calcPool = _effectiveIncentivePool(_compute());
 
     return Container(
       decoration: BoxDecoration(
@@ -1369,14 +1479,62 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             child: Row(
               children: [
-                const Expanded(
-                  child: Text(
-                    'incentive per piece',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AdminColors.charcoal,
-                    ),
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: Checkbox(
+                    value: _incentiveByPercent,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    activeColor: AdminColors.goldDark,
+                    onChanged: (v) {
+                      final next = v ?? false;
+                      final c = _compute();
+                      final perPcTotal = c.qty > 0
+                          ? (c.grandTotal / c.qty)
+                          : c.grandTotal;
+                      final curVal = _d(_incentivePerPcCtrl);
+                      setState(() {
+                        _incentiveByPercent = next;
+                        if (next) {
+                          _incentivePerPcCtrl.text = perPcTotal > 0
+                              ? _fmtClean(curVal * 100 / perPcTotal)
+                              : '0';
+                        } else {
+                          _incentivePerPcCtrl.text = _fmtClean(
+                            perPcTotal * curVal / 100,
+                          );
+                        }
+                      });
+                      _syncRoleAmountsFromPool();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _incentiveByPercent
+                            ? 'incentive % wise'
+                            : 'incentive per piece',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                      if (_incentiveByPercent)
+                        Text(
+                          '= ₹${_fmtClean(calcPool)}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AdminColors.goldDark,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 _compactBox(
@@ -1386,9 +1544,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   onChanged: (_) => _syncRoleAmountsFromPool(),
                 ),
                 const SizedBox(width: 4),
-                const Text(
-                  '₹',
-                  style: TextStyle(
+                Text(
+                  _incentiveByPercent ? '%' : '₹',
+                  style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                     color: AdminColors.charcoal,
@@ -1578,7 +1736,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   }
 
   Widget _variantPickerRow() {
-    final list = widget.availableVariants;
+    final itemVars = widget.availableVariants
+        .where((x) => x.itemId == _selectedVariant.itemId)
+        .toList();
+    final list = itemVars.isNotEmpty ? itemVars : widget.availableVariants;
     final currentId = list.any((x) => x.id == _selectedVariant.id)
         ? _selectedVariant.id
         : list.first.id;
@@ -1753,31 +1914,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                       );
                 if (matchingItems.isEmpty) return;
                 final picked = matchingItems.first;
-                setState(() {
-                  _selectedVariant = VariantModel(
-                    id: v.id,
-                    categoryId: picked.categoryId,
-                    categoryName: picked.categoryName,
-                    itemId: picked.id,
-                    itemName: picked.name,
-                    hsnCode: picked.hsnCode.isNotEmpty
-                        ? picked.hsnCode
-                        : v.hsnCode,
-                    variantName: v.variantName,
-                    pricingMode: v.pricingMode,
-                    rate: v.rate,
-                    discountPercent: v.discountPercent,
-                    valueAdditionPercent: v.valueAdditionPercent,
-                    unit: v.unit,
-                    gstPercent: picked.gstPercent > 0
-                        ? picked.gstPercent
-                        : v.gstPercent,
-                    incentivePerPiece: v.incentivePerPiece,
-                    weightGrams: v.weightGrams,
-                    availableQty: v.availableQty,
-                    isActive: v.isActive,
-                  );
-                });
+                _applyPickedItem(picked, v);
               },
             ),
           ),
@@ -1838,31 +1975,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                     .where((it) => it.id == newItemId)
                     .firstOrNull;
                 if (picked == null) return;
-                setState(() {
-                  _selectedVariant = VariantModel(
-                    id: v.id,
-                    categoryId: picked.categoryId,
-                    categoryName: picked.categoryName,
-                    itemId: picked.id,
-                    itemName: picked.name,
-                    hsnCode: picked.hsnCode.isNotEmpty
-                        ? picked.hsnCode
-                        : v.hsnCode,
-                    variantName: v.variantName,
-                    pricingMode: v.pricingMode,
-                    rate: v.rate,
-                    discountPercent: v.discountPercent,
-                    valueAdditionPercent: v.valueAdditionPercent,
-                    unit: v.unit,
-                    gstPercent: picked.gstPercent > 0
-                        ? picked.gstPercent
-                        : v.gstPercent,
-                    incentivePerPiece: v.incentivePerPiece,
-                    weightGrams: v.weightGrams,
-                    availableQty: v.availableQty,
-                    isActive: v.isActive,
-                  );
-                });
+                _applyPickedItem(picked, v);
               },
             ),
           ),
@@ -1871,6 +1984,48 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         const Text('= ITEM', style: _rowLabelStyle),
       ],
     );
+  }
+
+  void _applyPickedItem(ItemModel picked, VariantModel v) {
+    if (!widget.isCatalogueMode && widget.availableVariants.isNotEmpty) {
+      final matchedVar = widget.availableVariants
+          .where((x) => x.itemId == picked.id)
+          .firstOrNull;
+      if (matchedVar != null) {
+        setState(() {
+          _selectedVariant = matchedVar;
+          _rateCtrl.text = _fmtClean(matchedVar.rate);
+          _less1PctCtrl.text = _fmtClean(matchedVar.discountPercent);
+          _va1PctCtrl.text = _fmtClean(matchedVar.valueAdditionPercent);
+          final u = matchedVar.unit.toLowerCase();
+          _unit = (u == 'gr' || u == 'gm') ? 'gr' : 'pc';
+          _manualTotalOverride = null;
+          _cascadeFromTop(fromStage: 1);
+        });
+        return;
+      }
+    }
+    setState(() {
+      _selectedVariant = VariantModel(
+        id: v.id,
+        categoryId: picked.categoryId,
+        categoryName: picked.categoryName,
+        itemId: picked.id,
+        itemName: picked.name,
+        hsnCode: picked.hsnCode.isNotEmpty ? picked.hsnCode : v.hsnCode,
+        variantName: v.variantName,
+        pricingMode: v.pricingMode,
+        rate: v.rate,
+        discountPercent: v.discountPercent,
+        valueAdditionPercent: v.valueAdditionPercent,
+        unit: v.unit,
+        gstPercent: picked.gstPercent > 0 ? picked.gstPercent : v.gstPercent,
+        incentivePerPiece: v.incentivePerPiece,
+        weightGrams: v.weightGrams,
+        availableQty: v.availableQty,
+        isActive: v.isActive,
+      );
+    });
   }
 
   Widget _readOnlyLeftRow(String value, String label) {
