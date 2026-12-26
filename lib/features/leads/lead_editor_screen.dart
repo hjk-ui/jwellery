@@ -14,6 +14,7 @@ import '../billing/billing_admin_screen.dart';
 import '../items/items_repository.dart';
 import '../teams/teams_screen.dart';
 import '../users/employees_repository.dart';
+import 'lead_lost_screen.dart';
 import 'leads_screen.dart';
 
 /// Full-screen Lead view / create / edit page with smart requirement
@@ -229,95 +230,6 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               _isEdit
                   ? '${widget.existing!.leadNumber} updated!'
                   : 'New lead created!',
-            ),
-          ),
-        );
-        Navigator.of(context).pop();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(SupabaseService.readableError(e))),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _onLostPressed() async {
-    final lead = widget.existing;
-    if (lead == null) return;
-    final reasonCtrl = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (dCtx) => AlertDialog(
-        title: const Text('Reason for Lost Lead'),
-        content: Form(
-          key: formKey,
-          child: TextFormField(
-            controller: reasonCtrl,
-            autofocus: true,
-            minLines: 2,
-            maxLines: 4,
-            decoration: const InputDecoration(
-              labelText: 'Why was this lead lost? *',
-              hintText: 'Enter reason for workers & admin approval...',
-            ),
-            validator: (v) =>
-                (v == null || v.trim().isEmpty) ? 'Reason is required' : null,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dCtx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
-            onPressed: () {
-              if (!formKey.currentState!.validate()) return;
-              Navigator.of(dCtx).pop(reasonCtrl.text.trim());
-            },
-            child: const Text('Submit'),
-          ),
-        ],
-      ),
-    );
-    reasonCtrl.dispose();
-    if (reason == null || reason.isEmpty || !mounted) return;
-
-    final admin = ref.read(adminAuthProvider).admin;
-    final requesterName = admin?.fullName ?? 'Staff';
-    final assignedIds = <String>[
-      ?_leaderId,
-      ?_rmId,
-      ?_recId,
-      ?_consId,
-      ?_salesId,
-      ?_helpId,
-      ?_asmId,
-      ?_billerId,
-      ?_cashierId,
-    ];
-
-    setState(() => _saving = true);
-    try {
-      await ref
-          .read(leadsRepositoryProvider)
-          .requestLostApproval(
-            lead: lead,
-            reason: reason,
-            requestedBy: requesterName,
-            assignedEmployeeIds: assignedIds,
-          );
-      ref.invalidate(leadsListProvider);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Lost reason sent to assigned workers & Admin for approval.',
             ),
           ),
         );
@@ -1704,12 +1616,17 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                           foregroundColor: AdminColors.danger,
                           side: const BorderSide(color: AdminColors.danger),
                         ),
-                        onPressed:
-                            (_saving ||
-                                _status == 'lost' ||
-                                widget.existing?.hasPendingLostRequest == true)
+                        onPressed: _saving
                             ? null
-                            : _onLostPressed,
+                            : () {
+                                final lead = widget.existing;
+                                if (lead == null) return;
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => LeadLostScreen(lead: lead),
+                                  ),
+                                );
+                              },
                         icon: const Icon(Icons.cancel_outlined),
                         label: Text(
                           _status == 'lost'

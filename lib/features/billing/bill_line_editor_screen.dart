@@ -712,54 +712,6 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                         const Text('= VARIANT NAME', style: _rowLabelStyle),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: 158,
-                          child: TextField(
-                            controller: _noteCtrl,
-                            minLines: 2,
-                            maxLines: 3,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: AdminColors.charcoal,
-                            ),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              filled: true,
-                              fillColor: Colors.white,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              hintText: 'Description',
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: const BorderSide(
-                                  color: AdminColors.border,
-                                  width: 1.2,
-                                ),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: const BorderSide(
-                                  color: _accentGreen,
-                                  width: 1.4,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Padding(
-                          padding: EdgeInsets.only(top: 10),
-                          child: Text('= DESCRIPTION', style: _rowLabelStyle),
-                        ),
-                      ],
-                    ),
                   ],
                   if (!widget.isCatalogueMode &&
                       widget.availableVariants.isNotEmpty) ...[
@@ -792,7 +744,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                               items: const [
                                 DropdownMenuItem(
                                   value: 'weight',
-                                  child: Text('by weight'),
+                                  child: Text('by wt'),
                                 ),
                                 DropdownMenuItem(
                                   value: 'pc',
@@ -800,7 +752,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                                 ),
                                 DropdownMenuItem(
                                   value: 'discount',
-                                  child: Text('by discount'),
+                                  child: Text('By Discount'),
                                 ),
                               ],
                               onChanged: (val) {
@@ -815,15 +767,15 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        const Text('= CALCULATION', style: _rowLabelStyle),
+                        const Text('= FORMULA', style: _rowLabelStyle),
                       ],
                     )
                   else
                     _readOnlyLeftRow(
                       _calcMode == 'weight'
-                          ? 'by weight'
-                          : (_calcMode == 'discount' ? 'by discount' : 'by pc'),
-                      '= CALCULATION',
+                          ? 'by wt'
+                          : (_calcMode == 'discount' ? 'By Discount' : 'by pc'),
+                      '= FORMULA',
                     ),
                   const SizedBox(height: 10),
 
@@ -1084,67 +1036,6 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${_fmtClean(c.qtyTotal)} / ',
-                              style: _rowLabelStyle,
-                            ),
-                            SizedBox(
-                              width: 44,
-                              height: 28,
-                              child: TextField(
-                                controller: _pcCountCtrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: AdminColors.charcoal,
-                                ),
-                                onChanged: (_) => setState(() {}),
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  filled: true,
-                                  // fillColor: _yellowBox,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 4,
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(5),
-                                    borderSide: const BorderSide(
-                                      color: _yellowBorder,
-                                    ),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(5),
-                                    borderSide: const BorderSide(
-                                      color: AdminColors.charcoal,
-                                      width: 1.4,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            Text(
-                              ' pc = ${_fmtClean(c.qtyTotal / ((_d(_pcCountCtrl) <= 0) ? 1 : _d(_pcCountCtrl)))}',
-                              style: _rowLabelStyle,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   ] else
                     Align(
                       alignment: Alignment.centerRight,
@@ -1255,12 +1146,91 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   ),
                   const SizedBox(height: 8),
 
-                  // 12. SUB TOTAL = (after VA 2)
-                  _summaryRightRow(
-                    'SUB TOTAL =',
-                    _fmt2(c.sub3),
-                    yellowBox: true,
-                  ),
+                  // 12. SUB TOTAL = (after VA 2) or @perPc x pc = sub3 for gram items
+                  if (_unit == 'gr')
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _yellowBox,
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: _yellowBorder),
+                              ),
+                              child: Text(
+                                '@${_fmtClean(c.sub3 / ((_d(_pcCountCtrl) <= 0) ? 1 : _d(_pcCountCtrl)))}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.danger,
+                                ),
+                              ),
+                            ),
+                            const Text('  x  ', style: _rowLabelStyle),
+                            SizedBox(
+                              width: 44,
+                              height: 28,
+                              child: TextField(
+                                controller: _pcCountCtrl,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                                onChanged: (_) => setState(() {}),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: _yellowBox,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 4,
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(5),
+                                    borderSide: const BorderSide(
+                                      color: _yellowBorder,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(5),
+                                    borderSide: const BorderSide(
+                                      color: AdminColors.charcoal,
+                                      width: 1.4,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Text(' pc = ', style: _rowLabelStyle),
+                            _readOnlyAmtBox(
+                              _fmtClean(c.sub3),
+                              width: 108,
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    _summaryRightRow(
+                      'SUB TOTAL =',
+                      _fmt2(c.sub3),
+                      yellowBox: true,
+                    ),
                   const SizedBox(height: 8),
 
                   // 13. Round off [ % ] % = [ -amt ] (Yellow highlight, right-aligned)

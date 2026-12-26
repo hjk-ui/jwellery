@@ -2679,11 +2679,16 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                 );
                               }
 
+                              final isDiscountMode =
+                                  l.less1Percent > 0 || l.less2Percent > 0;
                               final totalWithVa =
                                   l.totalBeforeLess +
                                   (l.va1Amt * l.effectiveQty) +
                                   l.va2Amt;
-                              final netDelta = l.taxableValue - totalWithVa;
+                              final rowGrossTotal = isDiscountMode
+                                  ? l.totalBeforeLess
+                                  : totalWithVa;
+                              final netDelta = l.taxableValue - rowGrossTotal;
                               final deltaText = netDelta >= 0
                                   ? '+${netDelta.toStringAsFixed(0)}'
                                   : '-${netDelta.abs().toStringAsFixed(0)}';
@@ -2823,7 +2828,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                         Expanded(
                                           flex: 15,
                                           child: _fitTableCell(
-                                            (totalWithVa / l.effectivePieces)
+                                            (rowGrossTotal / l.effectivePieces)
                                                 .toStringAsFixed(2),
                                             _tableValStyle,
                                             Alignment.centerLeft,
@@ -2842,7 +2847,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                         Expanded(
                                           flex: 11,
                                           child: _fitTableCell(
-                                            '=${totalWithVa.toStringAsFixed(0)}',
+                                            '=${rowGrossTotal.toStringAsFixed(0)}',
                                             _tableValStyle,
                                             Alignment.centerRight,
                                           ),
