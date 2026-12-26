@@ -46,6 +46,8 @@ class DraftBillLine {
   final double less1Percent;
   final double less2Percent;
   final double va2Percent;
+  final bool va2PerPiece;
+  final double va2FlatAmount;
   final double roundOffPercent;
   final double roundOffRupees;
   final double billLevelOffPercent;
@@ -75,6 +77,8 @@ class DraftBillLine {
     this.less1Percent = 0,
     this.less2Percent = 0,
     this.va2Percent = 0,
+    this.va2PerPiece = false,
+    this.va2FlatAmount = 0,
     this.roundOffPercent = 0,
     this.roundOffRupees = 0,
     this.billLevelOffPercent = 0,
@@ -103,7 +107,8 @@ class DraftBillLine {
   double get effectiveQty => quantity <= 0 ? 1.0 : quantity;
   double get totalBeforeLess => effectiveRate * effectiveQty;
   double get sumAfterQty => itemAt * effectiveQty;
-  double get va2Amt => sumAfterQty * va2Percent / 100;
+  double get va2Amt =>
+      va2PerPiece ? va2FlatAmount : (sumAfterQty * va2Percent / 100);
   double get subBeforeRoundOff => sumAfterQty + va2Amt;
   double get billLevelOffAmt =>
       applyBillLevelOff ? (subBeforeRoundOff * billLevelOffPercent / 100) : 0.0;
@@ -154,6 +159,8 @@ class DraftBillLine {
     double? less1Percent,
     double? less2Percent,
     double? va2Percent,
+    bool? va2PerPiece,
+    double? va2FlatAmount,
     double? roundOffPercent,
     double? roundOffRupees,
     double? billLevelOffPercent,
@@ -187,6 +194,8 @@ class DraftBillLine {
       less1Percent: less1Percent ?? this.less1Percent,
       less2Percent: less2Percent ?? this.less2Percent,
       va2Percent: va2Percent ?? this.va2Percent,
+      va2PerPiece: va2PerPiece ?? this.va2PerPiece,
+      va2FlatAmount: va2FlatAmount ?? this.va2FlatAmount,
       roundOffPercent: roundOffPercent ?? this.roundOffPercent,
       roundOffRupees: roundOffRupees ?? this.roundOffRupees,
       billLevelOffPercent: billLevelOffPercent ?? this.billLevelOffPercent,
@@ -221,6 +230,8 @@ class DraftBillLine {
     'less1_percent': less1Percent,
     'less2_percent': less2Percent,
     'va2_percent': va2Percent,
+    'va2_per_piece': va2PerPiece,
+    'va2_flat_amount': va2FlatAmount,
     'round_off_percent': roundOffPercent,
     'round_off_rupees': roundOffRupees,
     'bill_level_off_percent': billLevelOffPercent,
@@ -252,6 +263,8 @@ class DraftBillLine {
     less1Percent: (j['less1_percent'] as num?)?.toDouble() ?? 0,
     less2Percent: (j['less2_percent'] as num?)?.toDouble() ?? 0,
     va2Percent: (j['va2_percent'] as num?)?.toDouble() ?? 0,
+    va2PerPiece: j['va2_per_piece'] as bool? ?? false,
+    va2FlatAmount: (j['va2_flat_amount'] as num?)?.toDouble() ?? 0,
     roundOffPercent: (j['round_off_percent'] as num?)?.toDouble() ?? 0,
     roundOffRupees: (j['round_off_rupees'] as num?)?.toDouble() ?? 0,
     billLevelOffPercent: (j['bill_level_off_percent'] as num?)?.toDouble() ?? 0,
@@ -1381,6 +1394,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       less2Percent: meta?.less2 ?? 0,
       va1Percent: meta?.va1 ?? v.valueAdditionPercent,
       va2Percent: meta?.va2 ?? 0,
+      va2PerPiece: meta?.va2PerPiece ?? false,
+      va2FlatAmount: meta?.va2FlatAmount ?? 0,
       roundOffPercent: meta?.roundPct ?? 0,
       roundOffRupees: meta?.roundRs ?? 0,
       unit: u,

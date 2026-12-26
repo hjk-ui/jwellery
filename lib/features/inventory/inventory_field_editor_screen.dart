@@ -383,6 +383,8 @@ class _InventoryFieldEditorScreenState
           less2: updated.less2Percent,
           va1: updated.va1Percent,
           va2: updated.va2Percent,
+          va2PerPiece: updated.va2PerPiece,
+          va2FlatAmount: updated.va2FlatAmount,
           roundPct: updated.roundOffPercent,
           roundRs: updated.roundOffRupees,
           description: updated.note,

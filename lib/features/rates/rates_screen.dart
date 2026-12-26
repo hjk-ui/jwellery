@@ -427,6 +427,8 @@ class VariantCalcMeta {
   final double less2;
   final double va1;
   final double va2;
+  final bool va2PerPiece;
+  final double va2FlatAmount;
   final double roundPct;
   final double roundRs;
   final String description;
@@ -438,6 +440,8 @@ class VariantCalcMeta {
     this.less2 = 0,
     this.va1 = 0,
     this.va2 = 0,
+    this.va2PerPiece = false,
+    this.va2FlatAmount = 0,
     this.roundPct = 0,
     this.roundRs = 0,
     this.description = '',
@@ -450,6 +454,8 @@ class VariantCalcMeta {
     'less2': less2,
     'va1': va1,
     'va2': va2,
+    if (va2PerPiece) 'va2_per_piece': va2PerPiece,
+    if (va2FlatAmount > 0) 'va2_flat_amount': va2FlatAmount,
     'round_pct': roundPct,
     'round_rs': roundRs,
     if (description.isNotEmpty) 'description': description,
@@ -462,6 +468,8 @@ class VariantCalcMeta {
     less2: (j['less2'] as num?)?.toDouble() ?? 0,
     va1: (j['va1'] as num?)?.toDouble() ?? 0,
     va2: (j['va2'] as num?)?.toDouble() ?? 0,
+    va2PerPiece: j['va2_per_piece'] as bool? ?? false,
+    va2FlatAmount: (j['va2_flat_amount'] as num?)?.toDouble() ?? 0,
     roundPct: (j['round_pct'] as num?)?.toDouble() ?? 0,
     roundRs: (j['round_rs'] as num?)?.toDouble() ?? 0,
     description: (j['description'] as String? ?? '').trim(),

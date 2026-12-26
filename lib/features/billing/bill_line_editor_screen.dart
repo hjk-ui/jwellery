@@ -114,7 +114,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       text: _fmtClean(l.quantity <= 0 ? 1.0 : l.quantity),
     );
     _va2PctCtrl = TextEditingController(text: _fmtClean(l.va2Percent));
-    _va2AmtCtrl = TextEditingController();
+    _va2PerPiece = l.va2PerPiece;
+    _va2AmtCtrl = TextEditingController(
+      text: l.va2PerPiece ? _fmt2(l.va2FlatAmount) : '',
+    );
     _roundPctCtrl = TextEditingController(text: _fmtClean(l.roundOffPercent));
     _roundAmtCtrl = TextEditingController();
     _billOffPctCtrl = TextEditingController(
@@ -159,7 +162,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       _roleAmtCtrls[r.code] = TextEditingController(text: _fmtClean(amt));
     }
 
-    _cascadeFromTop(preserveOverride: _manualTotalOverride != null);
+    _cascadeFromTop(
+      fromStage: 1,
+      preserveOverride: _manualTotalOverride != null,
+    );
     _loadDailyRates();
   }
 
@@ -181,6 +187,14 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         if (storedMeta.incentiveByPercent) {
           _incentiveByPercent = true;
           _incentivePerPcCtrl.text = _fmtClean(storedMeta.incentivePercent);
+        }
+        if (storedMeta.va2PerPiece) {
+          _va2PerPiece = true;
+          _va2AmtCtrl.text = _fmt2(storedMeta.va2FlatAmount);
+          _cascadeFromTop(
+            fromStage: 1,
+            preserveOverride: _manualTotalOverride != null,
+          );
         }
       });
       _syncRoleAmountsFromPool();
@@ -555,6 +569,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       va2Percent: _va2PerPiece
           ? (c.qtyTotal > 0 ? (c.va2Amt * 100 / c.qtyTotal) : 0.0)
           : _d(_va2PctCtrl),
+      va2PerPiece: _va2PerPiece,
+      va2FlatAmount: _va2PerPiece ? c.va2Amt : 0.0,
       roundOffPercent: _dSigned(_roundPctCtrl),
       roundOffRupees: c.roundAmt,
       billLevelOffPercent: _d(_billOffPctCtrl),
