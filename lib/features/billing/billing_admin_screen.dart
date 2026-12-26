@@ -52,6 +52,9 @@ class DraftBillLine {
   final String unit;
   final String? rateSource;
   final double? incentivePerPieceOverride;
+  final bool incentiveByPercent;
+  final double incentivePercent;
+  final double pieceCount;
   final bool applyBillLevelOff;
   final double? manualTotalOverride;
   final String? variantNameOverride;
@@ -78,6 +81,9 @@ class DraftBillLine {
     this.unit = 'pc',
     this.rateSource,
     this.incentivePerPieceOverride,
+    this.incentiveByPercent = false,
+    this.incentivePercent = 0,
+    this.pieceCount = 1,
     this.applyBillLevelOff = true,
     this.manualTotalOverride,
     this.variantNameOverride,
@@ -133,6 +139,9 @@ class DraftBillLine {
     String? unit,
     String? rateSource,
     double? incentivePerPieceOverride,
+    bool? incentiveByPercent,
+    double? incentivePercent,
+    double? pieceCount,
     bool? applyBillLevelOff,
     double? manualTotalOverride,
     String? variantNameOverride,
@@ -164,6 +173,9 @@ class DraftBillLine {
       rateSource: rateSource ?? this.rateSource,
       incentivePerPieceOverride:
           incentivePerPieceOverride ?? this.incentivePerPieceOverride,
+      incentiveByPercent: incentiveByPercent ?? this.incentiveByPercent,
+      incentivePercent: incentivePercent ?? this.incentivePercent,
+      pieceCount: pieceCount ?? this.pieceCount,
       applyBillLevelOff: applyBillLevelOff ?? this.applyBillLevelOff,
       manualTotalOverride: clearManualTotal
           ? null
@@ -194,6 +206,7 @@ class DraftBillLine {
     'unit': unit,
     'rate_source': rateSource,
     'incentive_per_piece_override': incentivePerPieceOverride,
+    'piece_count': pieceCount,
     'apply_bill_level_off': applyBillLevelOff,
     'manual_total_override': manualTotalOverride,
     'variant_name_override': variantNameOverride,
@@ -225,6 +238,7 @@ class DraftBillLine {
     rateSource: j['rate_source'] as String?,
     incentivePerPieceOverride: (j['incentive_per_piece_override'] as num?)
         ?.toDouble(),
+    pieceCount: (j['piece_count'] as num?)?.toDouble() ?? 1,
     applyBillLevelOff: j['apply_bill_level_off'] as bool? ?? true,
     manualTotalOverride: (j['manual_total_override'] as num?)?.toDouble(),
     variantNameOverride: j['variant_name_override'] as String?,
@@ -399,10 +413,15 @@ class BillingRepository {
           line.variant.pricingMode == 'weight' ||
           line.unit.toLowerCase() == 'gm' ||
           line.unit.toLowerCase() == 'gr';
-      final incentivePool = (isGramItem && line.weightGrams > 0)
-          ? (line.variant.incentivePerPiece * line.weightGrams) /
-                line.effectiveQty
-          : line.variant.incentivePerPiece * line.effectiveQty;
+      final calcMeta = VariantCalcMetaStore.get(line.variant.id);
+      final incentivePool =
+          (calcMeta?.incentiveByPercent == true &&
+              calcMeta!.incentivePercent > 0)
+          ? line.lineFinalAmount * (calcMeta.incentivePercent / 100.0)
+          : ((isGramItem && line.weightGrams > 0)
+                ? (line.variant.incentivePerPiece * line.weightGrams) /
+                      line.effectiveQty
+                : line.variant.incentivePerPiece * line.effectiveQty);
       return {
         'bill_id': billId,
         'category_id': line.variant.categoryId,
@@ -451,10 +470,15 @@ class BillingRepository {
           line.variant.pricingMode == 'weight' ||
           line.unit.toLowerCase() == 'gm' ||
           line.unit.toLowerCase() == 'gr';
-      final incentivePool = (isGramItem && line.weightGrams > 0)
-          ? (line.variant.incentivePerPiece * line.weightGrams) /
-                line.effectiveQty
-          : line.variant.incentivePerPiece * line.effectiveQty;
+      final calcMeta = VariantCalcMetaStore.get(line.variant.id);
+      final incentivePool =
+          (calcMeta?.incentiveByPercent == true &&
+              calcMeta!.incentivePercent > 0)
+          ? line.lineFinalAmount * (calcMeta.incentivePercent / 100.0)
+          : ((isGramItem && line.weightGrams > 0)
+                ? (line.variant.incentivePerPiece * line.weightGrams) /
+                      line.effectiveQty
+                : line.variant.incentivePerPiece * line.effectiveQty);
 
       final nextQty = (line.variant.availableQty - line.effectiveQty).clamp(
         0.0,
@@ -771,9 +795,7 @@ class BillingAdminScreen extends ConsumerWidget {
           appBar: AppBar(
             leading: const AdminDrawerMenuButton(),
             title: Text(
-              existingBill != null
-                  ? 'Update Bill • ${existingBill!['bill_number'] ?? ''}'
-                  : 'Quick Bill',
+              existingBill != null ? 'Draft Bill' : 'Quick Bill',
             ),
             actions: const [BackButton()],
           ),
@@ -1795,10 +1817,15 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             line.variant.pricingMode == 'weight' ||
             line.unit.toLowerCase() == 'gm' ||
             line.unit.toLowerCase() == 'gr';
-        final incentivePool = (isGramItem && line.weightGrams > 0)
-            ? (line.variant.incentivePerPiece * line.weightGrams) /
-                  line.effectiveQty
-            : line.variant.incentivePerPiece * line.effectiveQty;
+        final calcMeta = VariantCalcMetaStore.get(line.variant.id);
+        final incentivePool =
+            (calcMeta?.incentiveByPercent == true &&
+                calcMeta!.incentivePercent > 0)
+            ? line.lineFinalAmount * (calcMeta.incentivePercent / 100.0)
+            : ((isGramItem && line.weightGrams > 0)
+                  ? (line.variant.incentivePerPiece * line.weightGrams) /
+                        line.effectiveQty
+                  : line.variant.incentivePerPiece * line.effectiveQty);
         final assigned = <String, ({String id, String name})>{};
         void addRole(String code, String? id) {
           if (id != null && empNames.containsKey(id)) {
@@ -2713,57 +2740,26 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                           borderRadius: BorderRadius.circular(
                                             6,
                                           ),
-                                          onTap: () async {
+                                          onTap: () {
                                             final itemName = l.variant.itemName;
-                                            final ok = await showDialog<bool>(
-                                              context: context,
-                                              builder: (dCtx) => AlertDialog(
-                                                title: const Text(
-                                                  'Remove Item?',
-                                                ),
-                                                content: Text(
-                                                  'Are you sure you want to remove "$itemName" from this bill?',
-                                                ),
-                                                actions: [
-                                                  TextButton(
-                                                    onPressed: () =>
-                                                        Navigator.of(
-                                                          dCtx,
-                                                        ).pop(false),
-                                                    child: const Text('Cancel'),
-                                                  ),
-                                                  FilledButton(
-                                                    style:
-                                                        FilledButton.styleFrom(
-                                                          backgroundColor:
-                                                              AdminColors
-                                                                  .danger,
-                                                        ),
-                                                    onPressed: () =>
-                                                        Navigator.of(
-                                                          dCtx,
-                                                        ).pop(true),
-                                                    child: const Text('Delete'),
-                                                  ),
-                                                ],
-                                              ),
-                                            );
-                                            if (ok != true ||
-                                                !context.mounted) {
-                                              return;
-                                            }
-                                            setState(
-                                              () => _lines.removeAt(idx),
-                                            );
-                                            _saveDraft();
-                                            ScaffoldMessenger.of(
+                                            confirmDeleteWithSnackBar(
                                               context,
-                                            ).showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  '$itemName deleted',
-                                                ),
-                                              ),
+                                              label: itemName,
+                                              onConfirm: () {
+                                                setState(
+                                                  () => _lines.removeAt(idx),
+                                                );
+                                                _saveDraft();
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      '$itemName deleted',
+                                                    ),
+                                                  ),
+                                                );
+                                              },
                                             );
                                           },
                                           child: const Padding(
@@ -2872,11 +2868,22 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                         l.va2Percent > 0 ||
                                         l.roundOffRupees.abs() > 0.005 ||
                                         (l.applyBillLevelOff &&
-                                            l.billLevelOffPercent > 0)) ...[
+                                            l.billLevelOffPercent > 0) ||
+                                        ((l.unit.toLowerCase() == 'gr' ||
+                                                l.unit.toLowerCase() == 'gm') &&
+                                            l.pieceCount > 0)) ...[
                                       const SizedBox(height: 2),
                                       Builder(
                                         builder: (_) {
                                           final parts = <String>[];
+                                          final isGr =
+                                              l.unit.toLowerCase() == 'gr' ||
+                                              l.unit.toLowerCase() == 'gm';
+                                          if (isGr && l.pieceCount > 0) {
+                                            parts.add(
+                                              '(${_fmtNum(l.pieceCount)} pc = ₹${_fmtNum(l.totalBeforeLess / l.pieceCount)}/pc)',
+                                            );
+                                          }
                                           if (l.less1Percent > 0 ||
                                               l.less2Percent > 0) {
                                             final lb = StringBuffer('(');

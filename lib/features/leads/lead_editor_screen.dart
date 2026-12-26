@@ -245,39 +245,82 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     }
   }
 
-  Future<void> _deleteCurrentLead() async {
+  Future<void> _onLostPressed() async {
     final lead = widget.existing;
     if (lead == null) return;
-    final ok = await showDialog<bool>(
+    final reasonCtrl = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    final reason = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Lead'),
-        content: Text(
-          'Delete ${lead.leadNumber}'
-          '${lead.customerName.trim().isNotEmpty ? " (${lead.customerName})" : ""}? '
-          'This action cannot be undone.',
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Reason for Lost Lead'),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            controller: reasonCtrl,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              labelText: 'Why was this lead lost? *',
+              hintText: 'Enter reason for workers & admin approval...',
+            ),
+            validator: (v) =>
+                (v == null || v.trim().isEmpty) ? 'Reason is required' : null,
+          ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => Navigator.of(dCtx).pop(),
             child: const Text('Cancel'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
+            onPressed: () {
+              if (!formKey.currentState!.validate()) return;
+              Navigator.of(dCtx).pop(reasonCtrl.text.trim());
+            },
+            child: const Text('Submit'),
           ),
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    reasonCtrl.dispose();
+    if (reason == null || reason.isEmpty || !mounted) return;
+
+    final admin = ref.read(adminAuthProvider).admin;
+    final requesterName = admin?.fullName ?? 'Staff';
+    final assignedIds = <String>[
+      ?_leaderId,
+      ?_rmId,
+      ?_recId,
+      ?_consId,
+      ?_salesId,
+      ?_helpId,
+      ?_asmId,
+      ?_billerId,
+      ?_cashierId,
+    ];
+
+    setState(() => _saving = true);
     try {
-      await ref.read(leadsRepositoryProvider).deleteLead(lead.id);
+      await ref
+          .read(leadsRepositoryProvider)
+          .requestLostApproval(
+            lead: lead,
+            reason: reason,
+            requestedBy: requesterName,
+            assignedEmployeeIds: assignedIds,
+          );
       ref.invalidate(leadsListProvider);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('${lead.leadNumber} deleted')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Lost reason sent to assigned workers & Admin for approval.',
+            ),
+          ),
+        );
         Navigator.of(context).pop();
       }
     } catch (e) {
@@ -286,7 +329,75 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
           SnackBar(content: Text(SupabaseService.readableError(e))),
         );
       }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _resolveLost(bool approve) async {
+    final lead = widget.existing;
+    if (lead == null) return;
+    final admin = ref.read(adminAuthProvider).admin;
+    setState(() => _saving = true);
+    try {
+      await ref
+          .read(leadsRepositoryProvider)
+          .resolveLostApproval(
+            lead: lead,
+            approve: approve,
+            resolvedBy: admin?.fullName ?? 'Admin',
+          );
+      ref.invalidate(leadsListProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              approve
+                  ? '${lead.leadNumber} marked as Lost (Approved).'
+                  : '${lead.leadNumber} Lost request rejected.',
+            ),
+          ),
+        );
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(SupabaseService.readableError(e))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _deleteCurrentLead() async {
+    final lead = widget.existing;
+    if (lead == null) return;
+    final label =
+        '${lead.leadNumber}${lead.customerName.trim().isNotEmpty ? " (${lead.customerName})" : ""}';
+    confirmDeleteWithSnackBar(
+      context,
+      label: label,
+      onConfirm: () async {
+        try {
+          await ref.read(leadsRepositoryProvider).deleteLead(lead.id);
+          ref.invalidate(leadsListProvider);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${lead.leadNumber} deleted')),
+            );
+            Navigator.of(context).pop();
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(SupabaseService.readableError(e))),
+            );
+          }
+        }
+      },
+    );
   }
 
   @override
@@ -1521,6 +1632,95 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     ],
                   ],
                 ),
+                if (canSave) ...[
+                  const SizedBox(height: 8),
+                  if (widget.existing?.hasPendingLostRequest == true &&
+                      (admin?.isAdmin ?? false))
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AdminColors.dangerSoft,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AdminColors.danger),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Lost Approval Requested${(widget.existing?.pendingLostBy ?? '').isNotEmpty ? ' by ${widget.existing!.pendingLostBy}' : ''}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: AdminColors.danger,
+                            ),
+                          ),
+                          if ((widget.existing?.pendingLostReason ?? '')
+                              .isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                'Reason: ${widget.existing!.pendingLostReason}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: _saving
+                                      ? null
+                                      : () => _resolveLost(false),
+                                  child: const Text('Reject'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AdminColors.danger,
+                                  ),
+                                  onPressed: _saving
+                                      ? null
+                                      : () => _resolveLost(true),
+                                  child: const Text('Approve Lost'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AdminColors.danger,
+                          side: const BorderSide(color: AdminColors.danger),
+                        ),
+                        onPressed:
+                            (_saving ||
+                                _status == 'lost' ||
+                                widget.existing?.hasPendingLostRequest == true)
+                            ? null
+                            : _onLostPressed,
+                        icon: const Icon(Icons.cancel_outlined),
+                        label: Text(
+                          _status == 'lost'
+                              ? 'Marked as Lost'
+                              : (widget.existing?.hasPendingLostRequest == true
+                                    ? 'Lost Pending Admin Approval'
+                                    : 'Lost'),
+                        ),
+                      ),
+                    ),
+                ],
               ] else if (!_isEdit && canSave)
                 SizedBox(
                   height: 46,

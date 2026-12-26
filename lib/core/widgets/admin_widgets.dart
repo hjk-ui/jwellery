@@ -689,3 +689,48 @@ void confirmEditWithSnackBar(
     ),
   );
 }
+
+void confirmDeleteWithSnackBar(
+  BuildContext context, {
+  required String label,
+  required VoidCallback onConfirm,
+}) {
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(
+    SnackBar(
+      duration: const Duration(seconds: 5),
+      content: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Delete "$label"?',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          TextButton(
+            onPressed: () => messenger.hideCurrentSnackBar(),
+            child: const Text(
+              'No',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          TextButton(
+            onPressed: () {
+              messenger.hideCurrentSnackBar();
+              onConfirm();
+            },
+            child: const Text(
+              'Yes',
+              style: TextStyle(
+                color: Color(0xFFFF8A80),
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

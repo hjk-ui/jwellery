@@ -429,6 +429,9 @@ class VariantCalcMeta {
   final double va2;
   final double roundPct;
   final double roundRs;
+  final String description;
+  final bool incentiveByPercent;
+  final double incentivePercent;
 
   const VariantCalcMeta({
     this.less1 = 0,
@@ -437,6 +440,9 @@ class VariantCalcMeta {
     this.va2 = 0,
     this.roundPct = 0,
     this.roundRs = 0,
+    this.description = '',
+    this.incentiveByPercent = false,
+    this.incentivePercent = 0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -446,6 +452,9 @@ class VariantCalcMeta {
     'va2': va2,
     'round_pct': roundPct,
     'round_rs': roundRs,
+    if (description.isNotEmpty) 'description': description,
+    if (incentiveByPercent) 'incentive_by_percent': incentiveByPercent,
+    if (incentivePercent > 0) 'incentive_percent': incentivePercent,
   };
 
   factory VariantCalcMeta.fromJson(Map<String, dynamic> j) => VariantCalcMeta(
@@ -455,6 +464,9 @@ class VariantCalcMeta {
     va2: (j['va2'] as num?)?.toDouble() ?? 0,
     roundPct: (j['round_pct'] as num?)?.toDouble() ?? 0,
     roundRs: (j['round_rs'] as num?)?.toDouble() ?? 0,
+    description: (j['description'] as String? ?? '').trim(),
+    incentiveByPercent: j['incentive_by_percent'] as bool? ?? false,
+    incentivePercent: (j['incentive_percent'] as num?)?.toDouble() ?? 0,
   );
 }
 
@@ -1563,8 +1575,9 @@ class _RatesScreenState extends ConsumerState<RatesScreen> {
                                           details.data.startsWith('cat:') &&
                                           details.data != 'cat:${entry.key}',
                                       onAcceptWithDetails: (details) {
-                                        final dragged = details.data
-                                            .substring('cat:'.length);
+                                        final dragged = details.data.substring(
+                                          'cat:'.length,
+                                        );
                                         _reorderCategory(
                                           dragged,
                                           entry.key,
@@ -1693,12 +1706,13 @@ class _RatesScreenState extends ConsumerState<RatesScreen> {
                                             child: Container(
                                               height: itemRowH,
                                               alignment: Alignment.centerLeft,
-                                              padding: const EdgeInsets.fromLTRB(
-                                                4,
-                                                4,
-                                                6,
-                                                4,
-                                              ),
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                    4,
+                                                    4,
+                                                    6,
+                                                    4,
+                                                  ),
                                               decoration: BoxDecoration(
                                                 color: candidate.isNotEmpty
                                                     ? AdminColors.goldSoft

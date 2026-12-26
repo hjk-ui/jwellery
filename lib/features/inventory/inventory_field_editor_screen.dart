@@ -274,9 +274,7 @@ class _InventoryFieldEditorScreenState
     final sortedItems = [...items]
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     final item = sortedItems.first;
-    final cat = categories
-        .where((c) => c.id == item.categoryId)
-        .firstOrNull;
+    final cat = categories.where((c) => c.id == item.categoryId).firstOrNull;
     final v = VariantModel(
       id: '',
       categoryId: item.categoryId,
@@ -372,7 +370,8 @@ class _InventoryFieldEditorScreenState
             unit: updated.unit.toUpperCase(),
             gstPercent: targetVar.gstPercent,
             incentivePerPiece:
-                updated.incentivePerPieceOverride ?? targetVar.incentivePerPiece,
+                updated.incentivePerPieceOverride ??
+                targetVar.incentivePerPiece,
             weightGrams: updated.weightGrams,
             availableQty: targetVar.availableQty,
             isActive: targetVar.isActive,
@@ -386,6 +385,9 @@ class _InventoryFieldEditorScreenState
           va2: updated.va2Percent,
           roundPct: updated.roundOffPercent,
           roundRs: updated.roundOffRupees,
+          description: updated.note,
+          incentiveByPercent: updated.incentiveByPercent,
+          incentivePercent: updated.incentivePercent,
         ),
       );
       final rs = updated.rateSource;
@@ -396,9 +398,9 @@ class _InventoryFieldEditorScreenState
       await DynamicRateVariantStore.set(savedId, isDynamic ? rs : null);
       ref.invalidate(variantsListProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$finalName added!')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$finalName added!')));
       }
     } catch (e) {
       if (mounted) {
@@ -805,10 +807,14 @@ class _InventoryFieldEditorScreenState
                                           color: AdminColors.danger,
                                           size: 20,
                                         ),
-                                        onPressed: () {
-                                          final next = [..._units]..remove(u);
-                                          _saveUnits(next);
-                                        },
+                                        onPressed: () => confirmDeleteWithSnackBar(
+                                          context,
+                                          label: 'Unit $u',
+                                          onConfirm: () {
+                                            final next = [..._units]..remove(u);
+                                            _saveUnits(next);
+                                          },
+                                        ),
                                       )
                                     : null,
                               ),
@@ -1219,14 +1225,18 @@ class _InventoryFieldEditorScreenState
                                           color: AdminColors.danger,
                                           size: 20,
                                         ),
-                                        onPressed: () {
-                                          final next = _gstRates
-                                              .where(
-                                                (x) => (x - g).abs() >= 0.001,
-                                              )
-                                              .toList();
-                                          _saveGstRates(next);
-                                        },
+                                        onPressed: () => confirmDeleteWithSnackBar(
+                                          context,
+                                          label: 'GST $label',
+                                          onConfirm: () {
+                                            final next = _gstRates
+                                                .where(
+                                                  (x) => (x - g).abs() >= 0.001,
+                                                )
+                                                .toList();
+                                            _saveGstRates(next);
+                                          },
+                                        ),
                                       )
                                     : null,
                               ),
@@ -1420,14 +1430,8 @@ class _InventoryFieldEditorScreenState
                                                           final item =
                                                               categoryEntries[i]
                                                                   .value[j];
-                                                          confirmEditWithSnackBar(
-                                                            context,
-                                                            label: item.name,
-                                                            onConfirm: () =>
-                                                                _showItemDialog(
-                                                                  existing:
-                                                                      item,
-                                                                ),
+                                                          _showItemDialog(
+                                                            existing: item,
                                                           );
                                                         },
                                                       ),

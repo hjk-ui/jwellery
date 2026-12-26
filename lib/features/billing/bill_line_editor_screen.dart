@@ -137,7 +137,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         ? pm
         : (l.rateSource ?? 'static');
     _pcCountCtrl = TextEditingController(
-      text: _unit == 'gr' && l.quantity > 0 ? _fmtClean(l.quantity) : '1',
+      text: l.pieceCount > 0 ? _fmtClean(l.pieceCount) : '1',
     );
     _incentivePerPcCtrl = TextEditingController(
       text: _fmtClean(
@@ -171,6 +171,20 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
   Future<void> _loadDailyRates() async {
     await DynamicRateVariantStore.ensureLoaded();
+    await VariantCalcMetaStore.ensureLoaded();
+    final storedMeta = VariantCalcMetaStore.get(_selectedVariant.id);
+    if (widget.isCatalogueMode && storedMeta != null && mounted) {
+      setState(() {
+        if (_noteCtrl.text.isEmpty && storedMeta.description.isNotEmpty) {
+          _noteCtrl.text = storedMeta.description;
+        }
+        if (storedMeta.incentiveByPercent) {
+          _incentiveByPercent = true;
+          _incentivePerPcCtrl.text = _fmtClean(storedMeta.incentivePercent);
+        }
+      });
+      _syncRoleAmountsFromPool();
+    }
     final storedSource = DynamicRateVariantStore.get(_selectedVariant.id);
     if (storedSource != null && !_isDynamicRate) {
       _rateSource = storedSource;
@@ -363,6 +377,14 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     final finalTotal = _manualTotalOverride ?? computedTotal;
     _totalCtrl.text = finalTotal.round().toString();
 
+    _syncRoleAmountsQuiet(
+      _incentiveByPercent
+          ? ((qty > 0 ? (finalTotal / qty) : finalTotal) *
+                _d(_incentivePerPcCtrl) /
+                100.0)
+          : _d(_incentivePerPcCtrl),
+    );
+
     _syncing = false;
   }
 
@@ -486,6 +508,13 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     }
 
     _manualTotalOverride = targetTotal;
+    _syncRoleAmountsQuiet(
+      _incentiveByPercent
+          ? ((qty > 0 ? (targetTotal / qty) : targetTotal) *
+                _d(_incentivePerPcCtrl) /
+                100.0)
+          : _d(_incentivePerPcCtrl),
+    );
     _syncing = false;
     setState(() {});
   }
@@ -507,6 +536,11 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       unit: _unit,
       rateSource: _rateSource,
       incentivePerPieceOverride: _effectiveIncentivePool(c),
+      incentiveByPercent: _incentiveByPercent,
+      incentivePercent: _incentiveByPercent ? _d(_incentivePerPcCtrl) : 0.0,
+      pieceCount: _unit == 'gr'
+          ? (_d(_pcCountCtrl) <= 0 ? 1.0 : _d(_pcCountCtrl))
+          : c.qty,
       weightGrams: (_unit == 'gr' || _unit == 'gm')
           ? c.qty
           : widget.line.weightGrams,
@@ -609,7 +643,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                           child: TextField(
                             controller: _variantNameCtrl,
                             style: const TextStyle(
-                              fontSize: 13.5,
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
                               color: AdminColors.charcoal,
                             ),
@@ -899,7 +933,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   const SizedBox(height: 6),
 
                   // 7. SUB TOTAL 2
-                  _subTotalLeftLine(_fmtClean(c.sub2), '= SUB TOTAL'),
+                  // _subTotalLeftLine(_fmtClean(c.sub2), '= SUB TOTAL'),
                   // const SizedBox(height: 8),
 
                   // 8. VA 1 (adds into price!)
@@ -907,97 +941,116 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
                   // 10. unitRate X [ qty ] pc/gr = [ qtyTotal ]
                   if (_unit == 'gr') ...[
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
+                    Align(
                       alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          // Read-only yellow unitRate box
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _yellowBox,
-                              borderRadius: BorderRadius.circular(5),
-                              border: Border.all(color: _yellowBorder),
-                            ),
-                            child: Text(
-                              _fmtClean(c.unitRate),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: AdminColors.danger,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            // Read-only yellow unitRate box
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 4,
                               ),
-                            ),
-                          ),
-                          const Text('  x  ', style: _rowLabelStyle),
-                          _smallPctBox(
-                            _qtyCtrl,
-                            width: 44,
-                            onChanged: (_) => _onPercentEdited(4),
-                          ),
-                          if (widget.isCatalogueMode) ...[
-                            const SizedBox(width: 4),
-                            _unitPicker(),
-                          ] else
-                            const Text(' gr', style: _rowLabelStyle),
-                          const Text(' = ', style: _rowLabelStyle),
-                          _readOnlyAmtBox(_fmtClean(c.qtyTotal), width: 68),
-                          const Text(' / ', style: _rowLabelStyle),
-                          SizedBox(
-                            width: 38,
-                            height: 28,
-                            child: TextField(
-                              controller: _pcCountCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: AdminColors.charcoal,
+                              decoration: BoxDecoration(
+                                // color: _yellowBox,
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: _yellowBorder),
                               ),
-                              onChanged: (_) => setState(() {}),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                filled: true,
-                                fillColor: _yellowBox,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 4,
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(5),
-                                  borderSide: const BorderSide(
-                                    color: _yellowBorder,
-                                  ),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(5),
-                                  borderSide: const BorderSide(
-                                    color: AdminColors.charcoal,
-                                    width: 1.4,
-                                  ),
+                              child: Text(
+                                _fmtClean(c.unitRate),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.danger,
                                 ),
                               ),
                             ),
-                          ),
-                          const Text(' pc = ', style: _rowLabelStyle),
-                          _readOnlyAmtBox(
-                            _fmtClean(
-                              c.qtyTotal /
-                                  ((_d(_pcCountCtrl) <= 0)
-                                      ? 1
-                                      : _d(_pcCountCtrl)),
+                            const Text('  x  ', style: _rowLabelStyle),
+                            _smallPctBox(
+                              _qtyCtrl,
+                              width: 48,
+                              onChanged: (_) => _onPercentEdited(4),
                             ),
-                            width: 68,
-                          ),
-                        ],
+                            if (widget.isCatalogueMode) ...[
+                              const SizedBox(width: 4),
+                              _unitPicker(),
+                            ] else
+                              const Text(' gr', style: _rowLabelStyle),
+                            const Text(' = ', style: _rowLabelStyle),
+                            _readOnlyAmtBox(_fmtClean(c.qtyTotal), width: 108),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Text(
+                              '${_fmtClean(c.qtyTotal)} / ',
+                              style: _rowLabelStyle,
+                            ),
+                            SizedBox(
+                              width: 44,
+                              height: 28,
+                              child: TextField(
+                                controller: _pcCountCtrl,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                                onChanged: (_) => setState(() {}),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  filled: true,
+                                  // fillColor: _yellowBox,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 4,
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(5),
+                                    borderSide: const BorderSide(
+                                      color: _yellowBorder,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(5),
+                                    borderSide: const BorderSide(
+                                      color: AdminColors.charcoal,
+                                      width: 1.4,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Text(' pc = ', style: _rowLabelStyle),
+                            _readOnlyAmtBox(
+                              _fmtClean(
+                                c.qtyTotal /
+                                    ((_d(_pcCountCtrl) <= 0)
+                                        ? 1
+                                        : _d(_pcCountCtrl)),
+                              ),
+                              width: 108,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ] else
@@ -1066,16 +1119,33 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          const Text('value addition ', style: _rowLabelStyle),
-                          if (!_va2PerPiece) ...[
+                          const Text('net VA', style: _rowLabelStyle),
+                          if (!_va2PerPiece)
                             _smallPctBox(
                               _va2PctCtrl,
                               width: 44,
                               onChanged: (_) => _onPercentEdited(5),
+                            )
+                          else
+                            Container(
+                              width: 44,
+                              height: 32,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: AdminColors.surfaceAlt,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: AdminColors.border),
+                              ),
+                              child: const Text(
+                                'NA',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AdminColors.muted,
+                                ),
+                              ),
                             ),
-                            const Text(' % =', style: _rowLabelStyle),
-                          ] else
-                            const Text('pp =', style: _rowLabelStyle),
+                          const Text(' % =', style: _rowLabelStyle),
                           const SizedBox(width: 8),
                           _compactBox(
                             _va2AmtCtrl,
@@ -1094,7 +1164,11 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   const SizedBox(height: 8),
 
                   // 12. SUB TOTAL = (after VA 2)
-                  _summaryRightRow('SUB TOTAL =', _fmt2(c.sub3)),
+                  _summaryRightRow(
+                    'SUB TOTAL =',
+                    _fmt2(c.sub3),
+                    yellowBox: true,
+                  ),
                   const SizedBox(height: 8),
 
                   // 13. Round off [ % ] % = [ -amt ] (Yellow highlight, right-aligned)
@@ -1259,7 +1333,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                           ),
                           decoration: InputDecoration(
                             filled: true,
-                            fillColor: _yellowBox,
+                            //  fillColor: _yellowBox,
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 10,
                               vertical: 6,
@@ -1424,12 +1498,19 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     return perPcTotal * val / 100.0;
   }
 
-  void _syncRoleAmountsFromPool() {
-    final pool = _effectiveIncentivePool(_compute());
+  void _syncRoleAmountsQuiet(double pool) {
+    if (_rolePctCtrls.isEmpty || _roleAmtCtrls.isEmpty) return;
     for (final r in _defaultIncentiveRoles) {
-      final pct = _d(_rolePctCtrls[r.code]!);
-      _roleAmtCtrls[r.code]!.text = (pool * pct / 100).toStringAsFixed(2);
+      final pctCtrl = _rolePctCtrls[r.code];
+      final amtCtrl = _roleAmtCtrls[r.code];
+      if (pctCtrl == null || amtCtrl == null) continue;
+      final pct = _d(pctCtrl);
+      amtCtrl.text = (pool * pct / 100).toStringAsFixed(2);
     }
+  }
+
+  void _syncRoleAmountsFromPool() {
+    _syncRoleAmountsQuiet(_effectiveIncentivePool(_compute()));
     setState(() {});
   }
 
@@ -2082,24 +2163,54 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     );
   }
 
-  Widget _summaryRightRow(String label, String value) {
+  Widget _summaryRightRow(
+    String label,
+    String value, {
+    Color? valueColor,
+    bool yellowBox = false,
+  }) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         Text(label, style: _rowLabelStyle),
         const SizedBox(width: 8),
-        SizedBox(
-          width: 108,
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: AdminColors.charcoal,
-            ),
-          ),
-        ),
+        yellowBox
+            ? Container(
+                width: 108,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                alignment: Alignment.centerRight,
+                decoration: BoxDecoration(
+                  color: _yellowBox,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: _yellowBorder, width: 1.4),
+                ),
+                child: Text(
+                  value,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AdminColors.charcoal,
+                  ),
+                ),
+              )
+            : SizedBox(
+                width: 108,
+                child: Text(
+                  value,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: valueColor != null
+                        ? FontWeight.w800
+                        : FontWeight.w700,
+                    color: valueColor ?? AdminColors.charcoal,
+                  ),
+                ),
+              ),
       ],
     );
   }
@@ -2155,7 +2266,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         ),
         decoration: InputDecoration(
           filled: true,
-          fillColor: yellow ? _yellowBox : AdminColors.surface,
+          //  fillColor: yellow ? _yellowBox : AdminColors.surface,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 10,
             vertical: 6,
@@ -2163,7 +2274,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
             borderSide: BorderSide(
-              color: yellow ? _yellowBorder : AdminColors.border,
+              color: AdminColors.border,
               width: yellow ? 1.4 : 1,
             ),
           ),
@@ -2200,7 +2311,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         ),
         decoration: InputDecoration(
           filled: true,
-          fillColor: yellow ? _yellowBox : AdminColors.surface,
+          fillColor: AdminColors.surface,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 4,
             vertical: 4,
@@ -2208,7 +2319,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),
             borderSide: BorderSide(
-              color: yellow ? _yellowBorder : AdminColors.border,
+              color: AdminColors.border,
               width: yellow ? 1.4 : 1,
             ),
           ),

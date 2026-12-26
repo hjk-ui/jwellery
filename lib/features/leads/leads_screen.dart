@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/services/push_notification_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -63,6 +64,25 @@ class LeadModel {
     this.status = 'new',
     this.history = const [],
   });
+
+  Map<String, dynamic>? get _latestLostDecision {
+    for (final h in history) {
+      final st = (h['status'] as String? ?? '').trim();
+      if (st == 'lost_pending' || st == 'lost_rejected' || st == 'lost') {
+        return h;
+      }
+    }
+    return null;
+  }
+
+  bool get hasPendingLostRequest =>
+      status != 'lost' && _latestLostDecision?['status'] == 'lost_pending';
+
+  String? get pendingLostReason =>
+      (_latestLostDecision?['reason'] as String?)?.trim();
+
+  String? get pendingLostBy =>
+      (_latestLostDecision?['requested_by'] as String?)?.trim();
 
   factory LeadModel.fromJson(Map<String, dynamic> json) {
     final team = json['teams'] as Map<String, dynamic>?;
@@ -282,6 +302,110 @@ class LeadsRepository {
     await c.from('lead_assignments').delete().eq('lead_id', id);
     await c.from('leads').delete().eq('id', id);
   }
+
+  Future<void> requestLostApproval({
+    required LeadModel lead,
+    required String reason,
+    required String requestedBy,
+    required List<String> assignedEmployeeIds,
+  }) async {
+    final c = SupabaseService.client;
+    final cleanReason = reason.trim();
+    final event = {
+      'status': 'lost_pending',
+      'note': 'Lost approval requested by $requestedBy: $cleanReason',
+      'reason': cleanReason,
+      'requested_by': requestedBy,
+      'at': DateTime.now().toIso8601String(),
+    };
+    final history = [event, ...lead.history];
+    await c.from('leads').update({'history': history}).eq('id', lead.id);
+
+    final title = 'Lead Lost Approval • ${lead.leadNumber}';
+    final body = '$requestedBy marked Lost: $cleanReason';
+
+    try {
+      await c.from('notifications').insert({
+        'title': title,
+        'body': body,
+        'event_type': 'lead_lost_approval',
+        'target_role': 'admin',
+      });
+      final empIds = assignedEmployeeIds
+          .where((e) => e.trim().isNotEmpty)
+          .toSet()
+          .toList();
+      if (empIds.isNotEmpty) {
+        final empRows = await c
+            .from('employees')
+            .select('auth_user_id')
+            .inFilter('id', empIds);
+        final authIds = <String>{};
+        for (final r in (empRows as List)) {
+          final uid = (r['auth_user_id'] as String? ?? '').trim();
+          if (uid.isNotEmpty) authIds.add(uid);
+        }
+        if (authIds.isNotEmpty) {
+          await c
+              .from('notifications')
+              .insert(
+                authIds
+                    .map(
+                      (uid) => {
+                        'title': 'Lead Lost Reason • ${lead.leadNumber}',
+                        'body': body,
+                        'event_type': 'lead_lost_worker',
+                        'target_user_id': uid,
+                      },
+                    )
+                    .toList(),
+              );
+        }
+      }
+    } catch (_) {}
+
+    try {
+      await PushNotificationService.showLocalNotification(
+        id: lead.id.hashCode,
+        title: title,
+        body: body,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> resolveLostApproval({
+    required LeadModel lead,
+    required bool approve,
+    required String resolvedBy,
+  }) async {
+    final c = SupabaseService.client;
+    final event = {
+      'status': approve ? 'lost' : 'lost_rejected',
+      'note': approve
+          ? 'Lost approved by $resolvedBy'
+          : 'Lost request rejected by $resolvedBy',
+      'at': DateTime.now().toIso8601String(),
+    };
+    final history = [event, ...lead.history];
+    await c
+        .from('leads')
+        .update({
+          if (approve) 'status': 'lost',
+          'history': history,
+        })
+        .eq('id', lead.id);
+
+    try {
+      await c.from('notifications').insert({
+        'title':
+            'Lead Lost ${approve ? 'Approved' : 'Rejected'} • ${lead.leadNumber}',
+        'body': approve
+            ? 'Admin ($resolvedBy) approved Lead Lost.'
+            : 'Admin ($resolvedBy) rejected Lead Lost request.',
+        'event_type': 'lead_lost_decision',
+      });
+    } catch (_) {}
+  }
 }
 
 final leadsRepositoryProvider = Provider<LeadsRepository>(
@@ -493,6 +617,14 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                     ),
                                     const SizedBox(width: 6),
                                     AdminStatusBadge.lead(l.status),
+                                    if (l.hasPendingLostRequest) ...[
+                                      const SizedBox(width: 4),
+                                      const AdminStatusBadge(
+                                        label: 'Lost Pending',
+                                        color: AdminColors.danger,
+                                        bgColor: AdminColors.dangerSoft,
+                                      ),
+                                    ],
                                     const SizedBox(width: 2),
                                     const Icon(
                                       Icons.chevron_right_rounded,
@@ -646,45 +778,29 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
       return;
     }
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Lead'),
-        content: Text(
-          'Delete ${lead.leadNumber}'
-          '${lead.customerName.trim().isNotEmpty ? " (${lead.customerName})" : ""}? '
-          'This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final label =
+        '${lead.leadNumber}${lead.customerName.trim().isNotEmpty ? " (${lead.customerName})" : ""}';
+    confirmDeleteWithSnackBar(
+      context,
+      label: label,
+      onConfirm: () async {
+        try {
+          await ref.read(leadsRepositoryProvider).deleteLead(lead.id);
+          ref.invalidate(leadsListProvider);
+          if (context.mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('${lead.leadNumber} deleted')));
+          }
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(SupabaseService.readableError(e))),
+            );
+          }
+        }
+      },
     );
-
-    if (ok != true || !context.mounted) return;
-    try {
-      await ref.read(leadsRepositoryProvider).deleteLead(lead.id);
-      ref.invalidate(leadsListProvider);
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('${lead.leadNumber} deleted')));
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(SupabaseService.readableError(e))),
-        );
-      }
-    }
   }
 }
 

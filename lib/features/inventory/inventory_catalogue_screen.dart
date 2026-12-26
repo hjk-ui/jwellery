@@ -650,11 +650,7 @@ class _InventoryCatalogueScreenState
             ),
             InkWell(
               borderRadius: BorderRadius.circular(6),
-              onTap: () => confirmEditWithSnackBar(
-                context,
-                label: v.variantName,
-                onConfirm: () => _openVariantCalcEditor(v),
-              ),
+              onTap: () => _openVariantCalcEditor(v),
               child: Padding(
                 padding: const EdgeInsets.all(4),
                 child: Icon(
@@ -744,6 +740,14 @@ class _InventoryCatalogueScreenState
       applyBillLevelOff: false,
     );
 
+    var allItems = ref.read(itemsListProvider).value ?? const <ItemModel>[];
+    if (allItems.isEmpty) {
+      try {
+        allItems = await ref.read(itemsListProvider.future);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+
     final updated = await Navigator.of(context).push<DraftBillLine>(
       MaterialPageRoute(
         builder: (routeCtx) => BillLineEditorScreen(
@@ -754,6 +758,7 @@ class _InventoryCatalogueScreenState
               ? '${v.itemName.toUpperCase()} (NEW VARIANT)'
               : '${v.itemName.toUpperCase()} (${v.variantName})',
           incentiveRules: rules,
+          availableItems: allItems,
           onDelete: (isNew || usedInBill)
               ? null
               : () async {
@@ -823,8 +828,8 @@ class _InventoryCatalogueScreenState
           .read(itemsRepositoryProvider)
           .saveVariant(
             id: isNew ? null : v.id,
-            categoryId: v.categoryId,
-            itemId: v.itemId,
+            categoryId: updated.variant.categoryId,
+            itemId: updated.variant.itemId,
             variantName: finalName,
             pricingMode: updated.unit.toLowerCase() == 'gr'
                 ? 'weight'
@@ -833,7 +838,7 @@ class _InventoryCatalogueScreenState
             discountPercent: compoundDisc,
             valueAdditionPercent: updated.va1Percent + updated.va2Percent,
             unit: updated.unit.toUpperCase(),
-            gstPercent: v.gstPercent,
+            gstPercent: updated.variant.gstPercent,
             incentivePerPiece:
                 updated.incentivePerPieceOverride ?? v.incentivePerPiece,
             weightGrams: updated.weightGrams,
@@ -849,6 +854,9 @@ class _InventoryCatalogueScreenState
           va2: updated.va2Percent,
           roundPct: updated.roundOffPercent,
           roundRs: updated.roundOffRupees,
+          description: updated.note,
+          incentiveByPercent: updated.incentiveByPercent,
+          incentivePercent: updated.incentivePercent,
         ),
       );
       final rs = updated.rateSource;

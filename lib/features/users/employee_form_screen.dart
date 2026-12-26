@@ -10,6 +10,7 @@ import '../../core/services/storage_upload_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
+import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import '../auth/auth_repository.dart';
@@ -584,46 +585,33 @@ class _EmployeeFormScreenState extends ConsumerState<EmployeeFormScreen> {
   Future<void> _deleteEmployee() async {
     final existing = widget.existing;
     if (existing == null) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Staff User?'),
-        content: Text(
-          'Are you sure you want to permanently delete "${existing.fullName}"?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    confirmDeleteWithSnackBar(
+      context,
+      label: existing.fullName,
+      onConfirm: () async {
+        setState(() => _saving = true);
+        try {
+          await ref
+              .read(employeesRepositoryProvider)
+              .deleteEmployee(existing.id);
+          ref.invalidate(employeesListProvider);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${existing.fullName} deleted.')),
+            );
+            Navigator.of(context).pop();
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(SupabaseService.readableError(e))),
+            );
+          }
+        } finally {
+          if (mounted) setState(() => _saving = false);
+        }
+      },
     );
-    if (ok != true) return;
-    setState(() => _saving = true);
-    try {
-      await ref.read(employeesRepositoryProvider).deleteEmployee(existing.id);
-      ref.invalidate(employeesListProvider);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${existing.fullName} deleted.')),
-        );
-        Navigator.of(context).pop();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(SupabaseService.readableError(e))),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
   }
 
   @override

@@ -84,10 +84,8 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   final _promiseCtrl = TextEditingController();
 
   String? _billerId;
-  String? _cashierId;
   String? _paymentError;
   String? _promiseError;
-  String? _cashierError;
   bool _syncing = false;
   List<Map<String, dynamic>> _customers = const [];
   bool _showPhoneSuggestions = false;
@@ -101,7 +99,6 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     _phoneCtrl = TextEditingController();
     _buyerCtrl = TextEditingController();
     _billerId = widget.initialBillerId;
-    _cashierId = widget.initialCashierId;
     final initialBillOffAmt = widget.lines.fold<double>(
       0,
       (s, l) => s + l.billLevelOffAmt,
@@ -332,14 +329,10 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       final promErr = balance > 0.01 && _promiseCtrl.text.trim().isEmpty
           ? 'Select promise date for balance'
           : null;
-      final cashierErr = (_cashierId == null || _cashierId!.trim().isEmpty)
-          ? 'Select cashier'
-          : null;
-      if (payErr != null || promErr != null || cashierErr != null) {
+      if (payErr != null || promErr != null) {
         setState(() {
           _paymentError = payErr;
           _promiseError = promErr;
-          _cashierError = cashierErr;
         });
         return;
       }
@@ -361,7 +354,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
         bankAmount: _d(_bankCtrl),
         promiseDate: _promiseCtrl.text.trim(),
         billerId: _billerId,
-        cashierId: _cashierId,
+        cashierId: widget.initialCashierId,
         isComplete: isComplete,
       ),
     );
@@ -855,17 +848,6 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
               'biller =',
               _billerId,
               (v) => setState(() => _billerId = v),
-            ),
-            _staffDropdownRow(
-              'Cashier =',
-              _cashierId,
-              (v) => setState(() {
-                _cashierId = v;
-                if (v != null && v.trim().isNotEmpty) {
-                  _cashierError = null;
-                }
-              }),
-              errorText: _cashierError,
             ),
             const SizedBox(height: 16),
             SizedBox(
