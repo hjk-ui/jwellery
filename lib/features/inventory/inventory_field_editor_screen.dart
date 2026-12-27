@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
@@ -63,8 +63,7 @@ class _InventoryFieldEditorScreenState
 
   Future<void> _loadGstRates() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_gstPrefsKey);
+      final saved = await AppSyncStore.getStringList(_gstPrefsKey);
       if (saved != null && saved.isNotEmpty && mounted) {
         final parsed = saved
             .map((s) => double.tryParse(s))
@@ -418,8 +417,7 @@ class _InventoryFieldEditorScreenState
     final sorted = [...rates]..sort();
     setState(() => _gstRates = sorted);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(
+      await AppSyncStore.setStringList(
         _gstPrefsKey,
         sorted.map((r) => r.toString()).toList(),
       );
@@ -474,8 +472,7 @@ class _InventoryFieldEditorScreenState
 
   Future<void> _loadUnits() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_unitsPrefsKey);
+      final saved = await AppSyncStore.getStringList(_unitsPrefsKey);
       if (saved != null && saved.isNotEmpty && mounted) {
         setState(() => _units = saved);
       }
@@ -485,8 +482,7 @@ class _InventoryFieldEditorScreenState
   Future<void> _saveUnits(List<String> units) async {
     setState(() => _units = units);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_unitsPrefsKey, units);
+      await AppSyncStore.setStringList(_unitsPrefsKey, units);
     } catch (_) {}
   }
 

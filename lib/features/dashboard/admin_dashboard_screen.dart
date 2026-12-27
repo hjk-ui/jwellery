@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/theme/admin_theme.dart';
@@ -91,7 +92,11 @@ class AdminDashboardScreen extends ConsumerWidget {
         ),
         data: (d) => RefreshIndicator(
           color: AdminColors.goldDark,
-          onRefresh: () async => ref.invalidate(dashboardProvider),
+          onRefresh: () async {
+            ref.invalidate(dashboardProvider);
+            ref.invalidate(ratesListProvider);
+            ref.invalidate(ratesUpdatedTodayProvider);
+          },
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.all(pad),
@@ -100,8 +105,7 @@ class AdminDashboardScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (admin == null || admin.isAdmin)
-                    const _MorningRatesBanner(),
+                  const _MorningRatesBanner(),
 
                   // Welcome / Sales Summary Card
                   Container(
@@ -541,8 +545,121 @@ class _MorningRatesBannerState extends ConsumerState<_MorningRatesBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final updatedToday = ref.watch(ratesUpdatedTodayProvider).value ?? true;
-    if (updatedToday) return const SizedBox.shrink();
+    final admin = ref.watch(adminAuthProvider).admin;
+    final canEditRates = admin == null || admin.isAdmin;
+    final updatedToday = ref.watch(ratesUpdatedTodayProvider).value ?? false;
+    final rates = ref.watch(ratesListProvider).value ?? const <RateEntry>[];
+
+    if (updatedToday && rates.isNotEmpty) {
+      final latest = rates.reduce(
+        (a, b) => a.todayUpdatedAt.isAfter(b.todayUpdatedAt) ? a : b,
+      );
+      final updatedBy = latest.todayUpdatedBy.trim().isNotEmpty
+          ? latest.todayUpdatedBy.trim()
+          : 'Admin';
+      final updatedTime = DateFormat(
+        'dd MMM, hh:mm a',
+      ).format(latest.todayUpdatedAt.toLocal());
+
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+        decoration: BoxDecoration(
+          color: AdminColors.successSoft,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: AdminColors.success.withValues(alpha: 0.45),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.verified_rounded,
+                  color: AdminColors.success,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        "Today's Rates Updated",
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                      Text(
+                        'Updated by $updatedBy • $updatedTime',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: AdminColors.charcoalSoft,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const RatesScreen()),
+                    );
+                  },
+                  child: const Text(
+                    'View',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: rates.take(5).map((r) {
+                final rateStr = r.todayRate == r.todayRate.roundToDouble()
+                    ? r.todayRate.round().toString()
+                    : r.todayRate.toStringAsFixed(2);
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AdminColors.border),
+                  ),
+                  child: Text(
+                    '${r.commodity}: ₹$rateStr${r.unit}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (!canEditRates) return const SizedBox.shrink();
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),

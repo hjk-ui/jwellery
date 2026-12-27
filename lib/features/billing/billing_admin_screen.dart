@@ -245,6 +245,8 @@ class DraftBillLine {
     'unit': unit,
     'rate_source': rateSource,
     'incentive_per_piece_override': incentivePerPieceOverride,
+    'incentive_by_percent': incentiveByPercent,
+    'incentive_percent': incentivePercent,
     'piece_count': pieceCount,
     'apply_bill_level_off': applyBillLevelOff,
     'manual_total_override': manualTotalOverride,
@@ -279,6 +281,8 @@ class DraftBillLine {
     rateSource: j['rate_source'] as String?,
     incentivePerPieceOverride: (j['incentive_per_piece_override'] as num?)
         ?.toDouble(),
+    incentiveByPercent: j['incentive_by_percent'] as bool? ?? false,
+    incentivePercent: (j['incentive_percent'] as num?)?.toDouble() ?? 0,
     pieceCount: (j['piece_count'] as num?)?.toDouble() ?? 1,
     applyBillLevelOff: j['apply_bill_level_off'] as bool? ?? true,
     manualTotalOverride: (j['manual_total_override'] as num?)?.toDouble(),
@@ -2545,6 +2549,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
     final extraNotes = [
       if (_notesCtrl.text.trim().isNotEmpty) _notesCtrl.text.trim(),
+      if (summary != null && summary.notes.isNotEmpty) summary.notes,
       if (summary != null && summary.address.isNotEmpty)
         'Address: ${summary.address}',
       if (summary != null && summary.state.isNotEmpty && summary.state != '0')

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/widgets/admin_widgets.dart';
@@ -36,8 +36,7 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
 
   Future<void> _loadOrder() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_orderPrefsKey);
+      final saved = await AppSyncStore.getStringList(_orderPrefsKey);
       if (saved != null && mounted) {
         setState(() => _customOrder = saved);
       }
@@ -47,8 +46,7 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
   Future<void> _saveOrder(List<String> ids) async {
     setState(() => _customOrder = ids);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_orderPrefsKey, ids);
+      await AppSyncStore.setStringList(_orderPrefsKey, ids);
     } catch (_) {}
   }
 

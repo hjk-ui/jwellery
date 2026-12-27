@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../users/employee_model.dart';
@@ -23,6 +23,7 @@ class BillSaveSummaryResult {
   final String promiseDate;
   final String? billerId;
   final String? cashierId;
+  final String notes;
   final bool isComplete;
 
   const BillSaveSummaryResult({
@@ -39,6 +40,7 @@ class BillSaveSummaryResult {
     required this.promiseDate,
     this.billerId,
     this.cashierId,
+    this.notes = '',
     this.isComplete = false,
   });
 }
@@ -56,10 +58,10 @@ class _BillSummaryDraftStore {
     final cached = _cache[draftKey];
     if (cached != null) return cached;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_key(draftKey));
+      final raw = await AppSyncStore.getString(_key(draftKey));
       if (raw != null && raw.isNotEmpty) {
         final decoded = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        if (decoded.isEmpty) return null;
         _cache[draftKey] = decoded;
         return decoded;
       }
@@ -70,16 +72,14 @@ class _BillSummaryDraftStore {
   static Future<void> save(String draftKey, Map<String, dynamic> data) async {
     _cache[draftKey] = data;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_key(draftKey), jsonEncode(data));
+      await AppSyncStore.setString(_key(draftKey), jsonEncode(data));
     } catch (_) {}
   }
 
   static Future<void> clear(String draftKey) async {
     _cache.remove(draftKey);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_key(draftKey));
+      await AppSyncStore.setString(_key(draftKey), '{}');
     } catch (_) {}
   }
 }
@@ -134,6 +134,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   final _upiCtrl = TextEditingController();
   final _bankCtrl = TextEditingController();
   final _promiseCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
 
   String? _billerId;
   String? _paymentError;
@@ -179,6 +180,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       _upiCtrl,
       _bankCtrl,
       _promiseCtrl,
+      _notesCtrl,
     ]) {
       ctrl.addListener(_persistLocalDraft);
     }
@@ -198,6 +200,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     final upi = (d['upi'] as String? ?? '').trim();
     final bank = (d['bank'] as String? ?? '').trim();
     final promise = (d['promise'] as String? ?? '').trim();
+    final notes = (d['notes'] as String? ?? '').trim();
     final billerId = (d['biller_id'] as String?)?.trim();
     if (phone.isNotEmpty) _phoneCtrl.text = phone;
     if (buyer.isNotEmpty) _buyerCtrl.text = buyer;
@@ -208,6 +211,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     if (upi.isNotEmpty) _upiCtrl.text = upi;
     if (bank.isNotEmpty) _bankCtrl.text = bank;
     if (promise.isNotEmpty) _promiseCtrl.text = promise;
+    if (notes.isNotEmpty) _notesCtrl.text = notes;
     if (billerId != null && billerId.isNotEmpty) _billerId = billerId;
   }
 
@@ -229,6 +233,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       'upi': _upiCtrl.text,
       'bank': _bankCtrl.text,
       'promise': _promiseCtrl.text,
+      'notes': _notesCtrl.text,
       'biller_id': _billerId,
     });
   }
@@ -263,6 +268,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     _upiCtrl.dispose();
     _bankCtrl.dispose();
     _promiseCtrl.dispose();
+    _notesCtrl.dispose();
     super.dispose();
   }
 
@@ -380,6 +386,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       _upiCtrl.clear();
       _bankCtrl.clear();
       _promiseCtrl.clear();
+      _notesCtrl.clear();
     });
   }
 
@@ -466,6 +473,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             : _promiseCtrl.text.trim(),
         billerId: _billerId,
         cashierId: widget.initialCashierId,
+        notes: _notesCtrl.text.trim(),
         isComplete: isComplete,
       ),
     );
@@ -981,6 +989,45 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
               setState(() => _billerId = v);
               _persistLocalDraft();
             }),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: AdminColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AdminColors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Notes',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _notesCtrl,
+                    readOnly: widget.viewOnly,
+                    minLines: 2,
+                    maxLines: 4,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: const InputDecoration(
+                      hintText: 'Add bill notes (optional)',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 16),
           ],
         ),

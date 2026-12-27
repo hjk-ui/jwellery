@@ -1,5 +1,4 @@
-import 'package:shared_preferences/shared_preferences.dart';
-
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/supabase_service.dart';
 import 'role_model.dart';
 
@@ -17,8 +16,7 @@ class RolesRepository {
         .map((r) => RoleModel.fromJson(r as Map<String, dynamic>))
         .toList();
 
-    final prefs = await SharedPreferences.getInstance();
-    final savedOrder = prefs.getStringList(_orderPrefKey) ?? const [];
+    final savedOrder = await AppSyncStore.getStringList(_orderPrefKey) ?? const [];
     if (savedOrder.isNotEmpty) {
       final indexById = {
         for (var i = 0; i < savedOrder.length; i++) savedOrder[i]: i,
@@ -44,8 +42,7 @@ class RolesRepository {
   }
 
   Future<void> saveRoleOrder(List<String> roleIds) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_orderPrefKey, roleIds);
+    await AppSyncStore.setStringList(_orderPrefKey, roleIds);
   }
 
   Future<List<PermissionModel>> fetchPermissions() async {

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
@@ -158,23 +159,31 @@ class RatesRepository {
   String get _todayKey => DateFormat('yyyy-MM-dd').format(DateTime.now());
 
   Future<bool> areRatesUpdatedToday() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_lastUpdatedDateKey) == _todayKey;
+    final raw = await AppSyncStore.getString(_lastUpdatedDateKey);
+    if (raw == null || raw.isEmpty) return false;
+    try {
+      return jsonDecode(raw) == _todayKey;
+    } catch (_) {
+      return raw == _todayKey;
+    }
   }
 
   Future<bool> wasPromptedToday() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_lastPromptDateKey) == _todayKey;
+    final raw = await AppSyncStore.getString(_lastPromptDateKey);
+    if (raw == null || raw.isEmpty) return false;
+    try {
+      return jsonDecode(raw) == _todayKey;
+    } catch (_) {
+      return raw == _todayKey;
+    }
   }
 
   Future<void> markPromptedToday() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_lastPromptDateKey, _todayKey);
+    await AppSyncStore.setString(_lastPromptDateKey, jsonEncode(_todayKey));
   }
 
   Future<void> markUpdatedToday() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_lastUpdatedDateKey, _todayKey);
+    await AppSyncStore.setString(_lastUpdatedDateKey, jsonEncode(_todayKey));
   }
 
   List<RateEntry> _defaults() {
@@ -361,8 +370,7 @@ class DynamicRateVariantStore {
     if (_loaded) return;
     _loaded = true;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefsKey);
+      final raw = await AppSyncStore.getString(_prefsKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       for (final e in decoded.entries) {
@@ -398,8 +406,7 @@ class DynamicRateVariantStore {
       _map[variantId] = rateSource;
     }
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefsKey, jsonEncode(_map));
+      await AppSyncStore.setString(_prefsKey, jsonEncode(_map));
     } catch (_) {}
   }
 
@@ -492,8 +499,7 @@ class VariantCalcMetaStore {
     if (_loaded) return;
     _loaded = true;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefsKey);
+      final raw = await AppSyncStore.getString(_prefsKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       for (final e in decoded.entries) {
@@ -514,8 +520,7 @@ class VariantCalcMetaStore {
     await ensureLoaded();
     _map[variantId] = meta;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
+      await AppSyncStore.setString(
         _prefsKey,
         jsonEncode({for (final e in _map.entries) e.key: e.value.toJson()}),
       );
@@ -562,9 +567,8 @@ class _RatesScreenState extends ConsumerState<RatesScreen> {
 
   Future<void> _loadCustomOrder() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final catList = prefs.getStringList(_catOrderKey);
-      final comList = prefs.getStringList(_comOrderKey);
+      final catList = await AppSyncStore.getStringList(_catOrderKey);
+      final comList = await AppSyncStore.getStringList(_comOrderKey);
       if (!mounted) return;
       setState(() {
         if (catList != null) _categoryOrder = catList;
@@ -575,9 +579,8 @@ class _RatesScreenState extends ConsumerState<RatesScreen> {
 
   Future<void> _saveCustomOrder() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_catOrderKey, _categoryOrder);
-      await prefs.setStringList(_comOrderKey, _commodityOrder);
+      await AppSyncStore.setStringList(_catOrderKey, _categoryOrder);
+      await AppSyncStore.setStringList(_comOrderKey, _commodityOrder);
     } catch (_) {}
   }
 

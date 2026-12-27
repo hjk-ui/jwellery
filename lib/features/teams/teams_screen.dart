@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
@@ -156,9 +156,8 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
 
   Future<void> _loadOrder() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_orderPrefsKey);
-      final rawMembers = prefs.getString(_memberOrderPrefsKey);
+      final saved = await AppSyncStore.getStringList(_orderPrefsKey);
+      final rawMembers = await AppSyncStore.getString(_memberOrderPrefsKey);
       final parsedMembers = <String, List<String>>{};
       if (rawMembers != null && rawMembers.isNotEmpty) {
         final decoded = jsonDecode(rawMembers) as Map<String, dynamic>;
@@ -166,7 +165,7 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
           parsedMembers[entry.key] = List<String>.from(entry.value as List);
         }
       }
-      final rawLeaders = prefs.getString(_leadersPrefsKey);
+      final rawLeaders = await AppSyncStore.getString(_leadersPrefsKey);
       final parsedLeaders = <String, List<String>>{};
       if (rawLeaders != null && rawLeaders.isNotEmpty) {
         final decoded = jsonDecode(rawLeaders) as Map<String, dynamic>;
@@ -187,8 +186,7 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
   Future<void> _saveOrder(List<String> ids) async {
     setState(() => _customOrder = ids);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_orderPrefsKey, ids);
+      await AppSyncStore.setStringList(_orderPrefsKey, ids);
     } catch (_) {}
   }
 
@@ -197,8 +195,7 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
       _teamLeadersMap = {..._teamLeadersMap, teamId: leaderIds};
     });
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_leadersPrefsKey, jsonEncode(_teamLeadersMap));
+      await AppSyncStore.setString(_leadersPrefsKey, jsonEncode(_teamLeadersMap));
     } catch (_) {}
   }
 
@@ -207,8 +204,10 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
       _memberOrders = {..._memberOrders, teamId: memberIds};
     });
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_memberOrderPrefsKey, jsonEncode(_memberOrders));
+      await AppSyncStore.setString(
+        _memberOrderPrefsKey,
+        jsonEncode(_memberOrders),
+      );
     } catch (_) {}
   }
 
