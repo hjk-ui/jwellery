@@ -1480,7 +1480,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                                 ).push(
                                                   MaterialPageRoute(
                                                     builder: (_) =>
-                                                        _BillVersionsScreen(
+                                                        BillVersionsScreen(
                                                           bill: b,
                                                           lead:
                                                               widget.existing!,
@@ -2301,14 +2301,15 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
   }
 }
 
-class _BillVersionsScreen extends StatefulWidget {
+class BillVersionsScreen extends StatefulWidget {
   final Map<String, dynamic> bill;
   final LeadModel lead;
   final List<BillVersionEntry> versions;
   final VoidCallback? onView;
   final VoidCallback onEdited;
 
-  const _BillVersionsScreen({
+  const BillVersionsScreen({
+    super.key,
     required this.bill,
     required this.lead,
     required this.versions,
@@ -2317,10 +2318,10 @@ class _BillVersionsScreen extends StatefulWidget {
   });
 
   @override
-  State<_BillVersionsScreen> createState() => _BillVersionsScreenState();
+  State<BillVersionsScreen> createState() => BillVersionsScreenState();
 }
 
-class _BillVersionsScreenState extends State<_BillVersionsScreen> {
+class BillVersionsScreenState extends State<BillVersionsScreen> {
   @override
   Widget build(BuildContext context) {
     final reversed = widget.versions.reversed.toList();
@@ -2343,11 +2344,67 @@ class _BillVersionsScreenState extends State<_BillVersionsScreen> {
         itemCount: reversed.length,
         itemBuilder: (ctx, i) {
           final v = reversed[i];
+          final prev = i + 1 < reversed.length ? reversed[i + 1] : null;
           final qStr = v.qty == v.qty.roundToDouble()
               ? '${v.qty.round()}'
               : v.qty.toStringAsFixed(2);
+          final prevQStr = prev == null
+              ? ''
+              : (prev.qty == prev.qty.roundToDouble()
+                    ? '${prev.qty.round()}'
+                    : prev.qty.toStringAsFixed(2));
+          final amtDiff = prev == null ? 0.0 : (v.amount - prev.amount);
+          final amtChanged = prev != null && amtDiff.abs() >= 0.01;
+          final qtyChanged = prev != null && (v.qty - prev.qty).abs() >= 0.005;
+
+          String itemKey(Map<String, dynamic> it) {
+            final vid = (it['variant_id'] as String? ?? '').trim();
+            final nm =
+                (it['item_name'] as String? ??
+                        it['variant_name'] as String? ??
+                        '')
+                    .trim()
+                    .toLowerCase();
+            return vid.isNotEmpty ? '$vid|$nm' : nm;
+          }
+
+          double itemAmt(Map<String, dynamic> it) =>
+              (it['total_amount'] as num?)?.toDouble() ??
+              (it['final_amount'] as num?)?.toDouble() ??
+              0;
+
+          final prevByKey = <String, Map<String, dynamic>>{};
+          if (prev != null) {
+            for (final pit in prev.items) {
+              prevByKey[itemKey(pit)] = pit;
+            }
+          }
+          final curKeys = <String>{for (final cit in v.items) itemKey(cit)};
+          final removedItems = prev == null
+              ? const <Map<String, dynamic>>[]
+              : prev.items
+                    .where((pit) => !curKeys.contains(itemKey(pit)))
+                    .toList();
+
+          Widget diffBadge(String text, Color bg, Color fg) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(color: fg.withValues(alpha: 0.35)),
+            ),
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: fg,
+              ),
+            ),
+          );
+
           return Container(
-            margin: const EdgeInsets.only(bottom: 8),
+            margin: const EdgeInsets.only(bottom: 10),
             decoration: BoxDecoration(
               color: AdminColors.surface,
               borderRadius: BorderRadius.circular(8),
@@ -2361,13 +2418,30 @@ class _BillVersionsScreenState extends State<_BillVersionsScreen> {
                     horizontal: 12,
                     vertical: 8,
                   ),
-                  child: Text(
-                    'version ${v.version}',
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: AdminColors.charcoal,
-                    ),
+                  child: Row(
+                    children: [
+                      Text(
+                        'version ${v.version}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (prev == null)
+                        diffBadge(
+                          'CREATED',
+                          const Color(0xFFE8F5E9),
+                          const Color(0xFF2E7D32),
+                        )
+                      else if (i == 0)
+                        diffBadge(
+                          'LATEST',
+                          AdminColors.goldSoft,
+                          AdminColors.goldDark,
+                        ),
+                    ],
                   ),
                 ),
                 Container(
@@ -2386,7 +2460,29 @@ class _BillVersionsScreenState extends State<_BillVersionsScreen> {
                     ),
                   ),
                 ),
-                if (v.items.isNotEmpty) ...[
+                if (amtChanged || qtyChanged)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (amtChanged)
+                          diffBadge(
+                            'Amt: ${prev.amount.toStringAsFixed(0)} → ${v.amount.toStringAsFixed(0)} (${amtDiff > 0 ? '+' : ''}${amtDiff.toStringAsFixed(0)})',
+                            const Color(0xFFFFF8D6),
+                            const Color(0xFF9A6700),
+                          ),
+                        if (qtyChanged)
+                          diffBadge(
+                            'Qty: ${prevQStr}pc → ${qStr}pc',
+                            const Color(0xFFE3F2FD),
+                            const Color(0xFF1565C0),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (v.items.isNotEmpty || removedItems.isNotEmpty) ...[
                   const Divider(height: 1),
                   Padding(
                     padding: const EdgeInsets.all(10),
@@ -2455,30 +2551,194 @@ class _BillVersionsScreenState extends State<_BillVersionsScreen> {
                           final effQ = _billItemPieces(it);
                           final unit = (it['unit'] as String? ?? 'pc')
                               .toLowerCase();
-                          final amt =
-                              (it['total_amount'] as num?)?.toDouble() ??
-                              (it['final_amount'] as num?)?.toDouble() ??
-                              0;
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
+                          final amt = itemAmt(it);
+
+                          final prevIt = prev == null
+                              ? null
+                              : prevByKey[itemKey(it)];
+                          final isAdded = prev != null && prevIt == null;
+                          final prevPrice = prevIt == null
+                              ? price
+                              : ((prevIt['unit_price'] as num?)?.toDouble() ??
+                                    0);
+                          final prevEffQ = prevIt == null
+                              ? effQ
+                              : _billItemPieces(prevIt);
+                          final prevAmt = prevIt == null
+                              ? amt
+                              : itemAmt(prevIt);
+                          final priceChanged =
+                              prevIt != null &&
+                              (price - prevPrice).abs() >= 0.01;
+                          final itemQtyChanged =
+                              prevIt != null &&
+                              (effQ - prevEffQ).abs() >= 0.005;
+                          final itemAmtChanged =
+                              prevIt != null && (amt - prevAmt).abs() >= 0.01;
+                          final isModified =
+                              priceChanged || itemQtyChanged || itemAmtChanged;
+
+                          final rowBg = isAdded
+                              ? const Color(0xFFE8F5E9)
+                              : (isModified
+                                    ? const Color(0xFFFFF8D6)
+                                    : Colors.transparent);
+
+                          String fQ(double q) => q == q.roundToDouble()
+                              ? '${q.round()}'
+                              : q.toStringAsFixed(2);
+
+                          return Container(
+                            margin: const EdgeInsets.symmetric(vertical: 1.5),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: rowBg,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
                             child: Row(
                               children: [
                                 Expanded(
                                   flex: 4,
+                                  child: Wrap(
+                                    spacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        name,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      if (isAdded)
+                                        const Text(
+                                          '+ADDED',
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF2E7D32),
+                                          ),
+                                        )
+                                      else if (isModified)
+                                        const Text(
+                                          'EDITED',
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF9A6700),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 2,
                                   child: Text(
-                                    name,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
+                                    priceChanged
+                                        ? '${prevPrice.toStringAsFixed(0)}→${price.toStringAsFixed(0)}'
+                                        : AppFormat.inrExact(price),
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: priceChanged
+                                          ? FontWeight.w800
+                                          : FontWeight.w500,
+                                      color: priceChanged
+                                          ? const Color(0xFF9A6700)
+                                          : AdminColors.charcoal,
                                     ),
                                   ),
                                 ),
                                 Expanded(
                                   flex: 2,
                                   child: Text(
-                                    AppFormat.inrExact(price),
+                                    itemQtyChanged
+                                        ? '${fQ(prevEffQ)}→${fQ(effQ)}$unit'
+                                        : '${fQ(effQ)} $unit',
                                     textAlign: TextAlign.right,
-                                    style: const TextStyle(fontSize: 11.5),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: itemQtyChanged
+                                          ? FontWeight.w800
+                                          : FontWeight.w500,
+                                      color: itemQtyChanged
+                                          ? const Color(0xFF1565C0)
+                                          : AdminColors.muted,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 3,
+                                  child: Text(
+                                    itemAmtChanged
+                                        ? '${prevAmt.toStringAsFixed(0)}→${amt.toStringAsFixed(0)}'
+                                        : AppFormat.inrExact(amt),
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: itemAmtChanged
+                                          ? const Color(0xFF9A6700)
+                                          : AdminColors.charcoal,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                        ...removedItems.map((it) {
+                          final name =
+                              (it['item_name'] as String? ??
+                                      it['variant_name'] as String? ??
+                                      'Item')
+                                  .trim();
+                          final effQ = _billItemPieces(it);
+                          final unit = (it['unit'] as String? ?? 'pc')
+                              .toLowerCase();
+                          final amt = itemAmt(it);
+                          return Container(
+                            margin: const EdgeInsets.symmetric(vertical: 1.5),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFEBEE),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  flex: 6,
+                                  child: Wrap(
+                                    spacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        name,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          decoration:
+                                              TextDecoration.lineThrough,
+                                          color: Color(0xFFC62828),
+                                        ),
+                                      ),
+                                      const Text(
+                                        'REMOVED',
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFFC62828),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 Expanded(
@@ -2487,8 +2747,8 @@ class _BillVersionsScreenState extends State<_BillVersionsScreen> {
                                     '${effQ == effQ.roundToDouble() ? effQ.round() : effQ.toStringAsFixed(2)} $unit',
                                     textAlign: TextAlign.right,
                                     style: const TextStyle(
-                                      fontSize: 11.5,
-                                      color: AdminColors.muted,
+                                      fontSize: 11,
+                                      color: Color(0xFFC62828),
                                     ),
                                   ),
                                 ),
@@ -2498,8 +2758,10 @@ class _BillVersionsScreenState extends State<_BillVersionsScreen> {
                                     AppFormat.inrExact(amt),
                                     textAlign: TextAlign.right,
                                     style: const TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 11.5,
                                       fontWeight: FontWeight.w700,
+                                      decoration: TextDecoration.lineThrough,
+                                      color: Color(0xFFC62828),
                                     ),
                                   ),
                                 ),
@@ -2547,44 +2809,20 @@ class _BillVersionsScreenState extends State<_BillVersionsScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              if (widget.onView != null) ...[
-                Expanded(
-                  child: SizedBox(
-                    height: 46,
-                    child: OutlinedButton(
-                      onPressed: widget.onView,
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: AdminColors.goldDark),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      child: const Text(
-                        'VIEW',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: AdminColors.goldDark,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
               Expanded(
                 child: SizedBox(
                   height: 46,
                   child: FilledButton(
-                    onPressed: () async {
-                      await Navigator.of(context).pushReplacement(
+                    onPressed: () {
+                      Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => BillingAdminScreen(
                             initialLead: widget.lead,
                             existingBill: widget.bill,
+                            viewOnly: true,
                           ),
                         ),
                       );
-                      widget.onEdited();
                     },
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF3E6E58),
@@ -2593,7 +2831,7 @@ class _BillVersionsScreenState extends State<_BillVersionsScreen> {
                       ),
                     ),
                     child: const Text(
-                      'EDIT',
+                      'VIEW',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
                         color: Colors.white,
@@ -3016,426 +3254,486 @@ class _BillReceiptViewScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                for (var idx = 0; idx < items.length; idx++)
-                  Builder(
-                    builder: (_) {
-                      final it = items[idx];
-                      final itemName = (it['item_name'] as String? ?? 'Item')
-                          .trim();
-                      final varName = (it['variant_name'] as String? ?? '')
-                          .trim();
-                      final note = (it['notes'] as String? ?? '').trim();
-                      final qty = (it['quantity'] as num?)?.toDouble() ?? 1;
-                      final effQty = _billItemPieces(it);
-                      final unitShort = (it['unit'] as String? ?? 'pc')
-                          .trim()
-                          .toLowerCase();
-                      final rate = (it['unit_price'] as num?)?.toDouble() ?? 0;
-                      final gross =
-                          (it['gross_amount'] as num?)?.toDouble() ??
-                          (rate * qty);
-                      final discPct =
-                          (it['discount_percent'] as num?)?.toDouble() ?? 0;
-                      final discAmt =
-                          (it['discount_amount'] as num?)?.toDouble() ?? 0;
-                      final vaAmt =
-                          (it['value_addition_amount'] as num?)?.toDouble() ??
-                          0;
-                      final taxable =
-                          (it['taxable_amount'] as num?)?.toDouble() ??
-                          (gross + vaAmt - discAmt);
-                      final gstAmt =
-                          (it['gst_amount'] as num?)?.toDouble() ?? 0;
-                      final finalLine =
-                          (it['final_amount'] as num?)?.toDouble() ??
-                          (it['total_amount'] as num?)?.toDouble() ??
-                          (taxable + gstAmt);
-                      final rOff = (gross + vaAmt - discAmt) - taxable;
-                      final salesman =
-                          (it['salesman_name'] as String? ?? '').trim();
-                      final helper =
-                          (it['helper_name'] as String? ?? '').trim();
-                      final assembler =
-                          (it['assembler_name'] as String? ?? '').trim();
+                        for (var idx = 0; idx < items.length; idx++)
+                          Builder(
+                            builder: (_) {
+                              final it = items[idx];
+                              final itemName =
+                                  (it['item_name'] as String? ?? 'Item').trim();
+                              final varName =
+                                  (it['variant_name'] as String? ?? '').trim();
+                              final note = (it['notes'] as String? ?? '')
+                                  .trim();
+                              final qty =
+                                  (it['quantity'] as num?)?.toDouble() ?? 1;
+                              final effQty = _billItemPieces(it);
+                              final unitShort = (it['unit'] as String? ?? 'pc')
+                                  .trim()
+                                  .toLowerCase();
+                              final rate =
+                                  (it['unit_price'] as num?)?.toDouble() ?? 0;
+                              final gross =
+                                  (it['gross_amount'] as num?)?.toDouble() ??
+                                  (rate * qty);
+                              final discPct =
+                                  (it['discount_percent'] as num?)
+                                      ?.toDouble() ??
+                                  0;
+                              final discAmt =
+                                  (it['discount_amount'] as num?)?.toDouble() ??
+                                  0;
+                              final vaAmt =
+                                  (it['value_addition_amount'] as num?)
+                                      ?.toDouble() ??
+                                  0;
+                              final taxable =
+                                  (it['taxable_amount'] as num?)?.toDouble() ??
+                                  (gross + vaAmt - discAmt);
+                              final gstAmt =
+                                  (it['gst_amount'] as num?)?.toDouble() ?? 0;
+                              final finalLine =
+                                  (it['final_amount'] as num?)?.toDouble() ??
+                                  (it['total_amount'] as num?)?.toDouble() ??
+                                  (taxable + gstAmt);
+                              final rOff = (gross + vaAmt - discAmt) - taxable;
+                              final salesman =
+                                  (it['salesman_name'] as String? ?? '').trim();
+                              final helper =
+                                  (it['helper_name'] as String? ?? '').trim();
+                              final assembler =
+                                  (it['assembler_name'] as String? ?? '')
+                                      .trim();
 
-                      String fmtShort(double v) => v == v.roundToDouble()
-                          ? v.round().toString()
-                          : v.toStringAsFixed(2);
+                              String fmtShort(double v) =>
+                                  v == v.roundToDouble()
+                                  ? v.round().toString()
+                                  : v.toStringAsFixed(2);
 
-                      const plainStyle = TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.black87,
-                      );
-                      final breakdownSpans = <InlineSpan>[];
-                      if (discAmt > 0.005) {
-                        breakdownSpans.add(
-                          TextSpan(
-                            text: discPct > 0
-                                ? '-${fmtShort(discPct)}%(${fmtShort(discAmt)}) '
-                                : '-${fmtShort(discAmt)} ',
-                            style: plainStyle,
-                          ),
-                        );
-                      }
-                      if (vaAmt > 0.005) {
-                        breakdownSpans.add(
-                          TextSpan(
-                            text: '+VA${fmtShort(vaAmt)} ',
-                            style: plainStyle,
-                          ),
-                        );
-                      }
-                      if (rOff.abs() > 0.05) {
-                        breakdownSpans.add(
-                          TextSpan(
-                            text: rOff > 0
-                                ? '-R.off${fmtShort(rOff)}'
-                                : '+R.off${fmtShort(rOff.abs())}',
-                            style: plainStyle,
-                          ),
-                        );
-                      }
-
-                      final delta = vaAmt - discAmt;
-                      final perPcBase =
-                          (gross + vaAmt) / (effQty <= 0 ? 1 : effQty);
-                      final catName = (it['category_name'] as String? ?? '')
-                          .trim()
-                          .toUpperCase();
-                      final prevCatName = idx > 0
-                          ? (items[idx - 1]['category_name'] as String? ?? '')
-                                .trim()
-                                .toUpperCase()
-                          : '';
-                      final showCatHdr =
-                          catName.isNotEmpty && catName != prevCatName;
-                      final hsn = (it['hsn_code'] as String? ?? '').trim();
-                      final gstPct =
-                          (it['gst_percent'] as num?)?.toDouble() ?? 0;
-
-                      final subLabel = [
-                        if (varName.isNotEmpty) varName,
-                        if (note.isNotEmpty) note,
-                      ].join(' · ');
-
-                      return Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 6,
-                        ),
-                        decoration: const BoxDecoration(
-                          border: Border(
-                            left: BorderSide(color: Color(0xFFBDBDBD)),
-                            right: BorderSide(color: Color(0xFFBDBDBD)),
-                            bottom: BorderSide(color: Color(0xFFE0E0E0)),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (showCatHdr)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 3),
-                                child: Text(
-                                  'CATEGORY : $catName${hsn.isNotEmpty ? '  HSN $hsn' : ''}${gstPct > 0 ? '  GST ${fmtShort(gstPct)}%' : ''}',
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.black54,
-                                  ),
-                                ),
-                              ),
-                            Text.rich(
-                              TextSpan(
-                                children: [
+                              const plainStyle = TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.black87,
+                              );
+                              final breakdownSpans = <InlineSpan>[];
+                              if (discAmt > 0.005) {
+                                breakdownSpans.add(
                                   TextSpan(
-                                    text:
-                                        '${idx + 1}>${itemName.toUpperCase()} ',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.black,
-                                    ),
-                                  ),
-                                  TextSpan(
-                                    text:
-                                        '@${fmtShort(rate)}${vaAmt > 0.005 ? ' +VA${fmtShort(vaAmt)}' : ''} =${fmtShort(rate + (vaAmt / (effQty <= 0 ? 1 : effQty)))}',
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.black87,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (unitShort == 'gr' ||
-                                unitShort == 'gm' ||
-                                breakdownSpans.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 1),
-                                child: Text.rich(
-                                  TextSpan(
+                                    text: discPct > 0
+                                        ? '-${fmtShort(discPct)}%(${fmtShort(discAmt)}) '
+                                        : '-${fmtShort(discAmt)} ',
                                     style: plainStyle,
-                                    children: [
-                                      if (unitShort == 'gr' ||
-                                          unitShort == 'gm')
-                                        TextSpan(
-                                          text:
-                                              'x${fmtShort(qty)}$unitShort =${taxable.toStringAsFixed(1)} ',
+                                  ),
+                                );
+                              }
+                              if (vaAmt > 0.005) {
+                                breakdownSpans.add(
+                                  TextSpan(
+                                    text: '+VA${fmtShort(vaAmt)} ',
+                                    style: plainStyle,
+                                  ),
+                                );
+                              }
+                              if (rOff.abs() > 0.05) {
+                                breakdownSpans.add(
+                                  TextSpan(
+                                    text: rOff > 0
+                                        ? '-R.off${fmtShort(rOff)}'
+                                        : '+R.off${fmtShort(rOff.abs())}',
+                                    style: plainStyle,
+                                  ),
+                                );
+                              }
+
+                              final delta = vaAmt - discAmt;
+                              final perPcBase =
+                                  (gross + vaAmt) / (effQty <= 0 ? 1 : effQty);
+                              final catName =
+                                  (it['category_name'] as String? ?? '')
+                                      .trim()
+                                      .toUpperCase();
+                              final prevCatName = idx > 0
+                                  ? (items[idx - 1]['category_name']
+                                                as String? ??
+                                            '')
+                                        .trim()
+                                        .toUpperCase()
+                                  : '';
+                              final showCatHdr =
+                                  catName.isNotEmpty && catName != prevCatName;
+                              final hsn = (it['hsn_code'] as String? ?? '')
+                                  .trim();
+                              final gstPct =
+                                  (it['gst_percent'] as num?)?.toDouble() ?? 0;
+
+                              final subLabel = [
+                                if (varName.isNotEmpty) varName,
+                                if (note.isNotEmpty) note,
+                              ].join(' · ');
+
+                              return Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 6,
+                                ),
+                                decoration: const BoxDecoration(
+                                  border: Border(
+                                    left: BorderSide(color: Color(0xFFBDBDBD)),
+                                    right: BorderSide(color: Color(0xFFBDBDBD)),
+                                    bottom: BorderSide(
+                                      color: Color(0xFFE0E0E0),
+                                    ),
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (showCatHdr)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 3,
                                         ),
-                                      ...breakdownSpans,
+                                        child: Text(
+                                          'CATEGORY : $catName${hsn.isNotEmpty ? '  HSN $hsn' : ''}${gstPct > 0 ? '  GST ${fmtShort(gstPct)}%' : ''}',
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.black54,
+                                          ),
+                                        ),
+                                      ),
+                                    Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text:
+                                                '${idx + 1}>${itemName.toUpperCase()} ',
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.black,
+                                            ),
+                                          ),
+                                          TextSpan(
+                                            text:
+                                                '@${fmtShort(rate)}${vaAmt > 0.005 ? ' +VA${fmtShort(vaAmt)}' : ''} =${fmtShort(rate + (vaAmt / (effQty <= 0 ? 1 : effQty)))}',
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.black87,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (unitShort == 'gr' ||
+                                        unitShort == 'gm' ||
+                                        breakdownSpans.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 1),
+                                        child: Text.rich(
+                                          TextSpan(
+                                            style: plainStyle,
+                                            children: [
+                                              if (unitShort == 'gr' ||
+                                                  unitShort == 'gm')
+                                                TextSpan(
+                                                  text:
+                                                      'x${fmtShort(qty)}$unitShort =${taxable.toStringAsFixed(1)} ',
+                                                ),
+                                              ...breakdownSpans,
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    if (subLabel.isNotEmpty) ...[
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        subLabel,
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          color: Colors.black45,
+                                        ),
+                                      ),
                                     ],
-                                  ),
+                                    const SizedBox(height: 3),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          flex: 15,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerLeft,
+                                            child: Text(
+                                              perPcBase.toStringAsFixed(2),
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: Colors.black,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 8,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.center,
+                                            child: Text(
+                                              'X ${fmtShort(effQty)} PC',
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.black,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 11,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerRight,
+                                            child: Text(
+                                              '=${(gross + vaAmt).toStringAsFixed(0)}',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: Colors.black,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 10,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerRight,
+                                            child: Text(
+                                              delta < 0
+                                                  ? delta.toStringAsFixed(0)
+                                                  : '+${delta.toStringAsFixed(0)}',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.black54,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 11,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerRight,
+                                            child: Text(
+                                              '=${taxable.toStringAsFixed(1)}',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: Colors.black,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 10,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerRight,
+                                            child: Text(
+                                              '+${gstAmt.toStringAsFixed(1)}',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: Colors.black,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 12,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerRight,
+                                            child: Text(
+                                              '=${finalLine.round()}',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w900,
+                                                color: Colors.black,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (salesman.isNotEmpty ||
+                                        helper.isNotEmpty ||
+                                        assembler.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              salesman.isEmpty ? '-' : salesman,
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                color: Colors.black54,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              helper.isEmpty ? '-' : helper,
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                color: Colors.black54,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              assembler.isEmpty
+                                                  ? '-'
+                                                  : assembler,
+                                              textAlign: TextAlign.right,
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                color: Colors.black54,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        // Table Footer Totals Row
+                        Builder(
+                          builder: (_) {
+                            double pcOnlyCount = 0;
+                            double gramItemPcs = 0;
+                            double totalGrams = 0;
+                            for (final it in items) {
+                              final unit = (it['unit'] as String? ?? '')
+                                  .trim()
+                                  .toLowerCase();
+                              final wt =
+                                  (it['weight_grams'] as num?)?.toDouble() ?? 0;
+                              final qty =
+                                  (it['quantity'] as num?)?.toDouble() ?? 0;
+                              final isGram =
+                                  unit == 'gr' || unit == 'gm' || wt > 0;
+                              final pcs = _billItemPieces(it);
+                              if (isGram) {
+                                gramItemPcs += pcs;
+                                totalGrams += wt > 0 ? wt : qty;
+                              } else {
+                                pcOnlyCount += pcs;
+                              }
+                            }
+                            final totQty = pcOnlyCount + gramItemPcs;
+                            String fmtShortQty(double v) =>
+                                (v - v.roundToDouble()).abs() < 0.005
+                                ? v.round().toString()
+                                : v.toStringAsFixed(1);
+                            final String qLabel;
+                            if (pcOnlyCount > 0 && gramItemPcs > 0) {
+                              qLabel =
+                                  '${fmtShortQty(pcOnlyCount)} pc +${fmtShortQty(gramItemPcs)} pc (${fmtShortQty(totalGrams)}gr)= ${fmtShortQty(totQty)} pc';
+                            } else if (gramItemPcs > 0) {
+                              qLabel =
+                                  '${fmtShortQty(gramItemPcs)} pc (${fmtShortQty(totalGrams)}gr)';
+                            } else {
+                              qLabel = '${fmtShortQty(totQty)} pc';
+                            }
+                            final totGross = items.fold<double>(0, (s, it) {
+                              final q =
+                                  (it['quantity'] as num?)?.toDouble() ?? 1;
+                              final r =
+                                  (it['unit_price'] as num?)?.toDouble() ?? 0;
+                              return s +
+                                  ((it['gross_amount'] as num?)?.toDouble() ??
+                                      r * q);
+                            });
+                            final totDisc = items.fold<double>(
+                              0,
+                              (s, it) =>
+                                  s +
+                                  ((it['discount_amount'] as num?)
+                                          ?.toDouble() ??
+                                      0),
+                            );
+                            final totVa = items.fold<double>(
+                              0,
+                              (s, it) =>
+                                  s +
+                                  ((it['value_addition_amount'] as num?)
+                                          ?.toDouble() ??
+                                      0),
+                            );
+                            final totDelta = totVa - totDisc;
+                            final totTaxable = items.fold<double>(
+                              0,
+                              (s, it) =>
+                                  s +
+                                  ((it['taxable_amount'] as num?)?.toDouble() ??
+                                      0),
+                            );
+                            final totGst = items.fold<double>(
+                              0,
+                              (s, it) =>
+                                  s +
+                                  ((it['gst_amount'] as num?)?.toDouble() ?? 0),
+                            );
+                            final totFinal = items.fold<double>(
+                              0,
+                              (s, it) =>
+                                  s +
+                                  ((it['final_amount'] as num?)?.toDouble() ??
+                                      (it['total_amount'] as num?)
+                                          ?.toDouble() ??
+                                      0),
+                            );
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF2F2F2),
+                                border: Border.all(
+                                  color: const Color(0xFF757575),
                                 ),
                               ),
-                            if (subLabel.isNotEmpty) ...[
-                              const SizedBox(height: 1),
-                              Text(
-                                subLabel,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  color: Colors.black45,
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                Expanded(
-                                  flex: 15,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      perPcBase.toStringAsFixed(2),
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.black,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 8,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      'X ${fmtShort(effQty)} PC',
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.black,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 11,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerRight,
-                                    child: Text(
-                                      '=${(gross + vaAmt).toStringAsFixed(0)}',
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.black,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 10,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerRight,
-                                    child: Text(
-                                      delta < 0
-                                          ? delta.toStringAsFixed(0)
-                                          : '+${delta.toStringAsFixed(0)}',
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.black54,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 11,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerRight,
-                                    child: Text(
-                                      '=${taxable.toStringAsFixed(1)}',
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.black,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 10,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerRight,
-                                    child: Text(
-                                      '+${gstAmt.toStringAsFixed(1)}',
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.black,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 12,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerRight,
-                                    child: Text(
-                                      '=${finalLine.round()}',
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w900,
-                                        color: Colors.black,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (salesman.isNotEmpty ||
-                                helper.isNotEmpty ||
-                                assembler.isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Row(
+                              child: Row(
                                 children: [
                                   Expanded(
-                                    child: Text(
-                                      salesman.isEmpty ? '-' : salesman,
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        color: Colors.black54,
+                                    flex: 23,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        qLabel,
+                                        textAlign: TextAlign.left,
+                                        style: const TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.black,
+                                        ),
                                       ),
                                     ),
                                   ),
                                   Expanded(
-                                    child: Text(
-                                      helper.isEmpty ? '-' : helper,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        color: Colors.black54,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Text(
-                                      assembler.isEmpty ? '-' : assembler,
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        color: Colors.black54,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                // Table Footer Totals Row
-                Builder(
-                  builder: (_) {
-                    final totQty = items.fold<double>(
-                      0,
-                      (s, it) => s + _billItemPieces(it),
-                    );
-                    final totGross = items.fold<double>(0, (s, it) {
-                      final q = (it['quantity'] as num?)?.toDouble() ?? 1;
-                      final r = (it['unit_price'] as num?)?.toDouble() ?? 0;
-                      return s +
-                          ((it['gross_amount'] as num?)?.toDouble() ?? r * q);
-                    });
-                    final totDisc = items.fold<double>(
-                      0,
-                      (s, it) =>
-                          s + ((it['discount_amount'] as num?)?.toDouble() ?? 0),
-                    );
-                    final totVa = items.fold<double>(
-                      0,
-                      (s, it) =>
-                          s +
-                          ((it['value_addition_amount'] as num?)?.toDouble() ??
-                              0),
-                    );
-                    final totDelta = totVa - totDisc;
-                    final totTaxable = items.fold<double>(
-                      0,
-                      (s, it) =>
-                          s + ((it['taxable_amount'] as num?)?.toDouble() ?? 0),
-                    );
-                    final totGst = items.fold<double>(
-                      0,
-                      (s, it) =>
-                          s + ((it['gst_amount'] as num?)?.toDouble() ?? 0),
-                    );
-                    final totFinal = items.fold<double>(
-                      0,
-                      (s, it) =>
-                          s +
-                          ((it['final_amount'] as num?)?.toDouble() ??
-                              (it['total_amount'] as num?)?.toDouble() ??
-                              0),
-                    );
-                    final qLabel = totQty == totQty.roundToDouble()
-                        ? '${totQty.round()} pc'
-                        : '${totQty.toStringAsFixed(2)} pc';
-                    return Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF2F2F2),
-                        border: Border.all(color: const Color(0xFF757575)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Spacer(flex: 15),
-                          Expanded(
-                            flex: 8,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.center,
-                              child: Text(
-                                qLabel,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.black,
-                                ),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 11,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerRight,
+                                    flex: 11,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerRight,
                                       child: Text(
                                         (totGross + totVa).toStringAsFixed(0),
                                         style: const TextStyle(
@@ -3469,7 +3767,7 @@ class _BillReceiptViewScreen extends StatelessWidget {
                                       fit: BoxFit.scaleDown,
                                       alignment: Alignment.centerRight,
                                       child: Text(
-                                        totTaxable.toStringAsFixed(1),
+                                        '=${totTaxable.toStringAsFixed(1)}',
                                         style: const TextStyle(
                                           fontSize: 10.5,
                                           fontWeight: FontWeight.w800,

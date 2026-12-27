@@ -8,11 +8,13 @@ import '../billing/billing_admin_screen.dart';
 class LeadBillIndexSummary extends StatelessWidget {
   final Map<String, dynamic> bill;
   final Map<String, String> employeeNames;
+  final VoidCallback? onVersionsTap;
 
   const LeadBillIndexSummary({
     super.key,
     required this.bill,
     required this.employeeNames,
+    this.onVersionsTap,
   });
 
   @override
@@ -87,14 +89,29 @@ class LeadBillIndexSummary extends StatelessWidget {
           _columns(const ['qty', 'amt', 'biller', 'cashier', 'user'], true),
           _columns(values, false),
           const Divider(height: 1.5, thickness: 1.5, color: AdminColors.charcoal),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            child: Text(
-              'versions ${versions.length}',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AdminColors.charcoal,
+          InkWell(
+            onTap: onVersionsTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: [
+                  Text(
+                    'versions ${versions.length}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                  if (onVersionsTap != null) ...[
+                    const Spacer(),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 16,
+                      color: AdminColors.muted,
+                    ),
+                  ],
+                ],
               ),
             ),
           ),

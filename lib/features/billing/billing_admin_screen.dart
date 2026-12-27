@@ -21,6 +21,8 @@ import '../incentives/incentives_screen.dart';
 import '../inventory/inventory_screen.dart';
 import '../items/item_models.dart';
 import '../items/items_repository.dart';
+import '../leads/lead_bill_index_summary.dart';
+import '../leads/lead_editor_screen.dart';
 import '../leads/leads_screen.dart';
 import '../payments/payments_screen.dart';
 import '../rates/rates_screen.dart';
@@ -651,75 +653,96 @@ class BillingRepository {
 
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(28),
+        pageFormat: PdfPageFormat.roll80,
+        margin: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 8),
         build: (_) => [
+          pw.Center(
+            child: pw.Text(
+              AppConstants.shopName.toUpperCase(),
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(
+                fontSize: 12.5,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+          ),
+          pw.Center(
+            child: pw.Text(
+              AppConstants.shopAddress,
+              textAlign: pw.TextAlign.center,
+              style: const pw.TextStyle(fontSize: 7),
+            ),
+          ),
+          pw.SizedBox(height: 3),
+          pw.Center(
+            child: pw.Text(
+              'TAX INVOICE',
+              style: pw.TextStyle(
+                fontSize: 8.5,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+          ),
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text(
-                    AppConstants.shopName.toUpperCase(),
-                    style: pw.TextStyle(
-                      fontSize: 20,
-                      fontWeight: pw.FontWeight.bold,
-                    ),
-                  ),
-                  pw.Text(
-                    AppConstants.shopAddress,
-                    style: const pw.TextStyle(fontSize: 10),
-                  ),
-                ],
+              pw.Text(
+                '${bill['bill_number'] ?? 'BILL'}',
+                style: pw.TextStyle(
+                  fontSize: 7.5,
+                  fontWeight: pw.FontWeight.bold,
+                ),
               ),
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.end,
-                children: [
-                  pw.Text(
-                    'TAX INVOICE',
-                    style: pw.TextStyle(
-                      fontSize: 12,
-                      fontWeight: pw.FontWeight.bold,
-                    ),
-                  ),
-                  pw.Text('${bill['bill_number'] ?? 'BILL'}'),
-                  pw.Text(
-                    AppFormat.dateTime(
-                      DateTime.tryParse(bill['bill_date'] as String? ?? '') ??
-                          DateTime.tryParse(
-                            bill['created_at'] as String? ?? '',
-                          ) ??
-                          DateTime.now(),
-                    ),
-                    style: const pw.TextStyle(fontSize: 9),
-                  ),
-                ],
+              pw.Text(
+                AppFormat.dateTime(
+                  DateTime.tryParse(bill['bill_date'] as String? ?? '') ??
+                      DateTime.tryParse(
+                        bill['created_at'] as String? ?? '',
+                      ) ??
+                      DateTime.now(),
+                ),
+                style: const pw.TextStyle(fontSize: 7),
               ),
             ],
           ),
-          pw.Divider(),
+          pw.Divider(thickness: 0.6),
           pw.Text(
-            'Customer: $custName${custPhone.isNotEmpty ? '   |   Phone: $custPhone' : ''}',
-            style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5),
+            'Customer: $custName${custPhone.isNotEmpty ? ' | $custPhone' : ''}',
+            style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 7.5),
           ),
           if (notes.isNotEmpty) ...[
-            pw.SizedBox(height: 4),
-            pw.Text(notes, style: const pw.TextStyle(fontSize: 9.5)),
+            pw.SizedBox(height: 2),
+            pw.Text(notes, style: const pw.TextStyle(fontSize: 7)),
           ],
-          pw.SizedBox(height: 12),
+          pw.SizedBox(height: 6),
           if (items.isEmpty)
-            pw.Text('No line items recorded on this bill.')
+            pw.Text(
+              'No line items recorded on this bill.',
+              style: const pw.TextStyle(fontSize: 7),
+            )
           else
             pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(
+                fontSize: 5.5,
+                fontWeight: pw.FontWeight.bold,
+              ),
+              cellStyle: const pw.TextStyle(fontSize: 5.5),
+              cellPadding: const pw.EdgeInsets.symmetric(
+                horizontal: 1.5,
+                vertical: 2,
+              ),
+              headerPadding: const pw.EdgeInsets.symmetric(
+                horizontal: 1.5,
+                vertical: 2,
+              ),
               headers: [
-                'Item / Variant',
+                'Item',
                 'HSN',
                 'Qty',
                 'Rate',
                 'Disc',
                 'VA',
-                'Taxable',
+                'Sum',
                 'GST',
                 'Total',
               ],
@@ -728,32 +751,179 @@ class BillingRepository {
                     (i) => [
                       '${i['item_name'] ?? ''}${(i['variant_name'] as String? ?? '').isNotEmpty ? ' - ${i['variant_name']}' : ''}',
                       '${i['hsn_code'] ?? ''}',
-                      '${i['quantity'] ?? 1} ${i['unit'] ?? ''}',
-                      'Rs.${((i['unit_price'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}',
-                      'Rs.${((i['discount_amount'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}',
-                      'Rs.${((i['value_addition_amount'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}',
-                      'Rs.${((i['taxable_amount'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}',
-                      'Rs.${((i['gst_amount'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}',
-                      'Rs.${((i['final_amount'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}',
+                      '${i['quantity'] ?? 1}${i['unit'] ?? ''}',
+                      ((i['unit_price'] as num?)?.toDouble() ?? 0)
+                          .toStringAsFixed(0),
+                      ((i['discount_amount'] as num?)?.toDouble() ?? 0)
+                          .toStringAsFixed(0),
+                      ((i['value_addition_amount'] as num?)?.toDouble() ?? 0)
+                          .toStringAsFixed(0),
+                      ((i['taxable_amount'] as num?)?.toDouble() ?? 0)
+                          .toStringAsFixed(1),
+                      ((i['gst_amount'] as num?)?.toDouble() ?? 0)
+                          .toStringAsFixed(1),
+                      ((i['final_amount'] as num?)?.toDouble() ?? 0)
+                          .toStringAsFixed(0),
                     ],
                   )
                   .toList(),
             ),
-          pw.SizedBox(height: 14),
+          if (items.isNotEmpty)
+            () {
+              double pcOnly = 0;
+              double gmPcs = 0;
+              double gmWt = 0;
+              double sumGross = 0;
+              double sumDisc = 0;
+              double sumVa = 0;
+              double sumTaxable = 0;
+              double sumGst = 0;
+              double sumFinal = 0;
+              for (final i in items) {
+                final u = (i['unit'] as String? ?? '').trim().toLowerCase();
+                final wt = (i['weight_grams'] as num?)?.toDouble() ?? 0;
+                final q = (i['quantity'] as num?)?.toDouble() ?? 1;
+                final pc = (i['piece_count'] as num?)?.toDouble();
+                final isGm = u == 'gr' || u == 'gm' || wt > 0;
+                final effPc = isGm
+                    ? (pc != null && pc > 0 ? pc : 1.0)
+                    : (pc != null && pc > 0 ? pc : q);
+                if (isGm) {
+                  gmPcs += effPc;
+                  gmWt += wt > 0 ? wt : q;
+                } else {
+                  pcOnly += effPc;
+                }
+                final r = (i['unit_price'] as num?)?.toDouble() ?? 0;
+                sumGross +=
+                    (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
+                sumDisc += (i['discount_amount'] as num?)?.toDouble() ?? 0;
+                sumVa +=
+                    (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
+                sumTaxable += (i['taxable_amount'] as num?)?.toDouble() ?? 0;
+                sumGst += (i['gst_amount'] as num?)?.toDouble() ?? 0;
+                sumFinal += (i['final_amount'] as num?)?.toDouble() ?? 0;
+              }
+              final totPc = pcOnly + gmPcs;
+              String f(double v) =>
+                  (v - v.roundToDouble()).abs() < 0.005
+                      ? v.round().toString()
+                      : v.toStringAsFixed(1);
+              final qText = (pcOnly > 0 && gmPcs > 0)
+                  ? '${f(pcOnly)} pc +${f(gmPcs)} pc (${f(gmWt)}gr)= ${f(totPc)} pc'
+                  : (gmPcs > 0
+                        ? '${f(gmPcs)} pc (${f(gmWt)}gr)'
+                        : '${f(totPc)} pc');
+              final delta = sumVa - sumDisc;
+              final dText = delta < 0
+                  ? delta.toStringAsFixed(0)
+                  : '+${delta.toStringAsFixed(0)}';
+              return pw.Container(
+                padding: const pw.EdgeInsets.symmetric(
+                  horizontal: 3,
+                  vertical: 3,
+                ),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.grey200,
+                  border: pw.Border.all(color: PdfColors.grey700, width: 0.6),
+                ),
+                child: pw.Row(
+                  children: [
+                    pw.Expanded(
+                      flex: 28,
+                      child: pw.Text(
+                        qText,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 10,
+                      child: pw.Text(
+                        (sumGross + sumVa).toStringAsFixed(0),
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 9,
+                      child: pw.Text(
+                        dText,
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 11,
+                      child: pw.Text(
+                        '=${sumTaxable.toStringAsFixed(1)}',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 9,
+                      child: pw.Text(
+                        '+${sumGst.toStringAsFixed(1)}',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 11,
+                      child: pw.Text(
+                        '=${sumFinal.round()}',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }(),
+          pw.SizedBox(height: 8),
           pw.Align(
             alignment: pw.Alignment.centerRight,
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.end,
               children: [
                 pw.Text(
-                  'Taxable: Rs. ${taxableAmt.toStringAsFixed(2)}   |   GST: Rs. ${gstAmt.toStringAsFixed(2)}   |   Round Off: Rs. ${roundOffAmt.toStringAsFixed(2)}',
-                  style: const pw.TextStyle(fontSize: 10),
+                  'Taxable: Rs.${taxableAmt.toStringAsFixed(2)} | GST: Rs.${gstAmt.toStringAsFixed(2)}',
+                  style: const pw.TextStyle(fontSize: 6.8),
                 ),
-                pw.SizedBox(height: 4),
                 pw.Text(
-                  'Grand Total: Rs. ${finalAmt.toStringAsFixed(2)}   |   Paid: Rs. ${paidAmt.toStringAsFixed(2)}   |   Balance: Rs. ${balanceDue.toStringAsFixed(2)}',
+                  'Round Off: Rs.${roundOffAmt.toStringAsFixed(2)}',
+                  style: const pw.TextStyle(fontSize: 6.8),
+                ),
+                pw.SizedBox(height: 2),
+                pw.Text(
+                  'Total: Rs.${finalAmt.toStringAsFixed(2)}',
                   style: pw.TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 8.5,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  'Paid: Rs.${paidAmt.toStringAsFixed(2)} | Bal: Rs.${balanceDue.toStringAsFixed(2)}',
+                  style: pw.TextStyle(
+                    fontSize: 7.2,
                     fontWeight: pw.FontWeight.bold,
                   ),
                 ),
@@ -795,16 +965,24 @@ final billsListProvider = FutureProvider<List<Map<String, dynamic>>>((ref) {
 class BillingAdminScreen extends ConsumerWidget {
   final LeadModel? initialLead;
   final Map<String, dynamic>? existingBill;
-  const BillingAdminScreen({super.key, this.initialLead, this.existingBill});
+  final int initialTabIndex;
+  final bool viewOnly;
+  const BillingAdminScreen({
+    super.key,
+    this.initialLead,
+    this.existingBill,
+    this.initialTabIndex = 0,
+    this.viewOnly = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // When opened from a Lead's "Create Bill" / "Update Bill" button, go straight to the POS Bill editor.
+    // When opened from a Lead's "Create Bill" / "Update Bill" button (or Version → View), go straight to the POS Bill editor.
     if (initialLead != null) {
       return PopScope(
-        canPop: false,
+        canPop: viewOnly,
         onPopInvokedWithResult: (didPop, _) async {
-          if (didPop) return;
+          if (didPop || viewOnly) return;
           FocusManager.instance.primaryFocus?.unfocus();
           final exit = await showDialog<bool>(
             context: context,
@@ -835,9 +1013,45 @@ class BillingAdminScreen extends ConsumerWidget {
           drawer: const AdminDrawer(),
           appBar: AppBar(
             leading: const AdminDrawerMenuButton(),
-            title: Text(existingBill != null ? 'Draft Bill' : 'Quick Bill'),
+            title: Text(
+              viewOnly
+                  ? 'Estimate (View Only)'
+                  : (existingBill != null ? 'Draft Bill' : 'Estimate'),
+            ),
             actions: [
-              if (existingBill != null && existingBill!['id'] != null)
+              if (viewOnly) ...[
+                IconButton(
+                  tooltip: 'Previous',
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+                IconButton(
+                  tooltip: 'Next',
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  onPressed: () => _quickBillViewKey.currentState?._openViewSummary(),
+                ),
+                IconButton(
+                  tooltip: 'Edit Bill',
+                  icon: const Icon(
+                    Icons.edit_rounded,
+                    color: AdminColors.goldDark,
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(
+                        builder: (_) => BillingAdminScreen(
+                          initialLead: initialLead,
+                          existingBill: existingBill,
+                          viewOnly: false,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+              if (!viewOnly &&
+                  existingBill != null &&
+                  existingBill!['id'] != null)
                 IconButton(
                   tooltip: 'Delete Bill',
                   icon: const Icon(
@@ -875,54 +1089,53 @@ class BillingAdminScreen extends ConsumerWidget {
             ],
           ),
           body: _QuickBillTab(
+            key: viewOnly ? _quickBillViewKey : null,
             initialLead: initialLead,
             existingBill: existingBill,
+            viewOnly: viewOnly,
           ),
         ),
       );
     }
 
-    // From Quick Bill tab / Drawer: show 4 tabs (Quick Bill, Recent Bills in Draft, Recently Saved Bills, All Bills).
-    return DefaultTabController(
-      length: 4,
-      child: Scaffold(
+    // Opened directly as "All Bills" from the drawer
+    if (initialTabIndex == 3) {
+      return Scaffold(
         drawer: const AdminDrawer(),
         appBar: AppBar(
           leading: const AdminDrawerMenuButton(),
-          title: const Text('Quick Bill'),
-          actions: [const BackButton()],
-          bottom: const TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            indicatorColor: AdminColors.goldDark,
-            labelColor: AdminColors.charcoal,
-            unselectedLabelColor: AdminColors.muted,
-            labelStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-            tabs: [
-              Tab(text: 'Quick Bill'),
-              Tab(text: 'Recent Bills in Draft'),
-              Tab(text: 'Recently Saved Bills'),
-              Tab(text: 'All Bills'),
-            ],
-          ),
+          title: const Text('All Bills'),
+          actions: const [BackButton()],
         ),
-        body: const TabBarView(
-          children: [
-            _QuickBillTab(),
-            BillsOnHoldScreen(embedded: true),
-            RecentEditBillsScreen(embedded: true),
-            _BillsListTab(),
-          ],
-        ),
+        body: const _BillsListTab(),
+      );
+    }
+
+    // Estimate screen (tabs hidden; access Draft/Saved/All Bills via drawer)
+    return Scaffold(
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        leading: const AdminDrawerMenuButton(),
+        title: const Text('Estimate'),
+        actions: const [BackButton()],
       ),
+      body: const _QuickBillTab(),
     );
   }
 }
 
+final _quickBillViewKey = GlobalKey<_QuickBillTabState>();
+
 class _QuickBillTab extends ConsumerStatefulWidget {
   final LeadModel? initialLead;
   final Map<String, dynamic>? existingBill;
-  const _QuickBillTab({this.initialLead, this.existingBill});
+  final bool viewOnly;
+  const _QuickBillTab({
+    super.key,
+    this.initialLead,
+    this.existingBill,
+    this.viewOnly = false,
+  });
 
   @override
   ConsumerState<_QuickBillTab> createState() => _QuickBillTabState();
@@ -1152,23 +1365,30 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     if (!mounted) return;
     final l = widget.initialLead;
     if (l != null) {
-      final restored = _restoreDraftFor(l.id);
-      if (!restored) {
+      if (widget.viewOnly) {
         _applyLead(l);
         if (widget.existingBill != null) {
           _applyExistingBill(widget.existingBill!);
         }
       } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
+        final restored = _restoreDraftFor(l.id);
+        if (!restored) {
+          _applyLead(l);
+          if (widget.existingBill != null) {
+            _applyExistingBill(widget.existingBill!);
+          }
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
                 content: Text('Restored saved draft for ${l.leadNumber}'),
                 duration: const Duration(seconds: 2),
               ),
             );
           }
         });
+        }
       }
     } else {
       _restoreDraftFor(null);
@@ -1786,6 +2006,69 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     );
   }
 
+  Future<void> _openViewSummary() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final employees = ref.read(employeesListProvider).value ?? [];
+    final bill = widget.existingBill;
+    final currentAdmin = ref.read(adminAuthProvider).admin;
+    final empNames = {for (final e in employees) e.id: e.fullName};
+    final previewBill = <String, dynamic>{
+      ...?bill,
+      'bill_number': (bill?['bill_number'] as String?) ?? '-',
+      'customer_name': _nameCtrl.text.trim(),
+      'customer_phone': _phoneCtrl.text.trim(),
+      'biller_name':
+          (bill?['biller_name'] as String?)?.trim().isNotEmpty == true
+          ? bill!['biller_name']
+          : (empNames[currentAdmin?.id ?? ''] ?? currentAdmin?.fullName ?? ''),
+      'cashier_name':
+          (bill?['cashier_name'] as String?)?.trim().isNotEmpty == true
+          ? bill!['cashier_name']
+          : (empNames[_cashierId ?? ''] ?? ''),
+    };
+    final nav = Navigator.of(context);
+    final lead = widget.initialLead;
+    final existing = widget.existingBill;
+    void switchToEdit() {
+      nav.pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => BillingAdminScreen(
+            initialLead: lead,
+            existingBill: existing,
+            viewOnly: false,
+          ),
+        ),
+      );
+    }
+
+    await nav.push(
+      MaterialPageRoute(
+        builder: (_) => BillSaveSummaryScreen(
+          lines: List<DraftBillLine>.from(_lines),
+          employees: employees,
+          initialPhone: _phoneCtrl.text.trim(),
+          initialBuyer: _nameCtrl.text.trim(),
+          initialBillerId: (bill?['biller_id'] as String?) ?? currentAdmin?.id,
+          initialCashierId: _cashierId,
+          draftKey: (bill?['id'] as String?) ?? _leadId ?? 'view_bill',
+          viewOnly: true,
+          onRequestEdit: switchToEdit,
+          onViewNext: () {
+            nav.push(
+              MaterialPageRoute(
+                builder: (_) => BillCompleteIncentiveScreen(
+                  bill: previewBill,
+                  incentiveShares: const [],
+                  itemCount: _lines.length,
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _openSaveSummaryAndSave() async {
     FocusManager.instance.primaryFocus?.unfocus();
     if (_lines.isEmpty) {
@@ -2295,7 +2578,28 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     final totalSum = _lines.fold<double>(0, (s, l) => s + l.taxableValue);
     final totalGst = _lines.fold<double>(0, (s, l) => s + l.gstAmount);
     final grandTotal = _lines.fold<double>(0, (s, l) => s + l.lineFinalAmount);
-    final totalPcs = _lines.fold<double>(0, (s, l) => s + l.effectivePieces);
+    double pcOnlyCount = 0;
+    double gramItemPcs = 0;
+    double totalGrams = 0;
+    for (final l in _lines) {
+      final isGramLine = l.isGramUnit || l.weightGrams > 0;
+      if (isGramLine) {
+        gramItemPcs += l.effectivePieces;
+        totalGrams += l.weightGrams > 0 ? l.weightGrams : l.effectiveQty;
+      } else {
+        pcOnlyCount += l.effectivePieces;
+      }
+    }
+    final totalPcs = pcOnlyCount + gramItemPcs;
+    final String qtySummaryText;
+    if (pcOnlyCount > 0 && gramItemPcs > 0) {
+      qtySummaryText =
+          '${_fmtNum(pcOnlyCount)} pc +${_fmtNum(gramItemPcs)} pc (${_fmtNum(totalGrams)}gr)= ${_fmtNum(totalPcs)} pc';
+    } else if (gramItemPcs > 0) {
+      qtySummaryText = '${_fmtNum(gramItemPcs)} pc (${_fmtNum(totalGrams)}gr)';
+    } else {
+      qtySummaryText = '${_fmtNum(totalPcs)} pc';
+    }
     if (!_grandTotalFocus.hasFocus) {
       final formatted = grandTotal.round().toString();
       if (_grandTotalCtrl.text != formatted) {
@@ -2896,61 +3200,64 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
-                                        InkWell(
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                          onTap: () => _editLine(idx),
-                                          child: const Padding(
-                                            padding: EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
+                                        if (!widget.viewOnly) ...[
+                                          InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              6,
                                             ),
-                                            child: Icon(
-                                              Icons.edit_outlined,
-                                              size: 17,
-                                              color: AdminColors.charcoalSoft,
+                                            onTap: () => _editLine(idx),
+                                            child: const Padding(
+                                              padding: EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 2,
+                                              ),
+                                              child: Icon(
+                                                Icons.edit_outlined,
+                                                size: 17,
+                                                color: AdminColors.charcoalSoft,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        InkWell(
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                          onTap: () {
-                                            final itemName = l.variant.itemName;
-                                            confirmDeleteWithSnackBar(
-                                              context,
-                                              label: itemName,
-                                              onConfirm: () {
-                                                setState(
-                                                  () => _lines.removeAt(idx),
-                                                );
-                                                _saveDraft();
-                                                ScaffoldMessenger.of(
-                                                  context,
-                                                ).showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      '$itemName deleted',
+                                          InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                            onTap: () {
+                                              final itemName =
+                                                  l.variant.itemName;
+                                              confirmDeleteWithSnackBar(
+                                                context,
+                                                label: itemName,
+                                                onConfirm: () {
+                                                  setState(
+                                                    () => _lines.removeAt(idx),
+                                                  );
+                                                  _saveDraft();
+                                                  ScaffoldMessenger.of(
+                                                    context,
+                                                  ).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        '$itemName deleted',
+                                                      ),
                                                     ),
-                                                  ),
-                                                );
-                                              },
-                                            );
-                                          },
-                                          child: const Padding(
-                                            padding: EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                              vertical: 2,
-                                            ),
-                                            child: Icon(
-                                              Icons.delete_outline_rounded,
-                                              size: 17,
-                                              color: AdminColors.danger,
+                                                  );
+                                                },
+                                              );
+                                            },
+                                            child: const Padding(
+                                              padding: EdgeInsets.symmetric(
+                                                horizontal: 4,
+                                                vertical: 2,
+                                              ),
+                                              child: Icon(
+                                                Icons.delete_outline_rounded,
+                                                size: 17,
+                                                color: AdminColors.danger,
+                                              ),
                                             ),
                                           ),
-                                        ),
+                                        ],
                                       ],
                                     ),
                                     if (isDiscountMode)
@@ -3243,17 +3550,16 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                         const SizedBox(height: 3),
                         Row(
                           children: [
-                            const Spacer(flex: 15),
                             Expanded(
-                              flex: 8,
+                              flex: 23,
                               child: _fitTableCell(
-                                '${_fmtNum(totalPcs)} pc',
+                                qtySummaryText,
                                 const TextStyle(
-                                  fontSize: 12.5,
-                                  color: AdminColors.muted,
+                                  fontSize: 12,
+                                  color: AdminColors.charcoal,
                                   fontWeight: FontWeight.w600,
                                 ),
-                                Alignment.center,
+                                Alignment.centerLeft,
                               ),
                             ),
                             Expanded(
@@ -3279,7 +3585,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                             Expanded(
                               flex: 11,
                               child: _fitTableCell(
-                                _fmtNum(totalSum),
+                                '=${_fmtNum(totalSum)}',
                                 _tableValStyle.copyWith(
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -3332,7 +3638,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                   _posBarIconButton(
                     icon: Icons.remove_shopping_cart_outlined,
                     bg: const Color(0xFF8C2D2D),
-                    onTap: () async {
+                    onTap: widget.viewOnly
+                        ? null
+                        : () async {
                       if (_lines.isEmpty) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
@@ -3418,7 +3726,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                           borderRadius: BorderRadius.circular(9),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(9),
-                            onTap: _resetBillAmounts,
+                            onTap: widget.viewOnly ? null : _resetBillAmounts,
                             child: Container(
                               height: 36,
                               padding: const EdgeInsets.symmetric(
@@ -3467,7 +3775,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                       child: TextField(
                         controller: _grandTotalCtrl,
                         focusNode: _grandTotalFocus,
-                        enabled: _lines.isNotEmpty,
+                        enabled: !widget.viewOnly && _lines.isNotEmpty,
                         textAlign: TextAlign.right,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
@@ -3523,37 +3831,73 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  _posBarIconButton(
-                    icon: Icons.save_rounded,
-                    bg: const Color(0xFF3E6E58),
-                    onTap: _saving
-                        ? null
-                        : () {
-                            final admin = ref.read(adminAuthProvider).admin;
-                            final allowed =
-                                admin == null ||
-                                admin.isAdmin ||
-                                (widget.existingBill != null
-                                    ? admin.permissions.canEdit('billing')
-                                    : admin.permissions.canAdd('billing'));
-                            if (!allowed) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'You do not have billing permission.',
-                                  ),
+                  if (widget.viewOnly)
+                    Material(
+                      color: const Color(0xFF3E6E58),
+                      borderRadius: BorderRadius.circular(9),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: _openViewSummary,
+                        child: Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          alignment: Alignment.center,
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Next',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
                                 ),
-                              );
-                              return;
-                            }
-                            _openSaveSummaryAndSave();
-                          },
-                  ),
+                              ),
+                              SizedBox(width: 4),
+                              Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 17,
+                                color: Colors.white,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    _posBarIconButton(
+                      icon: Icons.save_rounded,
+                      bg: const Color(0xFF3E6E58),
+                      onTap: _saving
+                          ? null
+                          : () {
+                              final admin = ref.read(adminAuthProvider).admin;
+                              final allowed =
+                                  admin == null ||
+                                  admin.isAdmin ||
+                                  (widget.existingBill != null
+                                      ? admin.permissions.canEdit('billing')
+                                      : admin.permissions.canAdd('billing'));
+                              if (!allowed) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'You do not have billing permission.',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              _openSaveSummaryAndSave();
+                            },
+                    ),
                   const SizedBox(width: 6),
                   _posBarIconButton(
                     icon: Icons.search_rounded,
                     bg: const Color(0xFFE8931E),
-                    onTap: () => _openQuickItemSearch(variants),
+                    onTap: widget.viewOnly
+                        ? null
+                        : () => _openQuickItemSearch(variants),
                   ),
                 ],
               ),
@@ -3562,8 +3906,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         ),
 
         // Quick Item Picker (Category pills -> Item pills -> 3-col Variant tiles)
-        // Hidden while soft keyboard is open or viewport is too tight to prevent overflow.
-        if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+        // Hidden while soft keyboard is open, in viewOnly mode, or viewport is too tight.
+        if (!widget.viewOnly &&
+            MediaQuery.viewInsetsOf(context).bottom == 0 &&
             MediaQuery.sizeOf(context).height >= 540)
           Expanded(
             child: LayoutBuilder(
@@ -5259,7 +5604,23 @@ class _RecentEditBillsScreenState extends ConsumerState<RecentEditBillsScreen> {
         onRetry: () => ref.invalidate(billsListProvider),
       ),
       data: (bills) {
-        if (bills.isEmpty) {
+        int billSerial(Map<String, dynamic> b) {
+          final rawNo = (b['bill_number'] as String? ?? '').trim();
+          final digits = RegExp(r'\d+').allMatches(rawNo).map((m) => m.group(0)!).join();
+          return int.tryParse(digits) ?? 0;
+        }
+
+        final recentBills = List<Map<String, dynamic>>.from(bills)
+          ..sort((a, b) {
+            final sa = billSerial(a);
+            final sb = billSerial(b);
+            if (sa != sb) return sb.compareTo(sa);
+            final na = (a['bill_number'] as String? ?? '').trim();
+            final nb = (b['bill_number'] as String? ?? '').trim();
+            return nb.compareTo(na);
+          });
+
+        if (recentBills.isEmpty) {
           return const AdminEmptyView(
             icon: Icons.receipt_long_outlined,
             title: 'No recently saved bills',
@@ -5267,71 +5628,104 @@ class _RecentEditBillsScreenState extends ConsumerState<RecentEditBillsScreen> {
           );
         }
 
-        final rows = bills.map((b) {
-          final leadId = b['lead_id'] as String?;
-          final lead = leadId != null ? leadById[leadId] : null;
-          final items = List<Map<String, dynamic>>.from(
-            b['bill_items'] as List? ?? const [],
-          );
-          final itemNames = items
-              .map((it) => (it['item_name'] as String? ?? '').trim())
-              .where((s) => s.isNotEmpty)
-              .toSet()
-              .join(', ');
-          final custName = (b['customer_name'] as String? ?? '').trim();
-          final finalAmt = (b['final_amount'] as num?)?.toDouble() ?? 0;
-          final dt =
-              DateTime.tryParse(b['created_at'] as String? ?? '') ??
-              DateTime.tryParse(b['bill_date'] as String? ?? '') ??
-              DateTime.now();
-          final vNo = (b['bill_number'] as String? ?? '').trim();
-          final lNo = (lead?.leadNumber ?? '').trim();
-          final biller =
-              (b['biller_name'] as String?)?.trim() ??
-              empById[b['biller_id'] as String? ?? ''] ??
-              adminName;
-          final cashier = empById[b['cashier_id'] as String? ?? ''] ?? '-';
+        final displayBills = recentBills.take(30).toList();
 
-          return _BillRegisterRow(
-            dateText: _fmtRegisterDateTime(dt),
-            vNo: vNo.isEmpty ? '-' : vNo,
-            lNo: lNo.isEmpty ? '-' : lNo,
-            need: itemNames.isEmpty ? '-' : itemNames,
-            amt: finalAmt.round().toString(),
-            biller: biller.isEmpty ? '-' : biller.toUpperCase(),
-            cashier: cashier.toUpperCase(),
-            onTap: () {
+        return RefreshIndicator(
+          onRefresh: () async {
+            ref.invalidate(billsListProvider);
+            ref.invalidate(leadsListProvider);
+            ref.invalidate(employeesListProvider);
+          },
+          child: ListView.separated(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+            itemCount: displayBills.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 6),
+            itemBuilder: (_, idx) {
+              final raw = displayBills[idx];
+              final leadId = raw['lead_id'] as String?;
+              final lead = leadId != null ? leadById[leadId] : null;
+              final billerId = (raw['biller_id'] as String? ?? '').trim();
+              final cashierId = (raw['cashier_id'] as String? ?? '').trim();
+              // Preserve existing API keys; fill only if absent/empty.
+              final enriched = <String, dynamic>{
+                ...raw,
+                if ((raw['biller_name'] as String? ?? '').trim().isEmpty)
+                  'biller_name': empById[billerId] ?? adminName,
+                if ((raw['cashier_name'] as String? ?? '').trim().isEmpty)
+                  'cashier_name': empById[cashierId] ?? '',
+              };
+              final dt =
+                  DateTime.tryParse(raw['created_at'] as String? ?? '') ??
+                  DateTime.tryParse(raw['bill_date'] as String? ?? '') ??
+                  DateTime.now();
+              final vNo = (raw['bill_number'] as String? ?? '').trim();
+              final custName = (raw['customer_name'] as String? ?? '').trim();
+
               final targetLead =
                   lead ??
                   LeadModel(
                     id: leadId ?? '',
                     leadNumber: vNo.isNotEmpty ? vNo : 'BILL',
                     customerName: custName,
-                    customerPhone: b['customer_phone'] as String? ?? '',
+                    customerPhone: raw['customer_phone'] as String? ?? '',
                     requirement: '',
                     status: 'won',
                     leadDate: dt,
                   );
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => BillingAdminScreen(
-                    initialLead: targetLead,
-                    existingBill: b,
-                  ),
+
+              final billItems = (raw['bill_items'] as List? ?? const []);
+              final totalQty = billItems.fold<double>(0, (sum, item) {
+                final m = item as Map;
+                final pc = (m['piece_count'] as num?)?.toDouble() ?? 0;
+                if (pc > 0) return sum + pc;
+                final u = (m['unit'] as String? ?? 'pc').trim().toLowerCase();
+                if (u == 'gr' || u == 'gm') return sum + 1;
+                return sum + ((m['quantity'] as num?)?.toDouble() ?? 0);
+              });
+              final versions = BillVersionStore.versionsFor(
+                enriched,
+                fallbackBiller: (enriched['biller_name'] as String? ?? '')
+                    .trim(),
+                fallbackCashier: (enriched['cashier_name'] as String? ?? '')
+                    .trim(),
+                fallbackQty: totalQty,
+              );
+
+              return InkWell(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => BillingAdminScreen(
+                        initialLead: targetLead,
+                        existingBill: enriched,
+                      ),
+                    ),
+                  );
+                },
+                child: LeadBillIndexSummary(
+                  bill: enriched,
+                  employeeNames: empById,
+                  onVersionsTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => BillVersionsScreen(
+                          bill: enriched,
+                          lead: targetLead,
+                          versions: versions,
+                          onEdited: () {
+                            ref.invalidate(billsListProvider);
+                            ref.invalidate(leadsListProvider);
+                            ref.invalidate(employeesListProvider);
+                          },
+                        ),
+                      ),
+                    );
+                  },
                 ),
               );
             },
-          );
-        }).toList();
-
-        return _BillsRegisterTable(
-          heading: 'RECENTLY SAVED BILLS',
-          rows: rows,
-          onRefresh: () async {
-            ref.invalidate(billsListProvider);
-            ref.invalidate(leadsListProvider);
-            ref.invalidate(employeesListProvider);
-          },
+          ),
         );
       },
     );
@@ -5372,6 +5766,120 @@ class _BillsListTab extends ConsumerWidget {
     );
   }
 }
+
+class UnassignedBillsScreen extends ConsumerWidget {
+  const UnassignedBillsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final billsAsync = ref.watch(billsListProvider);
+    final employees = ref.watch(employeesListProvider).value ?? [];
+    final empById = {for (final e in employees) e.id: e.fullName};
+
+    final body = billsAsync.when(
+      loading: () => const AdminLoadingView(),
+      error: (e, _) => AdminErrorView(
+        error: e.toString(),
+        onRetry: () => ref.invalidate(billsListProvider),
+      ),
+      data: (bills) {
+        final unassigned = bills.where((b) {
+          final leadId = (b['lead_id'] as String? ?? '').trim();
+          return leadId.isEmpty;
+        }).toList();
+
+        if (unassigned.isEmpty) {
+          return const AdminEmptyView(
+            icon: Icons.assignment_late_outlined,
+            title: 'No un-assigned bills',
+            subtitle: 'Bills not linked to any lead will appear here.',
+          );
+        }
+
+        final rows = unassigned.map((b) {
+          final dt =
+              DateTime.tryParse(b['bill_date'] as String? ?? '') ??
+              DateTime.tryParse(b['created_at'] as String? ?? '') ??
+              DateTime.now();
+          final vNo = (b['bill_number'] as String? ?? '').trim();
+          final custName = (b['customer_name'] as String? ?? '').trim();
+          final notes = (b['notes'] as String? ?? '').trim();
+          final finalAmt = (b['final_amount'] as num?)?.toDouble() ?? 0;
+          final billerId = (b['biller_id'] as String? ?? '').trim();
+          final cashierId = (b['cashier_id'] as String? ?? '').trim();
+          final billerName = (b['biller_name'] as String? ?? '').trim().isNotEmpty
+              ? (b['biller_name'] as String).trim()
+              : (empById[billerId] ?? '');
+          final cashierName =
+              (b['cashier_name'] as String? ?? '').trim().isNotEmpty
+                  ? (b['cashier_name'] as String).trim()
+                  : (empById[cashierId] ?? '');
+
+          return _BillRegisterRow(
+            dateText: _fmtRegisterDateTime(dt),
+            vNo: vNo,
+            lNo: '-',
+            need: custName.isNotEmpty ? custName : notes,
+            amt: finalAmt.round().toString(),
+            biller: billerName,
+            cashier: cashierName,
+            onTap: () {
+              final targetLead = LeadModel(
+                id: '',
+                leadNumber: vNo.isNotEmpty ? vNo : 'BILL',
+                customerName: custName,
+                customerPhone: b['customer_phone'] as String? ?? '',
+                requirement: notes,
+                status: 'open',
+                leadDate: dt,
+              );
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => BillingAdminScreen(
+                    initialLead: targetLead,
+                    existingBill: b,
+                  ),
+                ),
+              );
+            },
+          );
+        }).toList();
+
+        return _BillsRegisterTable(
+          heading: 'UN-ASSIGNED BILLS',
+          rows: rows,
+          onRefresh: () async {
+            ref.invalidate(billsListProvider);
+            ref.invalidate(leadsListProvider);
+            ref.invalidate(employeesListProvider);
+          },
+        );
+      },
+    );
+
+    return Scaffold(
+      drawer: const AdminDrawer(),
+      appBar: AppBar(
+        leading: const AdminDrawerMenuButton(),
+        title: const Text('Un-assigned Bills'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () {
+              ref.invalidate(billsListProvider);
+              ref.invalidate(leadsListProvider);
+              ref.invalidate(employeesListProvider);
+            },
+          ),
+          const BackButton(),
+        ],
+      ),
+      body: body,
+    );
+  }
+}
+
 
 class BillsOnHoldScreen extends ConsumerStatefulWidget {
   final bool embedded;

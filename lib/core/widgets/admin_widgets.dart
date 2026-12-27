@@ -480,7 +480,7 @@ class AdminErrorView extends StatelessWidget {
     final friendlyError = SupabaseService.formatErrorString(error);
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Card(
           child: Padding(
@@ -548,7 +548,7 @@ class AdminEmptyView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Card(
           child: Padding(

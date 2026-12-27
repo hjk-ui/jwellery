@@ -52,7 +52,8 @@ final paymentsListProvider = FutureProvider<List<Map<String, dynamic>>>((ref) {
 });
 
 class PaymentsAdminScreen extends ConsumerWidget {
-  const PaymentsAdminScreen({super.key});
+  final String? titleOverride;
+  const PaymentsAdminScreen({super.key, this.titleOverride});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -63,7 +64,7 @@ class PaymentsAdminScreen extends ConsumerWidget {
       drawer: const AdminDrawer(),
       appBar: AppBar(
         leading: const AdminDrawerMenuButton(),
-        title: const Text('Payment Management'),
+        title: Text(titleOverride ?? 'Payment Management'),
         actions: const [BackButton()],
       ),
       floatingActionButton: FloatingActionButton.extended(

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -12,7 +13,7 @@ import '../../core/utils/formatters.dart';
 import '../../shared/admin_shell.dart';
 import 'billing_admin_screen.dart';
 
-class BillCompleteIncentiveScreen extends StatefulWidget {
+class BillCompleteIncentiveScreen extends ConsumerStatefulWidget {
   final Map<String, dynamic> bill;
   final List<Map<String, dynamic>> incentiveShares;
   final int itemCount;
@@ -27,12 +28,12 @@ class BillCompleteIncentiveScreen extends StatefulWidget {
   });
 
   @override
-  State<BillCompleteIncentiveScreen> createState() =>
+  ConsumerState<BillCompleteIncentiveScreen> createState() =>
       _BillCompleteIncentiveScreenState();
 }
 
 class _BillCompleteIncentiveScreenState
-    extends State<BillCompleteIncentiveScreen> {
+    extends ConsumerState<BillCompleteIncentiveScreen> {
   bool _busy = false;
   late Map<String, dynamic> _bill;
   late List<Map<String, dynamic>> _shares;
@@ -166,17 +167,17 @@ class _BillCompleteIncentiveScreenState
         '${billDt.day.toString().padLeft(2, '0')}/${billDt.month.toString().padLeft(2, '0')}/${(billDt.year % 100).toString().padLeft(2, '0')}';
 
     pw.Widget kvLine(String label, String value) => pw.Padding(
-      padding: const pw.EdgeInsets.symmetric(vertical: 2),
+      padding: const pw.EdgeInsets.symmetric(vertical: 1),
       child: pw.Row(
         children: [
           pw.SizedBox(
-            width: 85,
-            child: pw.Text(label, style: const pw.TextStyle(fontSize: 10.5)),
+            width: 52,
+            child: pw.Text(label, style: const pw.TextStyle(fontSize: 7.5)),
           ),
           pw.Expanded(
             child: pw.Text(
               _pdfSafe(value),
-              style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+              style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
             ),
           ),
         ],
@@ -187,7 +188,7 @@ class _BillCompleteIncentiveScreenState
         pw.Container(
           decoration: const pw.BoxDecoration(
             border: pw.Border(
-              bottom: pw.BorderSide(color: PdfColors.grey400, width: 0.6),
+              bottom: pw.BorderSide(color: PdfColors.grey400, width: 0.5),
             ),
           ),
           child: pw.Row(
@@ -196,21 +197,21 @@ class _BillCompleteIncentiveScreenState
                 flex: 3,
                 child: pw.Container(
                   padding: const pw.EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+                    horizontal: 5,
+                    vertical: 2.5,
                   ),
                   decoration: const pw.BoxDecoration(
                     border: pw.Border(
                       right: pw.BorderSide(
                         color: PdfColors.grey600,
-                        width: 0.7,
+                        width: 0.5,
                       ),
                     ),
                   ),
                   child: pw.Text(
                     label,
                     style: pw.TextStyle(
-                      fontSize: 10,
+                      fontSize: 7.5,
                       fontWeight: bold
                           ? pw.FontWeight.bold
                           : pw.FontWeight.normal,
@@ -222,14 +223,14 @@ class _BillCompleteIncentiveScreenState
                 flex: 2,
                 child: pw.Container(
                   padding: const pw.EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+                    horizontal: 5,
+                    vertical: 2.5,
                   ),
                   child: pw.Text(
                     _pdfSafe(value),
                     textAlign: pw.TextAlign.right,
                     style: pw.TextStyle(
-                      fontSize: 10,
+                      fontSize: 7.5,
                       fontWeight: bold
                           ? pw.FontWeight.bold
                           : pw.FontWeight.normal,
@@ -243,42 +244,42 @@ class _BillCompleteIncentiveScreenState
 
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+        pageFormat: PdfPageFormat.roll80,
+        margin: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 8),
         build: (_) => [
-          pw.Text(
-            'subhash jewellers',
-            style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
+          pw.Center(
+            child: pw.Text(
+              'subhash jewellers',
+              style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold),
+            ),
           ),
-          pw.SizedBox(height: 2),
-          pw.Text(
-            'scf 31-32 sector 8.b inner market chandigarh',
-            style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+          pw.SizedBox(height: 1.5),
+          pw.Center(
+            child: pw.Text(
+              'scf 31-32 sector 8.b inner market chandigarh',
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(fontSize: 7.2, fontWeight: pw.FontWeight.bold),
+            ),
           ),
-          pw.Text(
-            'ph 7087140688',
-            style: const pw.TextStyle(fontSize: 10.5),
+          pw.Center(
+            child: pw.Text(
+              'ph 7087140688',
+              style: const pw.TextStyle(fontSize: 7.2),
+            ),
           ),
-          pw.SizedBox(height: 10),
+          pw.SizedBox(height: 5),
+          pw.Divider(thickness: 0.6),
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Row(
-                children: [
-                  pw.SizedBox(
-                    width: 85,
-                    child: pw.Text(
-                      'date',
-                      style: const pw.TextStyle(fontSize: 10.5),
-                    ),
-                  ),
-                  pw.Text(dateStr, style: const pw.TextStyle(fontSize: 10.5)),
-                ],
+              pw.Text(
+                'date: $dateStr',
+                style: const pw.TextStyle(fontSize: 7.5),
               ),
               pw.Text(
                 _pdfSafe('V.no $_billNo'),
                 style: pw.TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 7.5,
                   fontWeight: pw.FontWeight.bold,
                 ),
               ),
@@ -290,14 +291,22 @@ class _BillCompleteIncentiveScreenState
           kvLine('state', state == '0' ? '' : state),
           kvLine('gst no', gstNo),
           kvLine('phone', custPhone),
-          pw.SizedBox(height: 12),
+          pw.SizedBox(height: 6),
           if (items.isNotEmpty) ...[
             pw.TableHelper.fromTextArray(
               headerStyle: pw.TextStyle(
-                fontSize: 9.5,
+                fontSize: 6.2,
                 fontWeight: pw.FontWeight.bold,
               ),
-              cellStyle: const pw.TextStyle(fontSize: 9.5),
+              cellStyle: const pw.TextStyle(fontSize: 6.2),
+              cellPadding: const pw.EdgeInsets.symmetric(
+                horizontal: 2,
+                vertical: 2,
+              ),
+              headerPadding: const pw.EdgeInsets.symmetric(
+                horizontal: 2,
+                vertical: 2.5,
+              ),
               headers: ['Item', 'Qty', 'Rate', 'Disc', 'GST', 'Total'],
               data: items
                   .map(
@@ -318,71 +327,197 @@ class _BillCompleteIncentiveScreenState
                   )
                   .toList(),
             ),
-            pw.SizedBox(height: 14),
+            () {
+              double pcOnly = 0;
+              double gmPcs = 0;
+              double gmWt = 0;
+              double sumGross = 0;
+              double sumDisc = 0;
+              double sumVa = 0;
+              double sumTaxable = 0;
+              double sumGst = 0;
+              double sumFinal = 0;
+              for (final i in items) {
+                final u = (i['unit'] as String? ?? '').trim().toLowerCase();
+                final wt = (i['weight_grams'] as num?)?.toDouble() ?? 0;
+                final q = (i['quantity'] as num?)?.toDouble() ?? 1;
+                final pc = (i['piece_count'] as num?)?.toDouble();
+                final isGm = u == 'gr' || u == 'gm' || wt > 0;
+                final effPc = isGm
+                    ? (pc != null && pc > 0 ? pc : 1.0)
+                    : (pc != null && pc > 0 ? pc : q);
+                if (isGm) {
+                  gmPcs += effPc;
+                  gmWt += wt > 0 ? wt : q;
+                } else {
+                  pcOnly += effPc;
+                }
+                final r = (i['unit_price'] as num?)?.toDouble() ?? 0;
+                sumGross +=
+                    (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
+                sumDisc += (i['discount_amount'] as num?)?.toDouble() ?? 0;
+                sumVa +=
+                    (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
+                sumTaxable += (i['taxable_amount'] as num?)?.toDouble() ?? 0;
+                sumGst += (i['gst_amount'] as num?)?.toDouble() ?? 0;
+                sumFinal += (i['final_amount'] as num?)?.toDouble() ?? 0;
+              }
+              final totPc = pcOnly + gmPcs;
+              String f(double v) =>
+                  (v - v.roundToDouble()).abs() < 0.005
+                      ? v.round().toString()
+                      : v.toStringAsFixed(1);
+              final qText = (pcOnly > 0 && gmPcs > 0)
+                  ? '${f(pcOnly)} pc +${f(gmPcs)} pc (${f(gmWt)}gr)= ${f(totPc)} pc'
+                  : (gmPcs > 0
+                        ? '${f(gmPcs)} pc (${f(gmWt)}gr)'
+                        : '${f(totPc)} pc');
+              final delta = sumVa - sumDisc;
+              final dText = delta < 0
+                  ? delta.toStringAsFixed(0)
+                  : '+${delta.toStringAsFixed(0)}';
+              return pw.Container(
+                padding: const pw.EdgeInsets.symmetric(
+                  horizontal: 3,
+                  vertical: 3,
+                ),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.grey200,
+                  border: pw.Border.all(color: PdfColors.grey700, width: 0.6),
+                ),
+                child: pw.Row(
+                  children: [
+                    pw.Expanded(
+                      flex: 28,
+                      child: pw.Text(
+                        qText,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 10,
+                      child: pw.Text(
+                        (sumGross + sumVa).toStringAsFixed(0),
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 9,
+                      child: pw.Text(
+                        dText,
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 11,
+                      child: pw.Text(
+                        '=${sumTaxable.toStringAsFixed(1)}',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 9,
+                      child: pw.Text(
+                        '+${sumGst.toStringAsFixed(1)}',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(
+                      flex: 11,
+                      child: pw.Text(
+                        '=${sumFinal.round()}',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          fontSize: 5.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }(),
+            pw.SizedBox(height: 8),
           ],
-          pw.Align(
-            alignment: pw.Alignment.centerRight,
-            child: pw.Container(
-              width: 220,
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.grey700, width: 0.9),
-              ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                children: [
-                  rightStat('total =', _finalAmt.toStringAsFixed(0), bold: true),
-                  if (upiAmt > 0) rightStat('upi', upiAmt.toStringAsFixed(0)),
-                  if (cashAmt > 0) rightStat('cash', cashAmt.toStringAsFixed(0)),
-                  if (bankAmt > 0) rightStat('bank', bankAmt.toStringAsFixed(0)),
-                  if (cardAmt > 0) rightStat('card', cardAmt.toStringAsFixed(0)),
-                  rightStat('balance', balanceDue.toStringAsFixed(0)),
-                  if (promiseDate.isNotEmpty)
-                    rightStat('promise date', promiseDate),
-                  if (billerName.isNotEmpty) rightStat('biller', billerName),
-                  if (cashierName.isNotEmpty) rightStat('cashier', cashierName),
-                ],
-              ),
+          pw.Container(
+            width: double.infinity,
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(color: PdfColors.grey700, width: 0.7),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: [
+                rightStat('total =', _finalAmt.toStringAsFixed(0), bold: true),
+                if (upiAmt > 0) rightStat('upi', upiAmt.toStringAsFixed(0)),
+                if (cashAmt > 0) rightStat('cash', cashAmt.toStringAsFixed(0)),
+                if (bankAmt > 0) rightStat('bank', bankAmt.toStringAsFixed(0)),
+                if (cardAmt > 0) rightStat('card', cardAmt.toStringAsFixed(0)),
+                rightStat('balance', balanceDue.toStringAsFixed(0)),
+                if (promiseDate.isNotEmpty)
+                  rightStat('promise date', promiseDate),
+                if (billerName.isNotEmpty) rightStat('biller', billerName),
+                if (cashierName.isNotEmpty) rightStat('cashier', cashierName),
+              ],
             ),
           ),
-          pw.SizedBox(height: 14),
+          pw.SizedBox(height: 8),
           if (savedAmt.round() > 0) ...[
             pw.Center(
               child: pw.Text(
                 'you saved = ${savedAmt.toStringAsFixed(0)}',
                 style: pw.TextStyle(
-                  fontSize: 15,
+                  fontSize: 10,
                   fontWeight: pw.FontWeight.bold,
                 ),
               ),
             ),
-            pw.SizedBox(height: 4),
+            pw.SizedBox(height: 2),
           ],
           pw.Center(
             child: pw.Text(
               'thanks for shopping',
-              style: const pw.TextStyle(fontSize: 10.5),
+              style: const pw.TextStyle(fontSize: 7.5),
             ),
           ),
-          pw.SizedBox(height: 12),
+          pw.SizedBox(height: 6),
           pw.Text(
             'terms & conditions',
             style: pw.TextStyle(
-              fontSize: 10.5,
+              fontSize: 7.2,
               decoration: pw.TextDecoration.underline,
             ),
           ),
-          pw.SizedBox(height: 4),
+          pw.SizedBox(height: 2),
           pw.Text(
             'goods once sold will not be taken back',
-            style: const pw.TextStyle(fontSize: 9.5),
+            style: const pw.TextStyle(fontSize: 6.5),
           ),
           pw.Text(
             'all disputes are subject to chandigarh jurisdiction only',
-            style: const pw.TextStyle(fontSize: 9.5),
+            style: const pw.TextStyle(fontSize: 6.5),
           ),
           pw.Text(
             'no guarantee, no warranty, no return, no exchange, no repair',
-            style: const pw.TextStyle(fontSize: 9.5),
+            style: const pw.TextStyle(fontSize: 6.5),
           ),
         ],
       ),
@@ -681,7 +816,10 @@ class _BillCompleteIncentiveScreenState
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: AdminColors.danger),
                     ),
-                    onPressed: () => Navigator.of(context).pop(false),
+                    onPressed: () {
+                      ref.read(adminShellTabProvider.notifier).setTab(0);
+                      Navigator.of(context).popUntil((r) => r.isFirst);
+                    },
                     child: const Text(
                       'Exit',
                       style: TextStyle(
@@ -702,7 +840,10 @@ class _BillCompleteIncentiveScreenState
                       backgroundColor: const Color(0xFF3E6E58),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
-                    onPressed: () => Navigator.of(context).pop(true),
+                    onPressed: () {
+                      ref.read(adminShellTabProvider.notifier).setTab(2);
+                      Navigator.of(context).popUntil((r) => r.isFirst);
+                    },
                     child: const FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(

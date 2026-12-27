@@ -105,6 +105,7 @@ class LeadModel {
       leadNumber: json['lead_number'] as String? ?? '',
       leadDate:
           DateTime.tryParse(json['lead_date'] as String? ?? '') ??
+          DateTime.tryParse(json['created_at'] as String? ?? '') ??
           DateTime.now(),
       customerName: json['customer_name'] as String? ?? '',
       customerPhone: json['customer_phone'] as String? ?? '',
@@ -459,7 +460,15 @@ final leadsListProvider = FutureProvider<List<LeadModel>>((ref) {
 });
 
 class LeadsAdminScreen extends ConsumerStatefulWidget {
-  const LeadsAdminScreen({super.key});
+  final String? initialStatusFilter;
+  final bool onlyToday;
+  final String? titleOverride;
+  const LeadsAdminScreen({
+    super.key,
+    this.initialStatusFilter,
+    this.onlyToday = false,
+    this.titleOverride,
+  });
 
   @override
   ConsumerState<LeadsAdminScreen> createState() => _LeadsAdminScreenState();
@@ -467,7 +476,13 @@ class LeadsAdminScreen extends ConsumerStatefulWidget {
 
 class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
   final _searchCtrl = TextEditingController();
-  String? _statusFilter;
+  late String? _statusFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    _statusFilter = widget.initialStatusFilter;
+  }
 
   @override
   void dispose() {
@@ -499,7 +514,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
       drawer: const AdminDrawer(),
       appBar: AppBar(
         leading: const AdminDrawerMenuButton(),
-        title: const Text('Lead Management'),
+        title: Text(widget.titleOverride ?? 'Lead Management'),
         actions: const [BackButton()],
       ),
       floatingActionButton: canAddLead
@@ -520,37 +535,105 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                   onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
                     hintText:
-                        'Search lead #, customer, phone or requirement...',
+                        'Search name, requirement, date, team, won/lost/open...',
                     prefixIcon: Icon(Icons.search),
                   ),
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 36,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('All'),
-                        selected: _statusFilter == null,
-                        onSelected: (_) => setState(() => _statusFilter = null),
-                      ),
-                      const SizedBox(width: 8),
-                      for (final s in [
-                        ('won', 'Won'),
-                        ('lost', 'Lost'),
-                        ('open', 'Open'),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
+                  child: Builder(
+                    builder: (_) {
+                      final now = DateTime.now().toLocal();
+                      final scoped = (leadsAsync.value ?? const <LeadModel>[])
+                          .where((l) {
+                            if (!widget.onlyToday) return true;
+                            final d = l.leadDate.toLocal();
+                            return d.year == now.year &&
+                                d.month == now.month &&
+                                d.day == now.day;
+                          })
+                          .toList();
+                      final allCount = scoped.length;
+                      final wonCount = scoped
+                          .where((l) => l.status == 'won')
+                          .length;
+                      final lostCount = scoped
+                          .where((l) => l.status == 'lost')
+                          .length;
+                      final openCount = scoped
+                          .where((l) => l.status == 'open')
+                          .length;
+                      Widget compactChip(
+                        String label,
+                        bool selected,
+                        VoidCallback onTap,
+                      ) {
+                        return Expanded(
                           child: ChoiceChip(
-                            label: Text(s.$2),
-                            selected: _statusFilter == s.$1,
-                            onSelected: (_) =>
-                                setState(() => _statusFilter = s.$1),
+                            label: SizedBox(
+                              width: double.infinity,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            labelPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 2,
+                              vertical: 0,
+                            ),
+                            visualDensity: const VisualDensity(
+                              horizontal: -4,
+                              vertical: -3,
+                            ),
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            showCheckmark: false,
+                            selected: selected,
+                            onSelected: (_) => onTap(),
                           ),
-                        ),
-                    ],
+                        );
+                      }
+
+                      return Row(
+                        children: [
+                          compactChip(
+                            'All ($allCount)',
+                            _statusFilter == null,
+                            () => setState(() => _statusFilter = null),
+                          ),
+                          const SizedBox(width: 6),
+                          compactChip(
+                            'Won ($wonCount)',
+                            _statusFilter == 'won',
+                            () => setState(() => _statusFilter = 'won'),
+                          ),
+                          const SizedBox(width: 6),
+                          compactChip(
+                            'Lost ($lostCount)',
+                            _statusFilter == 'lost',
+                            () => setState(() => _statusFilter = 'lost'),
+                          ),
+                          const SizedBox(width: 6),
+                          compactChip(
+                            'Open ($openCount)',
+                            _statusFilter == 'open',
+                            () => setState(() => _statusFilter = 'open'),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ],
@@ -564,7 +647,16 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                 onRetry: () => ref.invalidate(leadsListProvider),
               ),
               data: (leads) {
+                final now = DateTime.now().toLocal();
                 final filtered = leads.where((l) {
+                  if (widget.onlyToday) {
+                    final d = l.leadDate.toLocal();
+                    if (d.year != now.year ||
+                        d.month != now.month ||
+                        d.day != now.day) {
+                      return false;
+                    }
+                  }
                   if (_statusFilter != null) {
                     if (_statusFilter == 'on_hold') {
                       if (l.status != 'on_hold' && l.status != 'hold') {
@@ -575,10 +667,38 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                     }
                   }
                   if (q.isEmpty) return true;
+                  final localDt = l.leadDate.toLocal();
+                  final dd = localDt.day.toString().padLeft(2, '0');
+                  final mm = localDt.month.toString().padLeft(2, '0');
+                  final yy = (localDt.year % 100).toString().padLeft(2, '0');
+                  final yyyy = localDt.year.toString();
+                  final dateTokens =
+                      '$dd/$mm/$yy $dd/$mm/$yyyy $dd-$mm-$yyyy ${AppFormat.dateShort(l.leadDate)} ${AppFormat.time(l.leadDate)}'
+                          .toLowerCase();
+                  final teamMembers = [
+                    l.teamName,
+                    l.teamLeaderName,
+                    l.rmName,
+                    l.receptionistName,
+                    l.consultantName,
+                    l.salesmanName,
+                    employeeNames[l.teamLeaderId],
+                    employeeNames[l.rmId],
+                    employeeNames[l.receptionistId],
+                    employeeNames[l.consultantId],
+                    employeeNames[l.salesmanId],
+                    employeeNames[l.helperId],
+                    employeeNames[l.assemblerId],
+                    employeeNames[l.billerId],
+                    employeeNames[l.cashierId],
+                  ].whereType<String>().join(' ').toLowerCase();
                   return l.leadNumber.toLowerCase().contains(q) ||
                       l.customerName.toLowerCase().contains(q) ||
                       l.customerPhone.toLowerCase().contains(q) ||
-                      l.requirement.toLowerCase().contains(q);
+                      l.requirement.toLowerCase().contains(q) ||
+                      l.status.toLowerCase().contains(q) ||
+                      dateTokens.contains(q) ||
+                      teamMembers.contains(q);
                 }).toList();
 
                 if (filtered.isEmpty) {
@@ -609,7 +729,9 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                           .map((s) => s.trim())
                           .where((s) => s.isNotEmpty)
                           .toList();
+                      final isLost = l.status.toLowerCase() == 'lost';
                       return Card(
+                        color: isLost ? const Color(0xFFFFF8D6) : null,
                         child: InkWell(
                           borderRadius: BorderRadius.circular(12),
                           onTap: () => _openLeadForm(context, existing: l),

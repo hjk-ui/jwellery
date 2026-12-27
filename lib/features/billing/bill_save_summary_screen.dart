@@ -93,6 +93,9 @@ class BillSaveSummaryScreen extends StatefulWidget {
   final String? initialCashierId;
   final String draftKey;
   final ValueChanged<double>? onBillLessAmountChanged;
+  final bool viewOnly;
+  final VoidCallback? onViewNext;
+  final VoidCallback? onRequestEdit;
 
   const BillSaveSummaryScreen({
     super.key,
@@ -104,6 +107,9 @@ class BillSaveSummaryScreen extends StatefulWidget {
     this.initialCashierId,
     this.draftKey = 'quick_bill',
     this.onBillLessAmountChanged,
+    this.viewOnly = false,
+    this.onViewNext,
+    this.onRequestEdit,
   });
 
   @override
@@ -539,14 +545,40 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                const Text(
-                  'Bill Summary & Payment',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: AdminColors.charcoal,
+                Expanded(
+                  child: Text(
+                    widget.viewOnly
+                        ? 'Bill Summary & Payment (View Only)'
+                        : 'Bill Summary & Payment',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
                   ),
                 ),
+                if (widget.viewOnly) ...[
+                  IconButton(
+                    tooltip: 'Previous',
+                    icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  IconButton(
+                    tooltip: 'Next',
+                    icon: const Icon(Icons.chevron_right_rounded, size: 22),
+                    onPressed: widget.onViewNext,
+                  ),
+                ],
+                if (widget.viewOnly && widget.onRequestEdit != null)
+                  IconButton(
+                    tooltip: 'Edit Bill',
+                    icon: const Icon(
+                      Icons.edit_rounded,
+                      size: 20,
+                      color: AdminColors.goldDark,
+                    ),
+                    onPressed: widget.onRequestEdit,
+                  ),
               ],
             ),
             const Divider(height: 10),
@@ -1009,18 +1041,38 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             SizedBox(
               width: double.infinity,
               height: 46,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF3E6E58),
-                ),
-                onPressed: () =>
-                    _submitUpdate(isComplete: true, grandTotal: grandTotal),
-                icon: const Icon(Icons.check_circle_outline_rounded),
-                label: const Text(
-                  'Complete',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                ),
-              ),
+              child: widget.viewOnly
+                  ? FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF3E6E58),
+                      ),
+                      onPressed: widget.onViewNext,
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                      label: const Text(
+                        'Next',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    )
+                  : FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF3E6E58),
+                      ),
+                      onPressed: () => _submitUpdate(
+                        isComplete: true,
+                        grandTotal: grandTotal,
+                      ),
+                      icon: const Icon(Icons.check_circle_outline_rounded),
+                      label: const Text(
+                        'Complete',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
             ),
           ],
         ),

@@ -159,7 +159,7 @@ class PushNotificationService {
         id: _dailyCashierReminderId,
         title: '7:00 PM Cashier Closing Check',
         body:
-            "Check today's total bills and earnings in Bills for Pending / All Bills.",
+            "Check today's total bills and earnings in Bills Pending for Approval / All Bills.",
         scheduledDate: scheduled,
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
