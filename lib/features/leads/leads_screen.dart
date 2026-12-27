@@ -8,6 +8,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
+import 'lead_audit_screen.dart';
 import 'lead_editor_screen.dart';
 
 class LeadModel {
@@ -299,6 +300,14 @@ class LeadsRepository {
 
   Future<void> deleteLead(String id) async {
     final c = SupabaseService.client;
+    final linkedBill = await c
+        .from('bills')
+        .select('id')
+        .eq('lead_id', id)
+        .limit(1);
+    if (linkedBill.isNotEmpty) {
+      throw StateError('A lead with a bill cannot be deleted.');
+    }
     await c.from('lead_assignments').delete().eq('lead_id', id);
     await c.from('leads').delete().eq('id', id);
   }
@@ -310,6 +319,14 @@ class LeadsRepository {
     required List<String> assignedEmployeeIds,
   }) async {
     final c = SupabaseService.client;
+    final linkedBill = await c
+        .from('bills')
+        .select('id')
+        .eq('lead_id', lead.id)
+        .limit(1);
+    if (linkedBill.isNotEmpty) {
+      throw StateError('A lead with a bill cannot be marked lost.');
+    }
     final cleanReason = reason.trim();
     final event = {
       'status': 'lost_pending',
@@ -379,6 +396,16 @@ class LeadsRepository {
     required String resolvedBy,
   }) async {
     final c = SupabaseService.client;
+    if (approve) {
+      final linkedBill = await c
+          .from('bills')
+          .select('id')
+          .eq('lead_id', lead.id)
+          .limit(1);
+      if (linkedBill.isNotEmpty) {
+        throw StateError('A lead with a bill cannot be marked lost.');
+      }
+    }
     final event = {
       'status': approve ? 'lost' : 'lost_rejected',
       'note': approve
@@ -389,10 +416,7 @@ class LeadsRepository {
     final history = [event, ...lead.history];
     await c
         .from('leads')
-        .update({
-          if (approve) 'status': 'lost',
-          'history': history,
-        })
+        .update({if (approve) 'status': 'lost', 'history': history})
         .eq('id', lead.id);
 
     try {
@@ -656,7 +680,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                           ),
                                         ),
                                         child: Text(
-                                          "Requirement: ${req}",
+                                          "Requirement: $req",
                                           style: const TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w600,
@@ -727,6 +751,23 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.end,
                                   children: [
+                                    if (l.status == 'lost') ...[
+                                      TextButton.icon(
+                                        onPressed: () =>
+                                            Navigator.of(context).push(
+                                              MaterialPageRoute(
+                                                builder: (_) =>
+                                                    LeadAuditScreen(lead: l),
+                                              ),
+                                            ),
+                                        icon: const Icon(
+                                          Icons.fact_check_outlined,
+                                          size: 17,
+                                        ),
+                                        label: const Text('Audit'),
+                                      ),
+                                      const Spacer(),
+                                    ],
                                     const Icon(
                                       Icons.schedule_rounded,
                                       size: 13,
@@ -788,9 +829,9 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
           await ref.read(leadsRepositoryProvider).deleteLead(lead.id);
           ref.invalidate(leadsListProvider);
           if (context.mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text('${lead.leadNumber} deleted')));
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${lead.leadNumber} deleted')),
+            );
           }
         } catch (e) {
           if (context.mounted) {

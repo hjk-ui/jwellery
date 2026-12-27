@@ -14,6 +14,7 @@ import '../billing/billing_admin_screen.dart';
 import '../items/items_repository.dart';
 import '../teams/teams_screen.dart';
 import '../users/employees_repository.dart';
+import 'lead_audit_screen.dart';
 import 'lead_lost_screen.dart';
 import 'leads_screen.dart';
 
@@ -321,8 +322,16 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
         (_isEdit
             ? admin.permissions.canEdit('leads')
             : admin.permissions.canAdd('leads'));
+    final billsState = ref.watch(billsListProvider);
+    final linkedBill =
+        _isEdit &&
+        (billsState.value ?? const []).any(
+          (bill) => bill['lead_id'] == widget.existing!.id,
+        );
     final canDeleteLead =
         _isEdit &&
+        billsState.hasValue &&
+        !linkedBill &&
         (admin == null ||
             admin.isAdmin ||
             admin.permissions.canDelete('leads'));
@@ -331,7 +340,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     final canEditBill =
         admin == null || admin.isAdmin || admin.permissions.canEdit('billing');
     final existingLeadBill = _isEdit
-        ? (ref.watch(billsListProvider).value ?? const [])
+        ? (billsState.value ?? const [])
               .where((b) => b['lead_id'] == widget.existing!.id)
               .firstOrNull
         : null;
@@ -1476,7 +1485,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                               ),
                               onPressed: _deleteCurrentLead,
                               icon: const Icon(Icons.delete_outline_rounded),
-                              label: const Text('Delete'),
+                              label: const Text('Delete Lead'),
                             ),
                           ),
                         ),
@@ -1491,7 +1500,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                 Icons.check_circle_outline_rounded,
                               ),
                               label: Text(
-                                _saving ? 'Saving...' : 'update',
+                                _saving ? 'Saving...' : 'Save Lead',
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -1508,7 +1517,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         child: OutlinedButton.icon(
                           onPressed: () => Navigator.of(context).pop(),
                           icon: const Icon(Icons.exit_to_app_rounded),
-                          label: const Text('Exit'),
+                          label: const Text('Quit'),
                         ),
                       ),
                     ),
@@ -1519,14 +1528,18 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                           height: 46,
                           child: OutlinedButton.icon(
                             onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => BillingAdminScreen(
-                                    initialLead: widget.existing,
-                                    existingBill: existingLeadBill,
-                                  ),
-                                ),
-                              );
+                              Navigator.of(context)
+                                  .push(
+                                    MaterialPageRoute(
+                                      builder: (_) => BillingAdminScreen(
+                                        initialLead: widget.existing,
+                                        existingBill: existingLeadBill,
+                                      ),
+                                    ),
+                                  )
+                                  .then(
+                                    (_) => ref.invalidate(billsListProvider),
+                                  );
                             },
                             icon: Icon(
                               existingLeadBill != null
@@ -1536,7 +1549,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             label: Text(
                               existingLeadBill != null
                                   ? 'Update Bill'
-                                  : 'Create Bill',
+                                  : 'Add Bill',
                             ),
                           ),
                         ),
@@ -1544,7 +1557,20 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     ],
                   ],
                 ),
-                if (canSave) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => LeadAuditScreen(lead: widget.existing!),
+                      ),
+                    ),
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: const Text('Audit'),
+                  ),
+                ),
+                if (canSave && billsState.hasValue && !linkedBill) ...[
                   const SizedBox(height: 8),
                   if (widget.existing?.hasPendingLostRequest == true &&
                       (admin?.isAdmin ?? false))
@@ -1633,7 +1659,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                               ? 'Marked as Lost'
                               : (widget.existing?.hasPendingLostRequest == true
                                     ? 'Lost Pending Admin Approval'
-                                    : 'Lost'),
+                                    : 'Mark Lost'),
                         ),
                       ),
                     ),

@@ -654,7 +654,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 1. CATEGORY (above ITEM)
-                  if (widget.availableItems.isNotEmpty)
+                  if (widget.isCatalogueMode &&
+                      widget.availableItems.isNotEmpty)
                     _catalogueCategoryRow(v)
                   else
                     _readOnlyLeftRow(
@@ -664,7 +665,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   const SizedBox(height: 8),
 
                   // 2. ITEM (below CATEGORY)
-                  if (widget.availableItems.isNotEmpty)
+                  if (widget.isCatalogueMode &&
+                      widget.availableItems.isNotEmpty)
                     _catalogueItemRow(v)
                   else
                     _readOnlyLeftRow(v.itemName.toUpperCase(), '= ITEM'),
@@ -673,7 +675,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                     Row(
                       children: [
                         SizedBox(
-                          width: 158,
+                          width: 112,
                           height: 36,
                           child: TextField(
                             controller: _variantNameCtrl,
@@ -723,7 +725,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                     Row(
                       children: [
                         Container(
-                          width: 158,
+                          width: 112,
                           height: 36,
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
@@ -920,11 +922,6 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                         const Text(' %', style: _rowLabelStyle),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    _subTotalLeftLine(
-                      _fmtClean(c.rate + c.va1Amt),
-                      '= SUB TOTAL',
-                    ),
                     const SizedBox(height: 8),
                   ],
 
@@ -991,79 +988,121 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
                   // 10. unitRate X [ qty ] pc/gr = [ qtyTotal ]
                   if (_unit == 'gr') ...[
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            // Read-only yellow unitRate box
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                // color: _yellowBox,
-                                borderRadius: BorderRadius.circular(5),
-                                border: Border.all(color: _yellowBorder),
-                              ),
-                              child: Text(
-                                _fmtClean(c.unitRate),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: AdminColors.danger,
+                    _splitCalcRow(
+                      left: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 112,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AdminColors.surfaceAlt,
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(color: AdminColors.border),
+                                ),
+                                child: Text(
+                                  _fmtClean(c.unitRate),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: AdminColors.danger,
+                                  ),
                                 ),
                               ),
                             ),
-                            const Text('  x  ', style: _rowLabelStyle),
-                            _smallPctBox(
-                              _qtyCtrl,
-                              width: 48,
-                              onChanged: (_) => _onPercentEdited(4),
+                          ),
+                          const Text('  x', style: _rowLabelStyle),
+                        ],
+                      ),
+                      right: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _smallPctBox(
+                            _qtyCtrl,
+                            width: 48,
+                            onChanged: (_) => _onPercentEdited(4),
+                          ),
+                          if (widget.isCatalogueMode) ...[
+                            const SizedBox(width: 4),
+                            _unitPicker(),
+                            const SizedBox(
+                              width: 16,
+                              child: Text(
+                                '=',
+                                textAlign: TextAlign.center,
+                                style: _rowLabelStyle,
+                              ),
                             ),
-                            if (widget.isCatalogueMode) ...[
-                              const SizedBox(width: 4),
-                              _unitPicker(),
-                            ] else
-                              const Text(' gr', style: _rowLabelStyle),
-                            const Text(' = ', style: _rowLabelStyle),
-                            _readOnlyAmtBox(_fmtClean(c.qtyTotal), width: 108),
-                          ],
-                        ),
+                          ] else
+                            const SizedBox(
+                              width: 46,
+                              child: Text(
+                                'gr =',
+                                textAlign: TextAlign.center,
+                                style: _rowLabelStyle,
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          _readOnlyAmtBox(_fmtClean(c.qtyTotal), width: 108),
+                        ],
                       ),
                     ),
                   ] else
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Text(
-                              '${_fmtClean(c.unitRate)}  X  ',
-                              style: _rowLabelStyle,
+                    _splitCalcRow(
+                      left: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 112,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              _fmtClean(c.unitRate),
+                              style: _rowLabelStyle.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
-                            _smallPctBox(
-                              _qtyCtrl,
-                              width: 48,
-                              onChanged: (_) => _onPercentEdited(4),
+                          ),
+                          const Text('  x', style: _rowLabelStyle),
+                        ],
+                      ),
+                      right: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _smallPctBox(
+                            _qtyCtrl,
+                            width: 48,
+                            onChanged: (_) => _onPercentEdited(4),
+                          ),
+                          if (widget.isCatalogueMode) ...[
+                            const SizedBox(width: 4),
+                            _unitPicker(),
+                            const SizedBox(
+                              width: 16,
+                              child: Text(
+                                '=',
+                                textAlign: TextAlign.center,
+                                style: _rowLabelStyle,
+                              ),
                             ),
-                            if (widget.isCatalogueMode) ...[
-                              const SizedBox(width: 4),
-                              _unitPicker(),
-                              const Text(' =', style: _rowLabelStyle),
-                            ] else
-                              Text('  $unitLabel =', style: _rowLabelStyle),
-                            const SizedBox(width: 8),
-                            _readOnlyAmtBox(_fmt2(c.qtyTotal), width: 108),
-                          ],
-                        ),
+                          ] else
+                            SizedBox(
+                              width: 46,
+                              child: Text(
+                                '$unitLabel =',
+                                textAlign: TextAlign.center,
+                                style: _rowLabelStyle,
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          _readOnlyAmtBox(_fmt2(c.qtyTotal), width: 108),
+                        ],
                       ),
                     ),
                   const SizedBox(height: 8),
@@ -1102,16 +1141,16 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          const Text('net VA', style: _rowLabelStyle),
+                          const Text('VA ', style: _rowLabelStyle),
                           if (!_va2PerPiece)
                             _smallPctBox(
                               _va2PctCtrl,
-                              width: 44,
+                              width: 48,
                               onChanged: (_) => _onPercentEdited(5),
                             )
                           else
                             Container(
-                              width: 44,
+                              width: 48,
                               height: 32,
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
@@ -1128,7 +1167,14 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                                 ),
                               ),
                             ),
-                          const Text(' % =', style: _rowLabelStyle),
+                          const SizedBox(
+                            width: 46,
+                            child: Text(
+                              '% =',
+                              textAlign: TextAlign.center,
+                              style: _rowLabelStyle,
+                            ),
+                          ),
                           const SizedBox(width: 8),
                           _compactBox(
                             _va2AmtCtrl,
@@ -1148,108 +1194,120 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
                   // 12. SUB TOTAL = (after VA 2) or @perPc x pc = sub3 for gram items
                   if (_unit == 'gr')
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _yellowBox,
-                                borderRadius: BorderRadius.circular(5),
-                                border: Border.all(color: _yellowBorder),
-                              ),
-                              child: Text(
-                                '@${_fmtClean(c.sub3 / ((_d(_pcCountCtrl) <= 0) ? 1 : _d(_pcCountCtrl)))}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: AdminColors.danger,
+                    _splitCalcRow(
+                      left: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 112,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 4,
                                 ),
-                              ),
-                            ),
-                            const Text('  x  ', style: _rowLabelStyle),
-                            SizedBox(
-                              width: 44,
-                              height: 28,
-                              child: TextField(
-                                controller: _pcCountCtrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: AdminColors.charcoal,
+                                decoration: BoxDecoration(
+                                  color: AdminColors.surfaceAlt,
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(color: AdminColors.border),
                                 ),
-                                onChanged: (_) => setState(() {}),
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  filled: true,
-                                  fillColor: _yellowBox,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 4,
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(5),
-                                    borderSide: const BorderSide(
-                                      color: _yellowBorder,
-                                    ),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(5),
-                                    borderSide: const BorderSide(
-                                      color: AdminColors.charcoal,
-                                      width: 1.4,
-                                    ),
+                                child: Text(
+                                  '@${_fmtClean(c.sub3 / ((_d(_pcCountCtrl) <= 0) ? 1 : _d(_pcCountCtrl)))}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: AdminColors.danger,
                                   ),
                                 ),
                               ),
                             ),
-                            const Text(' pc = ', style: _rowLabelStyle),
-                            _readOnlyAmtBox(
-                              _fmtClean(c.sub3),
-                              width: 108,
+                          ),
+                          const Text('  x', style: _rowLabelStyle),
+                        ],
+                      ),
+                      right: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 48,
+                            height: 32,
+                            child: TextField(
+                              controller: _pcCountCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AdminColors.charcoal,
+                              ),
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                filled: true,
+                                fillColor: AdminColors.surface,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 6,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide: const BorderSide(
+                                    color: AdminColors.border,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide: const BorderSide(
+                                    color: AdminColors.charcoal,
+                                    width: 1.4,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(
+                            width: 46,
+                            child: Text(
+                              'pc =',
+                              textAlign: TextAlign.center,
+                              style: _rowLabelStyle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _readOnlyAmtBox(_fmtClean(c.sub3), width: 108),
+                        ],
                       ),
                     )
                   else
-                    _summaryRightRow(
-                      'SUB TOTAL =',
-                      _fmt2(c.sub3),
-                      yellowBox: true,
-                    ),
+                    _summaryRightRow('SUM =', _fmt2(c.sub3)),
                   const SizedBox(height: 8),
 
-                  // 13. Round off [ % ] % = [ -amt ] (Yellow highlight, right-aligned)
+                  // 13. Round off [ % ] % = [ -amt ] (right-aligned)
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      const Text('Round off ', style: _rowLabelStyle),
+                      const Text('round off ', style: _rowLabelStyle),
                       _smallPctBox(
                         _roundPctCtrl,
-                        width: 44,
-                        yellow: true,
+                        width: 48,
                         onChanged: (_) => _onPercentEdited(6),
                       ),
-                      const Text(' % =', style: _rowLabelStyle),
+                      const SizedBox(
+                        width: 46,
+                        child: Text(
+                          '% =',
+                          textAlign: TextAlign.center,
+                          style: _rowLabelStyle,
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       _compactBox(
                         _roundAmtCtrl,
                         width: 108,
-                        yellow: true,
                         allowMinus: true,
                         onChanged: (_) => _onAmountEdited(
                           stage: 6,
@@ -1296,20 +1354,25 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                         ),
                         _smallPctBox(
                           _billOffPctCtrl,
-                          width: 42,
+                          width: 48,
                           onChanged: (_) => _onPercentEdited(6),
                         ),
-                        const Text(
-                          ' %',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: AdminColors.muted,
+                        const SizedBox(
+                          width: 46,
+                          child: Text(
+                            '% =',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AdminColors.muted,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        SizedBox(
+                        Container(
                           width: 108,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                           child: Text(
                             (_billLevelOff &&
                                     c.sub3 * _d(_billOffPctCtrl) / 100 > 0)
@@ -1403,7 +1466,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
                               borderSide: const BorderSide(
-                                color: _yellowBorder,
+                                color: AdminColors.border,
                                 width: 1.5,
                               ),
                             ),
@@ -1889,7 +1952,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     return Row(
       children: [
         Container(
-          width: 158,
+          width: 200,
           height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.centerLeft,
@@ -2020,7 +2083,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     return Row(
       children: [
         Container(
-          width: 158,
+          width: 112,
           height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
@@ -2088,7 +2151,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     return Row(
       children: [
         Container(
-          width: 158,
+          width: 112,
           height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
@@ -2176,11 +2239,30 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     });
   }
 
+  Widget _splitCalcRow({required Widget left, required Widget right}) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final minW = constraints.maxWidth.isFinite ? constraints.maxWidth : 0.0;
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: minW),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [left, const SizedBox(width: 8), right],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _readOnlyLeftRow(String value, String label) {
     return Row(
       children: [
         Container(
-          width: 158,
+          width: 200,
           height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.centerLeft,
@@ -2264,8 +2346,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                   ),
                 ),
               )
-            : SizedBox(
+            : Container(
                 width: 108,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Text(
                   value,
                   textAlign: TextAlign.right,

@@ -12,8 +12,20 @@ import 'supabase_service.dart';
 class AppNotifier {
   AppNotifier._();
 
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
   static final GlobalKey<ScaffoldMessengerState> messengerKey =
       GlobalKey<ScaffoldMessengerState>();
+
+  static OverlayEntry? _activeOverlay;
+  static Timer? _overlayTimer;
+
+  static void _dismissOverlay() {
+    _overlayTimer?.cancel();
+    _overlayTimer = null;
+    _activeOverlay?.remove();
+    _activeOverlay = null;
+  }
 
   static ScaffoldMessengerState? _messenger(BuildContext? context) {
     if (context != null) {
@@ -29,6 +41,74 @@ class AppNotifier {
     IconData? icon,
     Duration duration = const Duration(seconds: 3),
   }) {
+    final overlay =
+        (context != null ? Overlay.maybeOf(context, rootOverlay: true) : null) ??
+        navigatorKey.currentState?.overlay;
+    if (overlay != null) {
+      _dismissOverlay();
+      final bg = backgroundColor ?? AdminColors.charcoal;
+      final entry = OverlayEntry(
+        builder: (ctx) => Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              child: Material(
+                color: Colors.transparent,
+                child: Dismissible(
+                  key: UniqueKey(),
+                  direction: DismissDirection.up,
+                  onDismissed: (_) => _dismissOverlay(),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Colors.black26,
+                          blurRadius: 10,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        if (icon != null) ...[
+                          Icon(icon, color: Colors.white, size: 19),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: Text(
+                            message,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      _activeOverlay = entry;
+      overlay.insert(entry);
+      _overlayTimer = Timer(duration, _dismissOverlay);
+      return;
+    }
+
     final messenger = _messenger(context);
     if (messenger == null) return;
     messenger.hideCurrentSnackBar();

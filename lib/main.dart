@@ -44,13 +44,11 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
     return MaterialApp(
       title: AppConstants.appTitle,
       debugShowCheckedModeBanner: false,
+      navigatorKey: AppNotifier.navigatorKey,
       scaffoldMessengerKey: AppNotifier.messengerKey,
       theme: AdminTheme.light(),
       builder: (context, child) {
         final mq = MediaQuery.of(context);
-        final topSnackBottomInset =
-            (mq.size.height - mq.padding.top - mq.viewInsets.bottom - 130)
-                .clamp(16.0, mq.size.height);
         return MediaQuery(
           data: mq.copyWith(
             textScaler: mq.textScaler.clamp(
@@ -58,19 +56,7 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
               maxScaleFactor: 1.2,
             ),
           ),
-          child: Theme(
-            data: Theme.of(context).copyWith(
-              snackBarTheme: Theme.of(context).snackBarTheme.copyWith(
-                behavior: SnackBarBehavior.floating,
-                insetPadding: EdgeInsets.fromLTRB(
-                  16,
-                  0,
-                  16,
-                  topSnackBottomInset,
-                ),
-              ),
-            ),
-            child: Column(
+          child: Column(
             children: [
               ValueListenableBuilder<bool>(
                 valueListenable: ConnectivityService.isOnline,
@@ -124,7 +110,6 @@ class SubhashJewellersAdminApp extends ConsumerWidget {
               ),
             ],
           ),
-        ),
         );
       },
       home: home,
