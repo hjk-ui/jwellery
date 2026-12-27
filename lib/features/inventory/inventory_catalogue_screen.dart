@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
@@ -48,8 +48,7 @@ class _InventoryCatalogueScreenState
 
   Future<void> _loadCategoryOrder() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_catOrderPrefsKey);
+      final saved = await AppSyncStore.getStringList(_catOrderPrefsKey);
       if (saved != null && mounted) {
         setState(() => _categoryOrder = saved);
       }
@@ -72,10 +71,7 @@ class _InventoryCatalogueScreenState
       _categoryOrder = ids;
       _dragHoverCatId = null;
     });
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_catOrderPrefsKey, ids);
-    } catch (_) {}
+    await AppSyncStore.setStringList(_catOrderPrefsKey, ids);
   }
 
   @override
@@ -184,10 +180,11 @@ class _InventoryCatalogueScreenState
                 },
                 child: ResponsiveContainer(
                   maxWidth: 920,
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
+                  child: Padding(
                     padding: EdgeInsets.all(Responsive.pagePadding(context)),
-                    children: [
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                       // Show Inactive / Disabled checkbox directly above the table
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
@@ -227,15 +224,16 @@ class _InventoryCatalogueScreenState
                       ),
 
                       // 3-Column Index Grid: Category | Item | Variant
-                      Container(
-                        decoration: BoxDecoration(
-                          color: AdminColors.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: AdminColors.border),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          children: [
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AdminColors.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AdminColors.border),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            children: [
                             // Header Row
                             Container(
                               color: AdminColors.background,
@@ -386,11 +384,15 @@ class _InventoryCatalogueScreenState
 
                             const Divider(height: 1),
 
-                            // 3 Columns Body
-                            IntrinsicHeight(
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
+                            // 3 Columns Body (scrollable while headers & +Add stay fixed)
+                            Expanded(
+                              child: SingleChildScrollView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                child: IntrinsicHeight(
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
                                   // Column 1: Categories
                                   Expanded(
                                     flex: 4,
@@ -450,6 +452,8 @@ class _InventoryCatalogueScreenState
                                     ),
                                   ),
                                 ],
+                                  ),
+                                ),
                               ),
                             ),
 
@@ -525,6 +529,7 @@ class _InventoryCatalogueScreenState
                               ),
                             ),
                           ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -542,6 +547,7 @@ class _InventoryCatalogueScreenState
                   ),
                 ),
               ),
+            ),
       );
   }
 

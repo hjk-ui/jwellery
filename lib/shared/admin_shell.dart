@@ -368,14 +368,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             color: AdminColors.charcoal,
                           ),
                         ),
-                        onTap: () {
-                          if (closeDrawerOnTap) Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => buildScreenForIndex(idx),
-                            ),
-                          );
-                        },
                       ),
                       for (final ft in InventoryFieldType.values)
                         _drawerSubItemStatic(
@@ -420,14 +412,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                             color: AdminColors.charcoal,
                           ),
                         ),
-                        onTap: () {
-                          if (closeDrawerOnTap) Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => buildScreenForIndex(idx),
-                            ),
-                          );
-                        },
                       ),
                       for (final sub
                           in <
@@ -574,10 +558,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                                 : AdminColors.charcoal,
                           ),
                         ),
-                        onTap: () {
-                          if (closeDrawerOnTap) Navigator.of(context).pop();
-                          onSelectRootTab(1);
-                        },
                       ),
                       _drawerSubItemStatic(
                         icon: Icons.person_add_alt_1_rounded,
@@ -644,10 +624,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                                 : AdminColors.charcoal,
                           ),
                         ),
-                        onTap: () {
-                          if (closeDrawerOnTap) Navigator.of(context).pop();
-                          onSelectRootTab(2);
-                        },
                       ),
                       _drawerSubItemStatic(
                         icon: Icons.bolt_rounded,

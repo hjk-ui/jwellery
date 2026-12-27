@@ -5,9 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/constants/app_constants.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../shared/admin_shell.dart';
@@ -74,10 +72,6 @@ class _BillCompleteIncentiveScreenState
       (_bill['customer_name'] as String? ?? 'Walk-in').trim();
   double get _finalAmt => (_bill['final_amount'] as num?)?.toDouble() ?? 0;
 
-  double get _totalIncentive => _shares.fold<double>(
-    0,
-    (s, r) => s + ((r['amount'] as num?)?.toDouble() ?? 0),
-  );
 
   double get _totalPieces {
     final items = List<Map<String, dynamic>>.from(
@@ -242,9 +236,14 @@ class _BillCompleteIncentiveScreenState
           ),
         );
 
+    final roll80Format = PdfPageFormat(
+      80 * PdfPageFormat.mm,
+      (160 + items.length * 14).clamp(150, 297) * PdfPageFormat.mm,
+      marginAll: 0,
+    );
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.roll80,
+        pageFormat: roll80Format,
         margin: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 8),
         build: (_) => [
           pw.Center(
@@ -285,48 +284,239 @@ class _BillCompleteIncentiveScreenState
               ),
             ],
           ),
-          kvLine('buyer', _customerName),
-          kvLine('mobile no', custPhone),
-          kvLine('address', address),
-          kvLine('state', state == '0' ? '' : state),
-          kvLine('gst no', gstNo),
-          kvLine('phone', custPhone),
+          if (_customerName.trim().isNotEmpty &&
+              _customerName.trim().toLowerCase() != 'walk-in')
+            kvLine('buyer', _customerName.trim()),
+          if (custPhone.trim().isNotEmpty) kvLine('phone', custPhone.trim()),
+          if (address.trim().isNotEmpty) kvLine('address', address.trim()),
+          if (state.trim().isNotEmpty && state.trim() != '0')
+            kvLine('state', state.trim()),
+          if (gstNo.trim().isNotEmpty) kvLine('gst no', gstNo.trim()),
           pw.SizedBox(height: 6),
           if (items.isNotEmpty) ...[
-            pw.TableHelper.fromTextArray(
-              headerStyle: pw.TextStyle(
-                fontSize: 6.2,
-                fontWeight: pw.FontWeight.bold,
-              ),
-              cellStyle: const pw.TextStyle(fontSize: 6.2),
-              cellPadding: const pw.EdgeInsets.symmetric(
-                horizontal: 2,
-                vertical: 2,
-              ),
-              headerPadding: const pw.EdgeInsets.symmetric(
-                horizontal: 2,
-                vertical: 2.5,
-              ),
-              headers: ['Item', 'Qty', 'Rate', 'Disc', 'GST', 'Total'],
-              data: items
-                  .map(
-                    (i) => [
-                      _pdfSafe(
-                        '${i['item_name'] ?? ''}${(i['variant_name'] as String? ?? '').isNotEmpty ? ' (${i['variant_name']})' : ''}',
+            for (var idx = 0; idx < items.length; idx++)
+              () {
+                final it = items[idx];
+                final itemName = _pdfSafe(
+                  (it['item_name'] as String? ?? 'Item').trim(),
+                );
+                final varName = _pdfSafe(
+                  (it['variant_name'] as String? ?? '').trim(),
+                );
+                final qty = (it['quantity'] as num?)?.toDouble() ?? 1;
+                final wt = (it['weight_grams'] as num?)?.toDouble() ?? 0;
+                final pc = (it['piece_count'] as num?)?.toDouble();
+                final unitUpper = (it['unit'] as String? ?? 'PC')
+                    .trim()
+                    .toUpperCase();
+                final isGm =
+                    unitUpper == 'GR' || unitUpper == 'GM' || wt > 0;
+                final effQty = isGm
+                    ? (pc != null && pc > 0 ? pc : 1.0)
+                    : (pc != null && pc > 0 ? pc : qty);
+                final unitShort = isGm ? 'gr' : 'pc';
+                final rate = (it['unit_price'] as num?)?.toDouble() ?? 0;
+                final gross =
+                    (it['gross_amount'] as num?)?.toDouble() ?? (rate * qty);
+                final discPct =
+                    (it['discount_percent'] as num?)?.toDouble() ?? 0;
+                final discAmt =
+                    (it['discount_amount'] as num?)?.toDouble() ?? 0;
+                final vaAmt =
+                    (it['value_addition_amount'] as num?)?.toDouble() ?? 0;
+                final taxable =
+                    (it['taxable_amount'] as num?)?.toDouble() ??
+                    (gross + vaAmt - discAmt);
+                final gstAmt = (it['gst_amount'] as num?)?.toDouble() ?? 0;
+                final finalLine =
+                    (it['final_amount'] as num?)?.toDouble() ??
+                    (taxable + gstAmt);
+                final rOff = (gross + vaAmt - discAmt) - taxable;
+                final salesman = _pdfSafe(
+                  (it['salesman_name'] as String? ?? '').trim(),
+                );
+                final helper = _pdfSafe(
+                  (it['helper_name'] as String? ?? '').trim(),
+                );
+                final assembler = _pdfSafe(
+                  (it['assembler_name'] as String? ?? '').trim(),
+                );
+
+                String fShort(double v) =>
+                    (v - v.roundToDouble()).abs() < 0.005
+                        ? v.round().toString()
+                        : v.toStringAsFixed(1);
+
+                final netDelta = vaAmt - discAmt;
+                final deltaSign = netDelta < 0 ? '-' : '+';
+                final breakdownSpans = <pw.InlineSpan>[];
+                final ulStyle = pw.TextStyle(
+                  fontSize: 6.2,
+                  fontWeight: pw.FontWeight.bold,
+                  decoration: pw.TextDecoration.underline,
+                );
+                const plainStyle = pw.TextStyle(fontSize: 6.2);
+                if (discAmt > 0.005) {
+                  breakdownSpans.add(
+                    pw.TextSpan(
+                      text: discPct > 0
+                          ? '-${fShort(discPct)}%(${fShort(discAmt)}) '
+                          : '-${fShort(discAmt)} ',
+                      style: ulStyle,
+                    ),
+                  );
+                  breakdownSpans.add(
+                    pw.TextSpan(
+                      text: '=${fShort(gross - discAmt)} ',
+                      style: plainStyle,
+                    ),
+                  );
+                }
+                if (vaAmt > 0.005) {
+                  breakdownSpans.add(
+                    pw.TextSpan(
+                      text: '+VA${fShort(vaAmt)} ',
+                      style: ulStyle,
+                    ),
+                  );
+                }
+                if (rOff.abs() > 0.05) {
+                  breakdownSpans.add(
+                    pw.TextSpan(
+                      text: rOff > 0
+                          ? '-R.off${fShort(rOff)}'
+                          : '+R.off${fShort(rOff.abs())}',
+                      style: ulStyle,
+                    ),
+                  );
+                }
+
+                return pw.Container(
+                  padding: const pw.EdgeInsets.symmetric(
+                    horizontal: 3,
+                    vertical: 3.5,
+                  ),
+                  decoration: pw.BoxDecoration(
+                    border: pw.Border(
+                      top: idx == 0
+                          ? const pw.BorderSide(
+                              color: PdfColors.grey700,
+                              width: 0.7,
+                            )
+                          : pw.BorderSide.none,
+                      left: const pw.BorderSide(
+                        color: PdfColors.grey500,
+                        width: 0.5,
                       ),
-                      _pdfSafe('${i['quantity'] ?? 1} ${i['unit'] ?? ''}'),
-                      ((i['unit_price'] as num?)?.toDouble() ?? 0)
-                          .toStringAsFixed(0),
-                      ((i['discount_amount'] as num?)?.toDouble() ?? 0)
-                          .toStringAsFixed(0),
-                      ((i['gst_amount'] as num?)?.toDouble() ?? 0)
-                          .toStringAsFixed(0),
-                      ((i['final_amount'] as num?)?.toDouble() ?? 0)
-                          .toStringAsFixed(0),
+                      right: const pw.BorderSide(
+                        color: PdfColors.grey500,
+                        width: 0.5,
+                      ),
+                      bottom: const pw.BorderSide(
+                        color: PdfColors.grey500,
+                        width: 0.5,
+                      ),
+                    ),
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      // Line 1: 3> Silver jewellery @ 6250x10pc=62500
+                      pw.RichText(
+                        text: pw.TextSpan(
+                          children: [
+                            pw.TextSpan(
+                              text: '${idx + 1}> $itemName',
+                              style: pw.TextStyle(
+                                fontSize: 7.5,
+                                fontWeight: pw.FontWeight.bold,
+                              ),
+                            ),
+                            pw.TextSpan(
+                              text:
+                                  ' @ ${fShort(rate)}x${fShort(isGm && wt > 0 ? wt : effQty)}$unitShort=${fShort(gross)}',
+                              style: const pw.TextStyle(fontSize: 6.2),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Line 2: underlined breakdown (-50%(31250) =31250 +VA100 -R.off100)
+                      if (breakdownSpans.isNotEmpty) ...[
+                        pw.SizedBox(height: 1),
+                        pw.RichText(
+                          text: pw.TextSpan(children: breakdownSpans),
+                        ),
+                      ],
+                      // Line 3: gray variant sub-label (e.g. payal)
+                      if (varName.isNotEmpty) ...[
+                        pw.SizedBox(height: 1),
+                        pw.Text(
+                          varName,
+                          style: const pw.TextStyle(
+                            fontSize: 6,
+                            color: PdfColors.grey600,
+                          ),
+                        ),
+                      ],
+                      pw.SizedBox(height: 1.5),
+                      // Line 4: 6250.00 X 10.00 PC = 62500.00 - 37500.00 = 25000.00 + 750.00 = 25750.00
+                      pw.FittedBox(
+                        fit: pw.BoxFit.scaleDown,
+                        alignment: pw.Alignment.centerLeft,
+                        child: pw.Row(
+                          children: [
+                            pw.Text(
+                              '${rate.toStringAsFixed(2)} X ${effQty.toStringAsFixed(2)} $unitUpper = ${gross.toStringAsFixed(2)} $deltaSign ',
+                              style: const pw.TextStyle(fontSize: 6.0),
+                            ),
+                            pw.Text(
+                              netDelta.abs().toStringAsFixed(2),
+                              style: pw.TextStyle(
+                                fontSize: 6.0,
+                                fontWeight: pw.FontWeight.bold,
+                              ),
+                            ),
+                            pw.Text(
+                              ' = ${taxable.toStringAsFixed(2)} + ${gstAmt.toStringAsFixed(2)} = ${finalLine.toStringAsFixed(2)}',
+                              style: const pw.TextStyle(fontSize: 6.0),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Line 5: staff row (salesman | helper | assembler)
+                      if (salesman.isNotEmpty ||
+                          helper.isNotEmpty ||
+                          assembler.isNotEmpty) ...[
+                        pw.SizedBox(height: 1.5),
+                        pw.Row(
+                          children: [
+                            pw.Expanded(
+                              child: pw.Text(
+                                salesman,
+                                style: const pw.TextStyle(fontSize: 6.0),
+                              ),
+                            ),
+                            pw.Expanded(
+                              child: pw.Text(
+                                helper,
+                                textAlign: pw.TextAlign.center,
+                                style: const pw.TextStyle(fontSize: 6.0),
+                              ),
+                            ),
+                            pw.Expanded(
+                              child: pw.Text(
+                                assembler,
+                                textAlign: pw.TextAlign.right,
+                                style: const pw.TextStyle(fontSize: 6.0),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
-                  )
-                  .toList(),
-            ),
+                  ),
+                );
+              }(),
             () {
               double pcOnly = 0;
               double gmPcs = 0;
@@ -471,7 +661,8 @@ class _BillCompleteIncentiveScreenState
                 if (cashAmt > 0) rightStat('cash', cashAmt.toStringAsFixed(0)),
                 if (bankAmt > 0) rightStat('bank', bankAmt.toStringAsFixed(0)),
                 if (cardAmt > 0) rightStat('card', cardAmt.toStringAsFixed(0)),
-                rightStat('balance', balanceDue.toStringAsFixed(0)),
+                if (balanceDue > 0.01)
+                  rightStat('balance', balanceDue.toStringAsFixed(0)),
                 if (promiseDate.isNotEmpty)
                   rightStat('promise date', promiseDate),
                 if (billerName.isNotEmpty) rightStat('biller', billerName),
@@ -525,26 +716,6 @@ class _BillCompleteIncentiveScreenState
     return doc.save();
   }
 
-  String _buildWhatsAppText() {
-    final buf = StringBuffer()
-      ..writeln('*${AppConstants.shopName} — Bill & Incentive*')
-      ..writeln('Bill #: $_billNo')
-      ..writeln('Customer: $_customerName')
-      ..writeln('Bill Total: ${AppFormat.inrExact(_finalAmt)}')
-      ..writeln('Items: ${widget.itemCount}');
-    if (_shares.isNotEmpty) {
-      buf.writeln('\n*Incentives:*');
-      for (final r in _shares) {
-        final amt = (r['amount'] as num?)?.toDouble() ?? 0;
-        buf.writeln(
-          '• ${r['item_name']} — ${r['employee_name']} (${r['role_name']}): ${AppFormat.inrExact(amt)}',
-        );
-      }
-    }
-    buf.writeln('\n*Total Incentive: ${AppFormat.inrExact(_totalIncentive)}*');
-    return buf.toString();
-  }
-
   Future<void> _onShareAndPrint() async {
     setState(() => _busy = true);
     try {
@@ -563,79 +734,13 @@ class _BillCompleteIncentiveScreenState
         } catch (_) {}
       }
       final bytes = await _buildIncentivePdf();
-      // 1. First print the incentive
-      await Printing.layoutPdf(
-        onLayout: (_) async => bytes,
-        name: '${_billNo}_incentive.pdf',
-      );
       if (!mounted) return;
-
-      // 2. Then show the share popup sheet (WhatsApp & other apps)
-      await showModalBottomSheet<void>(
-        context: context,
-        backgroundColor: AdminColors.surface,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-        ),
-        builder: (sheetCtx) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Share Incentive & Bill',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: AdminColors.charcoal,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: AdminColors.successSoft,
-                    child: Icon(Icons.share_rounded, color: AdminColors.success),
-                  ),
-                  title: const Text(
-                    'Share PDF (WhatsApp & Other Apps)',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: const Text(
-                    'Opens WhatsApp, Gmail, Telegram & installed apps',
-                  ),
-                  onTap: () async {
-                    Navigator.of(sheetCtx).pop();
-                    await Printing.sharePdf(
-                      bytes: bytes,
-                      filename: '${_billNo}_incentive.pdf',
-                    );
-                  },
-                ),
-                ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: AdminColors.goldSoft,
-                    child: Icon(
-                      Icons.chat_outlined,
-                      color: AdminColors.goldDark,
-                    ),
-                  ),
-                  title: const Text(
-                    'Send Summary on WhatsApp',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: const Text('Share text summary directly to WhatsApp'),
-                  onTap: () async {
-                    Navigator.of(sheetCtx).pop();
-                    final uri = Uri.parse(
-                      'https://wa.me/?text=${Uri.encodeComponent(_buildWhatsAppText())}',
-                    );
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  },
-                ),
-              ],
-            ),
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => _IncentivePdfPreviewScreen(
+            bytes: bytes,
+            fileName: '${_billNo}_incentive.pdf',
+            title: 'Bill $_billNo Preview',
           ),
         ),
       );
@@ -651,7 +756,19 @@ class _BillCompleteIncentiveScreenState
       appBar: AppBar(
         leading: const AdminDrawerMenuButton(),
         title: const Text('Bill Incentive'),
-        actions: const [BackButton()],
+        actions: [
+          IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: () {
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              } else {
+                ref.read(adminShellTabProvider.notifier).setTab(0);
+              }
+            },
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(14),
@@ -1285,6 +1402,193 @@ class _BillCompleteIncentiveScreenState
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _IncentivePdfPreviewScreen extends StatefulWidget {
+  final Uint8List bytes;
+  final String fileName;
+  final String title;
+
+  const _IncentivePdfPreviewScreen({
+    required this.bytes,
+    required this.fileName,
+    required this.title,
+  });
+
+  @override
+  State<_IncentivePdfPreviewScreen> createState() =>
+      _IncentivePdfPreviewScreenState();
+}
+
+class _IncentivePdfPreviewScreenState
+    extends State<_IncentivePdfPreviewScreen> {
+  final List<Uint8List> _pages = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _renderPages();
+  }
+
+  Future<void> _renderPages() async {
+    try {
+      final rendered = <Uint8List>[];
+      await for (final page in Printing.raster(widget.bytes, dpi: 200)) {
+        rendered.add(await page.toPng());
+      }
+      if (mounted) {
+        setState(() {
+          _pages
+            ..clear()
+            ..addAll(rendered);
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _share() async {
+    try {
+      await Printing.sharePdf(
+        bytes: widget.bytes,
+        filename: widget.fileName,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Share failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _print() async {
+    try {
+      await Printing.layoutPdf(
+        onLayout: (_) async => widget.bytes,
+        name: widget.fileName,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Print failed: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AdminColors.background,
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            tooltip: 'Share',
+            icon: const Icon(Icons.share_rounded),
+            onPressed: _share,
+          ),
+          IconButton(
+            tooltip: 'Print',
+            icon: const Icon(Icons.print_rounded),
+            onPressed: _print,
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  'Could not preview PDF: $_error',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            )
+          : InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 4.5,
+              child: ListView.separated(
+                padding: const EdgeInsets.all(14),
+                itemCount: _pages.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
+                itemBuilder: (_, idx) => Center(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: AdminColors.border),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Image.memory(_pages[idx], fit: BoxFit.contain),
+                  ),
+                ),
+              ),
+            ),
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          decoration: const BoxDecoration(
+            color: AdminColors.surface,
+            border: Border(top: BorderSide(color: AdminColors.border)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    onPressed: _share,
+                    icon: const Icon(Icons.share_rounded),
+                    label: const Text(
+                      'Share',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF3E6E58),
+                    ),
+                    onPressed: _print,
+                    icon: const Icon(Icons.print_rounded),
+                    label: const Text(
+                      'Print',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

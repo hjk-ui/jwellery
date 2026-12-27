@@ -269,10 +269,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   double _d(TextEditingController c) =>
       double.tryParse(c.text.replaceAll('-', '').trim()) ?? 0.0;
 
-  String _fmt(double v) {
-    if ((v - v.roundToDouble()).abs() < 0.005) return v.round().toString();
-    return double.parse(v.toStringAsFixed(2)).toString();
-  }
+  String _fmt(double v) => v.toStringAsFixed(2);
 
   double get _rawTaxableTotal => widget.lines.fold<double>(
     0,
@@ -433,9 +430,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       final promErr = balance > 0.01
           ? (promText.isEmpty
                 ? 'Enter promise date for balance'
-                : (!hasValidPromiseDate
-                      ? 'Enter valid DD/MM/YYYY date'
-                      : null))
+                : (!hasValidPromiseDate ? 'Enter valid DD/MM/YYYY date' : null))
           : null;
       if (payErr != null || promErr != null) {
         setState(() {
@@ -530,59 +525,37 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
 
     return Scaffold(
       backgroundColor: AdminColors.surface,
+      appBar: AppBar(
+        title: Text(
+          widget.viewOnly
+              ? 'Bill Summary & Payment (View Only)'
+              : 'Bill Summary & Payment',
+        ),
+        actions: [
+          if (widget.viewOnly) ...[
+            IconButton(
+              tooltip: 'Previous',
+              icon: const Icon(Icons.chevron_left_rounded),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            IconButton(
+              tooltip: 'Next',
+              icon: const Icon(Icons.chevron_right_rounded),
+              onPressed: widget.onViewNext,
+            ),
+          ],
+          if (widget.viewOnly && widget.onRequestEdit != null)
+            IconButton(
+              tooltip: 'Edit Bill',
+              icon: const Icon(Icons.edit_rounded, color: AdminColors.goldDark),
+              onPressed: widget.onRequestEdit,
+            ),
+        ],
+      ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
           children: [
-            // Top compact back row
-            Row(
-              children: [
-                InkWell(
-                  onTap: () => Navigator.of(context).pop(),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.arrow_back_rounded, size: 20),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    widget.viewOnly
-                        ? 'Bill Summary & Payment (View Only)'
-                        : 'Bill Summary & Payment',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: AdminColors.charcoal,
-                    ),
-                  ),
-                ),
-                if (widget.viewOnly) ...[
-                  IconButton(
-                    tooltip: 'Previous',
-                    icon: const Icon(Icons.chevron_left_rounded, size: 22),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                  IconButton(
-                    tooltip: 'Next',
-                    icon: const Icon(Icons.chevron_right_rounded, size: 22),
-                    onPressed: widget.onViewNext,
-                  ),
-                ],
-                if (widget.viewOnly && widget.onRequestEdit != null)
-                  IconButton(
-                    tooltip: 'Edit Bill',
-                    icon: const Icon(
-                      Icons.edit_rounded,
-                      size: 20,
-                      color: AdminColors.goldDark,
-                    ),
-                    onPressed: widget.onRequestEdit,
-                  ),
-              ],
-            ),
-            const Divider(height: 10),
-
             // Customer / Buyer / Address / State grid
             TapRegion(
               groupId: 'phone_suggestions',
@@ -628,32 +601,44 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
               textCapitalization: TextCapitalization.characters,
             ),
 
-            const Divider(height: 12),
+            const Divider(height: 10),
 
             // TAXABLE amt after bill level less = <val>
             Row(
               children: [
                 const Expanded(
-                  child: Text(
-                    'TAXABLE amt after bill level less  =',
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: AdminColors.charcoal,
+                  flex: 8,
+                  child: Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: Text(
+                      'TAXABLE amt after bill level less  =',
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AdminColors.charcoal,
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 82,
-                  child: Text(
-                    _fmt(taxableAfterLess),
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: AdminColors.charcoal,
+                Expanded(
+                  flex: 3,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        _fmt(taxableAfterLess),
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -777,7 +762,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                         );
                       },
                     ),
-                  // Bottom totals: <sum taxable> | Total Amount = [ editable grandTotal ]
+                  // Bottom totals row aligned with Taxable Amt / Tax / Tax Rate / Tax Amt
                   Container(
                     decoration: const BoxDecoration(
                       color: AdminColors.surfaceAlt,
@@ -788,131 +773,94 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                         ),
                       ),
                     ),
-                    child: IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 8,
-                              ),
-                              decoration: const BoxDecoration(
-                                border: Border(
-                                  right: BorderSide(
-                                    color: AdminColors.border,
-                                    width: 0.7,
-                                  ),
-                                ),
-                              ),
-                              alignment: Alignment.centerRight,
-                              child: Text(
-                                _fmt(taxableAfterLess),
-                                textAlign: TextAlign.right,
-                                style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: AdminColors.charcoal,
-                                ),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 8,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 5,
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  const Text(
-                                    'Total Amount =',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
-                                      color: AdminColors.charcoal,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _grandTotalCtrl,
-                                      focusNode: _grandTotalFocus,
-                                      textAlign: TextAlign.right,
-                                      keyboardType:
-                                          const TextInputType.numberWithOptions(
-                                            decimal: true,
-                                          ),
-                                      inputFormatters: [
-                                        FilteringTextInputFormatter.allow(
-                                          RegExp(r'^\d*\.?\d{0,2}'),
-                                        ),
-                                      ],
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w800,
-                                        color: AdminColors.charcoal,
-                                      ),
-                                      decoration: InputDecoration(
-                                        isDense: true,
-                                        filled: true,
-                                        fillColor: _yellowBtn.withValues(
-                                          alpha: 0.45,
-                                        ),
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 6,
-                                            ),
-                                        border: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                          borderSide: const BorderSide(
-                                            color: AdminColors.border,
-                                          ),
-                                        ),
-                                        enabledBorder: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                          borderSide: const BorderSide(
-                                            color: AdminColors.border,
-                                          ),
-                                        ),
-                                      ),
-                                      onChanged: (v) => _onGrandTotalEdited(
-                                        v,
-                                        rawTaxable,
-                                        rawGrandTotal,
-                                      ),
-                                      onTapOutside: (_) {
-                                        if (_grandTotalFocus.hasFocus) {
-                                          _grandTotalFocus.unfocus();
-                                          setState(() {});
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
+                    child: _gstGridRow(
+                      c1: _fmt(taxableAfterLess),
+                      c2: 'TOTAL',
+                      c3: taxableAfterLess > 0
+                          ? '${(totalGstAll * 100 / taxableAfterLess).toStringAsFixed(2)}% ='
+                          : '0.00% =',
+                      c4: _fmt(totalGstAll),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: AdminColors.charcoal,
                       ),
+                      bottomBorder: false,
                     ),
                   ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
 
-            // Yellow update button
+            // Total Amount = [ editable grandTotal ] below the tax table
+            Row(
+              children: [
+                const Expanded(
+                  flex: 9,
+                  child: Padding(
+                    padding: EdgeInsets.only(right: 8),
+                    child: Text(
+                      'Total Amount =',
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AdminColors.charcoal,
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _grandTotalCtrl,
+                    focusNode: _grandTotalFocus,
+                    textAlign: TextAlign.right,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(
+                        RegExp(r'^\d*\.?\d{0,2}'),
+                      ),
+                    ],
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: AdminColors.charcoal,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: true,
+                      fillColor: _yellowBtn.withValues(alpha: 0.45),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
+                        borderSide: const BorderSide(color: AdminColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
+                        borderSide: const BorderSide(color: AdminColors.border),
+                      ),
+                    ),
+                    onChanged: (v) =>
+                        _onGrandTotalEdited(v, rawTaxable, rawGrandTotal),
+                    onTapOutside: (_) {
+                      if (_grandTotalFocus.hasFocus) {
+                        _grandTotalFocus.unfocus();
+                        setState(() {});
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+
             const SizedBox(height: 12),
 
             // Payments & Staff: CASH, UPI, BANK, BALANCE, PROMISE DATE, biller, Cashier
@@ -1029,52 +977,83 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                   ],
                 ),
               ),
-            _staffDropdownRow(
-              'biller =',
-              _billerId,
-              (v) {
-                setState(() => _billerId = v);
-                _persistLocalDraft();
-              },
-            ),
+            _staffDropdownRow('biller =', _billerId, (v) {
+              setState(() => _billerId = v);
+              _persistLocalDraft();
+            }),
             const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
-              child: widget.viewOnly
-                  ? FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF3E6E58),
-                      ),
-                      onPressed: widget.onViewNext,
-                      icon: const Icon(Icons.arrow_forward_rounded),
-                      label: const Text(
-                        'Next',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    )
-                  : FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF3E6E58),
-                      ),
-                      onPressed: () => _submitUpdate(
-                        isComplete: true,
-                        grandTotal: grandTotal,
-                      ),
-                      icon: const Icon(Icons.check_circle_outline_rounded),
-                      label: const Text(
-                        'Complete',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          decoration: const BoxDecoration(
+            color: AdminColors.surface,
+            border: Border(top: BorderSide(color: AdminColors.border)),
+          ),
+          child: SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: widget.viewOnly
+                ? FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF3E6E58),
+                    ),
+                    onPressed: widget.onViewNext,
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                    label: const Text(
+                      'Next',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-            ),
-          ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 46,
+                          child: OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(Icons.arrow_back_rounded),
+                            label: const Text(
+                              'Back',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: SizedBox(
+                          height: 46,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF3E6E58),
+                            ),
+                            onPressed: () => _submitUpdate(
+                              isComplete: true,
+                              grandTotal: grandTotal,
+                            ),
+                            icon: const Icon(Icons.arrow_forward_rounded),
+                            label: const Text(
+                              'Save',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
         ),
       ),
     );

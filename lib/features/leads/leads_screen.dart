@@ -515,7 +515,19 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
       appBar: AppBar(
         leading: const AdminDrawerMenuButton(),
         title: Text(widget.titleOverride ?? 'Lead Management'),
-        actions: const [BackButton()],
+        actions: [
+          IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: () {
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              } else {
+                ref.read(adminShellTabProvider.notifier).setTab(0);
+              }
+            },
+          ),
+        ],
       ),
       floatingActionButton: canAddLead
           ? FloatingActionButton.extended(

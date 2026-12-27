@@ -2403,47 +2403,75 @@ class BillVersionsScreenState extends State<BillVersionsScreen> {
             ),
           );
 
-          return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            decoration: BoxDecoration(
-              color: AdminColors.surface,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AdminColors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        'version ${v.version}',
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: AdminColors.charcoal,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (prev == null)
-                        diffBadge(
-                          'CREATED',
-                          const Color(0xFFE8F5E9),
-                          const Color(0xFF2E7D32),
-                        )
-                      else if (i == 0)
-                        diffBadge(
-                          'LATEST',
-                          AdminColors.goldSoft,
-                          AdminColors.goldDark,
-                        ),
-                    ],
+          final versionBill = <String, dynamic>{
+            ...widget.bill,
+            'bill_date': v.timestamp.toIso8601String(),
+            'final_amount': v.amount,
+            if (v.billerName.isNotEmpty) 'biller_name': v.billerName,
+            if (v.cashierName.isNotEmpty) 'cashier_name': v.cashierName,
+            if (v.items.isNotEmpty) 'bill_items': v.items,
+          };
+
+          return InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => BillingAdminScreen(
+                    initialLead: widget.lead,
+                    existingBill: versionBill,
+                    viewOnly: true,
                   ),
                 ),
+              );
+            },
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: AdminColors.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AdminColors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          'version ${v.version}',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: AdminColors.charcoal,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (prev == null)
+                          diffBadge(
+                            'CREATED',
+                            const Color(0xFFE8F5E9),
+                            const Color(0xFF2E7D32),
+                          )
+                        else if (i == 0)
+                          diffBadge(
+                            'LATEST',
+                            AdminColors.goldSoft,
+                            AdminColors.goldDark,
+                          ),
+                        const Spacer(),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: AdminColors.muted,
+                        ),
+                      ],
+                    ),
+                  ),
                 Container(
                   width: double.infinity,
                   color: AdminColors.surfaceAlt,
@@ -2775,6 +2803,7 @@ class BillVersionsScreenState extends State<BillVersionsScreen> {
                 ],
               ],
             ),
+          ),
           );
         },
       ),

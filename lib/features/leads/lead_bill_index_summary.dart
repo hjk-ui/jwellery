@@ -9,12 +9,14 @@ class LeadBillIndexSummary extends StatelessWidget {
   final Map<String, dynamic> bill;
   final Map<String, String> employeeNames;
   final VoidCallback? onVersionsTap;
+  final Widget? versionsTrailing;
 
   const LeadBillIndexSummary({
     super.key,
     required this.bill,
     required this.employeeNames,
     this.onVersionsTap,
+    this.versionsTrailing,
   });
 
   @override
@@ -77,13 +79,37 @@ class LeadBillIndexSummary extends StatelessWidget {
                 bottom: BorderSide(color: AdminColors.border),
               ),
             ),
-            child: Text(
-              'Bill no ${bill['bill_number'] ?? '-'}${date == null ? '' : ' Dt.${DateFormat('dd/MM/yy HH.mm').format(date.toLocal())}'}',
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: AdminColors.charcoal,
-              ),
+            child: Builder(
+              builder: (_) {
+                final custName = (bill['customer_name'] as String? ?? '').trim();
+                final displayName = custName.isNotEmpty ? custName : 'Walk-in';
+                final dtStr = date == null
+                    ? ''
+                    : ' Dt.${DateFormat('dd/MM/yy HH.mm').format(date.toLocal())}';
+                return Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: displayName,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                      TextSpan(
+                        text:
+                            ' · Bill no ${bill['bill_number'] ?? '-'}$dtStr',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AdminColors.charcoalSoft,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
           _columns(const ['qty', 'amt', 'biller', 'cashier', 'user'], true),
@@ -103,14 +129,17 @@ class LeadBillIndexSummary extends StatelessWidget {
                       color: AdminColors.charcoal,
                     ),
                   ),
-                  if (onVersionsTap != null) ...[
-                    const Spacer(),
+                  if (onVersionsTap != null)
                     const Icon(
                       Icons.chevron_right_rounded,
                       size: 16,
                       color: AdminColors.muted,
                     ),
-                  ],
+                  if (versionsTrailing != null) ...[
+                    const Spacer(),
+                    versionsTrailing!,
+                  ] else if (onVersionsTap != null)
+                    const Spacer(),
                 ],
               ),
             ),
