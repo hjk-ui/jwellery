@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/services/admin_calculators.dart';
+import '../../core/services/connectivity_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -77,7 +78,7 @@ class DraftBillLine {
     this.less1Percent = 0,
     this.less2Percent = 0,
     this.va2Percent = 0,
-    this.va2PerPiece = false,
+    this.va2PerPiece = true,
     this.va2FlatAmount = 0,
     this.roundOffPercent = 0,
     this.roundOffRupees = 0,
@@ -265,7 +266,7 @@ class DraftBillLine {
     less1Percent: (j['less1_percent'] as num?)?.toDouble() ?? 0,
     less2Percent: (j['less2_percent'] as num?)?.toDouble() ?? 0,
     va2Percent: (j['va2_percent'] as num?)?.toDouble() ?? 0,
-    va2PerPiece: j['va2_per_piece'] as bool? ?? false,
+    va2PerPiece: j['va2_per_piece'] as bool? ?? true,
     va2FlatAmount: (j['va2_flat_amount'] as num?)?.toDouble() ?? 0,
     roundOffPercent: (j['round_off_percent'] as num?)?.toDouble() ?? 0,
     roundOffRupees: (j['round_off_rupees'] as num?)?.toDouble() ?? 0,
@@ -301,6 +302,7 @@ class BillingRepository {
   const BillingRepository();
 
   Future<List<Map<String, dynamic>>> fetchBills() async {
+    await BillVersionStore.ensureLoaded();
     final rows = await SupabaseService.client
         .from('bills')
         .select('*, bill_items(*), payments(*)')
@@ -766,6 +768,20 @@ class BillingRepository {
       name: '${bill['bill_number'] ?? 'bill'}.pdf',
     );
   }
+
+  Future<void> deleteBill(String billId) async {
+    final c = SupabaseService.client;
+    try {
+      await c.from('incentive_shares').delete().eq('bill_id', billId);
+    } catch (_) {}
+    try {
+      await c.from('payments').delete().eq('bill_id', billId);
+    } catch (_) {}
+    try {
+      await c.from('bill_items').delete().eq('bill_id', billId);
+    } catch (_) {}
+    await c.from('bills').delete().eq('id', billId);
+  }
 }
 
 final billingRepositoryProvider = Provider<BillingRepository>(
@@ -820,7 +836,43 @@ class BillingAdminScreen extends ConsumerWidget {
           appBar: AppBar(
             leading: const AdminDrawerMenuButton(),
             title: Text(existingBill != null ? 'Draft Bill' : 'Quick Bill'),
-            actions: const [BackButton()],
+            actions: [
+              if (existingBill != null && existingBill!['id'] != null)
+                IconButton(
+                  tooltip: 'Delete Bill',
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: AdminColors.danger,
+                  ),
+                  onPressed: () {
+                    final billId = existingBill!['id'] as String;
+                    final billNo =
+                        (existingBill!['bill_number'] as String? ?? 'Bill')
+                            .trim();
+                    confirmDeleteWithSnackBar(
+                      context,
+                      label: billNo,
+                      onConfirm: () async {
+                        try {
+                          await ref
+                              .read(billingRepositoryProvider)
+                              .deleteBill(billId);
+                          ref.invalidate(billsListProvider);
+                          if (context.mounted) {
+                            AppNotifier.showSuccess('$billNo deleted');
+                            Navigator.of(context).pop();
+                          }
+                        } catch (e) {
+                          if (context.mounted) {
+                            AppNotifier.showError(e, context: context);
+                          }
+                        }
+                      },
+                    );
+                  },
+                ),
+              const BackButton(),
+            ],
           ),
           body: _QuickBillTab(
             initialLead: initialLead,
@@ -1057,9 +1109,46 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     _initDraftOrLead();
   }
 
+  static const String _catOrderPrefsKey = 'inventory_category_order_v1';
+  List<String> _categoryOrder = const [];
+  String? _dragHoverCatId;
+
+  Future<void> _loadCategoryOrder() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_catOrderPrefsKey);
+      if (saved != null && mounted) {
+        setState(() => _categoryOrder = saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _reorderCategory(
+    List<CategoryModel> currentList,
+    String draggedId,
+    String targetId,
+  ) async {
+    if (draggedId == targetId) return;
+    final ids = currentList.map((c) => c.id).toList();
+    final oldIdx = ids.indexOf(draggedId);
+    final newIdx = ids.indexOf(targetId);
+    if (oldIdx < 0 || newIdx < 0) return;
+    ids.removeAt(oldIdx);
+    ids.insert(newIdx, draggedId);
+    setState(() {
+      _categoryOrder = ids;
+      _dragHoverCatId = null;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_catOrderPrefsKey, ids);
+    } catch (_) {}
+  }
+
   Future<void> _initDraftOrLead() async {
     await _QuickBillDraftStore.ensureLoaded();
     await DynamicRateVariantStore.ensureLoaded();
+    await _loadCategoryOrder();
     if (!mounted) return;
     final l = widget.initialLead;
     if (l != null) {
@@ -1396,7 +1485,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       less2Percent: meta?.less2 ?? 0,
       va1Percent: meta?.va1 ?? v.valueAdditionPercent,
       va2Percent: meta?.va2 ?? 0,
-      va2PerPiece: meta?.va2PerPiece ?? false,
+      va2PerPiece: meta?.va2PerPiece ?? true,
       va2FlatAmount: meta?.va2FlatAmount ?? 0,
       roundOffPercent: meta?.roundPct ?? 0,
       roundOffRupees: meta?.roundRs ?? 0,
@@ -1716,11 +1805,18 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           initialBuyer: _nameCtrl.text.trim(),
           initialBillerId: currentAdmin?.id,
           initialCashierId: _cashierId,
+          draftKey:
+              (widget.existingBill?['id'] as String?) ??
+              _leadId ??
+              'quick_bill',
           onBillLessAmountChanged: _applyBillLessAmount,
         ),
       ),
     );
     if (res == null || !mounted) return;
+    if (res.buyer.trim().isNotEmpty) _nameCtrl.text = res.buyer.trim();
+    if (res.phone.trim().isNotEmpty) _phoneCtrl.text = res.phone.trim();
+    _saveDraft();
     await _saveBill(summary: res);
   }
 
@@ -1993,7 +2089,25 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             payments: paymentsToSave,
             notes: extraNotes,
           )
-          .then((saved) {
+          .then((saved) async {
+            final billId = saved['id'] as String? ?? '';
+            if (billId.isNotEmpty) {
+              await BillVersionStore.recordVersion(
+                billId: billId,
+                amount:
+                    (saved['final_amount'] as num?)?.toDouble() ??
+                    previewFinalAmt,
+                qty: linesToSave.fold<double>(
+                  0,
+                  (s, l) => s + l.effectivePieces,
+                ),
+                userName:
+                    ref.read(adminAuthProvider).admin?.fullName ?? billerName,
+                billerName: billerName,
+                cashierName: cashierName,
+                items: previewItems,
+              );
+            }
             ref.invalidate(billsListProvider);
             ref.invalidate(inventoryListProvider);
             ref.invalidate(inventoryTxProvider);
@@ -2033,7 +2147,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
     setState(() => _saving = true);
     try {
-      await ref
+      final saved = await ref
           .read(billingRepositoryProvider)
           .createBill(
             existingBillId: widget.existingBill?['id'] as String?,
@@ -2049,6 +2163,29 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             payments: paymentsToSave,
             notes: extraNotes,
           );
+      final savedId = saved['id'] as String? ?? '';
+      if (savedId.isNotEmpty) {
+        final adminName = ref.read(adminAuthProvider).admin?.fullName ?? '';
+        await BillVersionStore.recordVersion(
+          billId: savedId,
+          amount: (saved['final_amount'] as num?)?.toDouble() ?? 0,
+          qty: linesToSave.fold<double>(0, (s, l) => s + l.effectivePieces),
+          userName: adminName,
+          billerName: adminName,
+          cashierName: '',
+          items: linesToSave
+              .map(
+                (l) => {
+                  'item_name': l.variant.itemName,
+                  'unit_price': l.effectiveRate,
+                  'quantity': l.effectivePieces,
+                  'unit': l.unit.toUpperCase(),
+                  'total_amount': l.lineFinalAmount,
+                },
+              )
+              .toList(),
+        );
+      }
       final savedLeadId = _leadId;
       _QuickBillDraftStore.clear(savedLeadId);
       setState(() {
@@ -2095,7 +2232,19 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
   @override
   Widget build(BuildContext context) {
     final leads = ref.watch(leadsListProvider).value ?? [];
-    final categories = ref.watch(categoriesListProvider).value ?? [];
+    final rawCategories = ref.watch(categoriesListProvider).value ?? [];
+    final catOrderIndex = <String, int>{
+      for (var i = 0; i < _categoryOrder.length; i++) _categoryOrder[i]: i,
+    };
+    final categories = [...rawCategories]
+      ..sort((a, b) {
+        final activeCmp = (b.isActive ? 1 : 0).compareTo(a.isActive ? 1 : 0);
+        if (activeCmp != 0) return activeCmp;
+        final ia = catOrderIndex[a.id] ?? 100000;
+        final ib = catOrderIndex[b.id] ?? 100000;
+        if (ia != ib) return ia.compareTo(ib);
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
     final items = ref.watch(itemsListProvider).value ?? [];
     final variants = ref.watch(variantsListProvider).value ?? [];
     final employees = ref.watch(employeesListProvider).value ?? [];
@@ -2126,16 +2275,27 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     final selectedLead =
         leads.where((x) => x.id == _leadId).firstOrNull ?? widget.initialLead;
 
-    // Totals
-    final totalBeforeLess = _lines.fold<double>(
-      0,
-      (s, l) => s + l.totalBeforeLess,
-    );
-    final totalLess = _lines.fold<double>(0, (s, l) => s + l.lessTotal);
+    // Totals (match per-row AMT & +/- columns)
+    final totalRowGross = _lines.fold<double>(0, (s, l) {
+      final isDiscountMode = l.less1Percent > 0 || l.less2Percent > 0;
+      final totalWithVa =
+          l.totalBeforeLess + (l.va1Amt * l.effectiveQty) + l.va2Amt;
+      return s + (isDiscountMode ? l.totalBeforeLess : totalWithVa);
+    });
+    final totalNetDelta = _lines.fold<double>(0, (s, l) {
+      final isDiscountMode = l.less1Percent > 0 || l.less2Percent > 0;
+      final totalWithVa =
+          l.totalBeforeLess + (l.va1Amt * l.effectiveQty) + l.va2Amt;
+      final rowGross = isDiscountMode ? l.totalBeforeLess : totalWithVa;
+      return s + (l.taxableValue - rowGross);
+    });
+    final totalDeltaText = totalNetDelta >= 0
+        ? '+${totalNetDelta.toStringAsFixed(0)}'
+        : '-${totalNetDelta.abs().toStringAsFixed(0)}';
     final totalSum = _lines.fold<double>(0, (s, l) => s + l.taxableValue);
     final totalGst = _lines.fold<double>(0, (s, l) => s + l.gstAmount);
     final grandTotal = _lines.fold<double>(0, (s, l) => s + l.lineFinalAmount);
-    final totalPcs = _lines.fold<double>(0, (s, l) => s + l.effectiveQty);
+    final totalPcs = _lines.fold<double>(0, (s, l) => s + l.effectivePieces);
     if (!_grandTotalFocus.hasFocus) {
       final formatted = grandTotal.round().toString();
       if (_grandTotalCtrl.text != formatted) {
@@ -2740,11 +2900,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                           borderRadius: BorderRadius.circular(
                                             6,
                                           ),
-                                          onTap: () => confirmEditWithSnackBar(
-                                            context,
-                                            label: l.variant.itemName,
-                                            onConfirm: () => _editLine(idx),
-                                          ),
+                                          onTap: () => _editLine(idx),
                                           child: const Padding(
                                             padding: EdgeInsets.symmetric(
                                               horizontal: 6,
@@ -2841,8 +2997,6 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                             if (l.less2Percent > 0) {
                                               final l2Tot =
                                                   l.less2Amt * l.effectiveQty;
-                                              final s2Tot =
-                                                  l.afterLess2 * l.effectiveQty;
                                               spans.add(
                                                 TextSpan(
                                                   text:
@@ -2851,8 +3005,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                                 ),
                                               );
                                               spans.add(
-                                                TextSpan(
-                                                  text: ' =${_fmtNum(s2Tot)} ',
+                                                const TextSpan(
+                                                  text: ' ',
                                                   style: eqStyle,
                                                 ),
                                               );
@@ -3021,76 +3175,138 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                   ),
                   // Totals Summary Row (zooms together with table header & lines)
                   Container(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
                     decoration: const BoxDecoration(
                       color: AdminColors.surface,
                       border: Border(
                         top: BorderSide(color: AdminColors.border),
                       ),
                     ),
-                    child: Row(
+                    child: Column(
                       children: [
-                        Expanded(
-                          flex: 23,
-                          child: _fitTableCell(
-                            '${_fmtNum(totalPcs)} pc',
-                            const TextStyle(
-                              fontSize: 12.5,
-                              color: AdminColors.muted,
-                              fontWeight: FontWeight.w600,
+                        const Row(
+                          children: [
+                            Expanded(
+                              flex: 15,
+                              child: Text('ITEM', style: _tableHdrStyle),
                             ),
-                            Alignment.centerLeft,
-                          ),
+                            Expanded(
+                              flex: 8,
+                              child: Text(
+                                'QTY',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 11,
+                              child: Text(
+                                'AMT',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 10,
+                              child: Text(
+                                '+/-',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 11,
+                              child: Text(
+                                'SUM',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 10,
+                              child: Text(
+                                'GST',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                            Expanded(
+                              flex: 12,
+                              child: Text(
+                                'AMT',
+                                style: _tableHdrStyle,
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                          ],
                         ),
-                        Expanded(
-                          flex: 11,
-                          child: _fitTableCell(
-                            _fmtNum(totalBeforeLess),
-                            _tableValStyle.copyWith(
-                              fontWeight: FontWeight.w700,
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            const Spacer(flex: 15),
+                            Expanded(
+                              flex: 8,
+                              child: _fitTableCell(
+                                '${_fmtNum(totalPcs)} pc',
+                                const TextStyle(
+                                  fontSize: 12.5,
+                                  color: AdminColors.muted,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                Alignment.center,
+                              ),
                             ),
-                            Alignment.centerRight,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 10,
-                          child: _fitTableCell(
-                            '-${_fmtNum(totalLess)}',
-                            _tableValStyle.copyWith(
-                              fontWeight: FontWeight.w700,
+                            Expanded(
+                              flex: 11,
+                              child: _fitTableCell(
+                                totalRowGross.toStringAsFixed(0),
+                                _tableValStyle.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                Alignment.centerRight,
+                              ),
                             ),
-                            Alignment.centerRight,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 11,
-                          child: _fitTableCell(
-                            _fmtNum(totalSum),
-                            _tableValStyle.copyWith(
-                              fontWeight: FontWeight.w700,
+                            Expanded(
+                              flex: 10,
+                              child: _fitTableCell(
+                                totalDeltaText,
+                                _tableValStyle.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                Alignment.centerRight,
+                              ),
                             ),
-                            Alignment.centerRight,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 10,
-                          child: _fitTableCell(
-                            '+${_fmtNum(totalGst)}',
-                            _tableValStyle.copyWith(
-                              fontWeight: FontWeight.w700,
+                            Expanded(
+                              flex: 11,
+                              child: _fitTableCell(
+                                _fmtNum(totalSum),
+                                _tableValStyle.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                Alignment.centerRight,
+                              ),
                             ),
-                            Alignment.centerRight,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 12,
-                          child: _fitTableCell(
-                            '=${grandTotal.round()}',
-                            _tableValStyle.copyWith(
-                              fontWeight: FontWeight.w800,
+                            Expanded(
+                              flex: 10,
+                              child: _fitTableCell(
+                                '+${_fmtNum(totalGst)}',
+                                _tableValStyle.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                Alignment.centerRight,
+                              ),
                             ),
-                            Alignment.centerRight,
-                          ),
+                            Expanded(
+                              flex: 12,
+                              child: _fitTableCell(
+                                '=${grandTotal.round()}',
+                                _tableValStyle.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                                Alignment.centerRight,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -3418,38 +3634,83 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                             final cat = categories[idx - 1];
                             final selected =
                                 !_showRecent && cat.id == activeCategoryId;
-                            return InkWell(
-                              borderRadius: BorderRadius.circular(18),
-                              onTap: () => setState(() {
-                                _showRecent = false;
-                                _selectedCategoryId = cat.id;
-                                _selectedItemId = null;
-                              }),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
+                            final isDropTarget = _dragHoverCatId == cat.id;
+                            final chip = Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? AdminColors.charcoal
+                                    : AdminColors.surface,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: isDropTarget
+                                      ? AdminColors.goldDark
+                                      : (selected
+                                            ? AdminColors.charcoal
+                                            : AdminColors.border),
+                                  width: isDropTarget ? 2.2 : 1,
                                 ),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
+                              ),
+                              child: Text(
+                                cat.name,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
                                   color: selected
-                                      ? AdminColors.charcoal
-                                      : AdminColors.surface,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: selected
-                                        ? AdminColors.charcoal
-                                        : AdminColors.border,
+                                      ? Colors.white
+                                      : AdminColors.charcoal,
+                                ),
+                              ),
+                            );
+                            return DragTarget<String>(
+                              onWillAcceptWithDetails: (details) =>
+                                  details.data != cat.id,
+                              onMove: (_) {
+                                if (_dragHoverCatId != cat.id) {
+                                  setState(() => _dragHoverCatId = cat.id);
+                                }
+                              },
+                              onLeave: (_) {
+                                if (_dragHoverCatId == cat.id) {
+                                  setState(() => _dragHoverCatId = null);
+                                }
+                              },
+                              onAcceptWithDetails: (details) {
+                                _reorderCategory(
+                                  categories,
+                                  details.data,
+                                  cat.id,
+                                );
+                              },
+                              builder: (_, _, _) => LongPressDraggable<String>(
+                                data: cat.id,
+                                feedback: Material(
+                                  color: Colors.transparent,
+                                  child: SizedBox(
+                                    height: 34,
+                                    child: Opacity(opacity: 0.9, child: chip),
                                   ),
                                 ),
-                                child: Text(
-                                  cat.name,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: selected
-                                        ? Colors.white
-                                        : AdminColors.charcoal,
-                                  ),
+                                childWhenDragging: Opacity(
+                                  opacity: 0.35,
+                                  child: chip,
+                                ),
+                                onDragEnd: (_) {
+                                  if (_dragHoverCatId != null) {
+                                    setState(() => _dragHoverCatId = null);
+                                  }
+                                },
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () => setState(() {
+                                    _showRecent = false;
+                                    _selectedCategoryId = cat.id;
+                                    _selectedItemId = null;
+                                  }),
+                                  child: chip,
                                 ),
                               ),
                             );
@@ -4124,6 +4385,155 @@ class BillApprovalStore {
       };
       await prefs.setString(_closingPrefsKey, jsonEncode(encoded));
     } catch (_) {}
+  }
+}
+
+class BillVersionEntry {
+  final int version;
+  final DateTime timestamp;
+  final double amount;
+  final double qty;
+  final String userName;
+  final String billerName;
+  final String cashierName;
+  final List<Map<String, dynamic>> items;
+
+  const BillVersionEntry({
+    required this.version,
+    required this.timestamp,
+    required this.amount,
+    required this.qty,
+    required this.userName,
+    required this.billerName,
+    required this.cashierName,
+    required this.items,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'version': version,
+    'timestamp': timestamp.toIso8601String(),
+    'amount': amount,
+    'qty': qty,
+    'user_name': userName,
+    'biller_name': billerName,
+    'cashier_name': cashierName,
+    'items': items,
+  };
+
+  factory BillVersionEntry.fromJson(Map<String, dynamic> j) => BillVersionEntry(
+    version: (j['version'] as num?)?.toInt() ?? 1,
+    timestamp:
+        DateTime.tryParse(j['timestamp'] as String? ?? '') ?? DateTime.now(),
+    amount: (j['amount'] as num?)?.toDouble() ?? 0,
+    qty: (j['qty'] as num?)?.toDouble() ?? 0,
+    userName: j['user_name'] as String? ?? '',
+    billerName: j['biller_name'] as String? ?? '',
+    cashierName: j['cashier_name'] as String? ?? '',
+    items: List<Map<String, dynamic>>.from(
+      (j['items'] as List? ?? const []).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
+    ),
+  );
+}
+
+class BillVersionStore {
+  BillVersionStore._();
+  static const String _prefsKey = 'bill_versions_v1';
+  static final Map<String, List<BillVersionEntry>> _versions = {};
+  static bool _loaded = false;
+
+  static Future<void> ensureLoaded() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        for (final e in decoded.entries) {
+          final list = (e.value as List)
+              .map(
+                (item) => BillVersionEntry.fromJson(
+                  Map<String, dynamic>.from(item as Map),
+                ),
+              )
+              .toList();
+          _versions[e.key] = list;
+        }
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> recordVersion({
+    required String billId,
+    required double amount,
+    required double qty,
+    required String userName,
+    required String billerName,
+    required String cashierName,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    await ensureLoaded();
+    final list = _versions.putIfAbsent(billId, () => []);
+    list.add(
+      BillVersionEntry(
+        version: list.length + 1,
+        timestamp: DateTime.now(),
+        amount: amount,
+        qty: qty,
+        userName: userName,
+        billerName: billerName,
+        cashierName: cashierName,
+        items: items.map((e) => Map<String, dynamic>.from(e)).toList(),
+      ),
+    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = {
+        for (final e in _versions.entries)
+          e.key: e.value.map((v) => v.toJson()).toList(),
+      };
+      await prefs.setString(_prefsKey, jsonEncode(encoded));
+    } catch (_) {}
+  }
+
+  static List<BillVersionEntry> versionsFor(
+    Map<String, dynamic> bill, {
+    String fallbackBiller = '',
+    String fallbackCashier = '',
+    String fallbackUser = '',
+    double fallbackQty = 0,
+  }) {
+    final billId = bill['id'] as String? ?? '';
+    final stored = _versions[billId];
+    if (stored != null && stored.isNotEmpty) {
+      return List<BillVersionEntry>.from(stored);
+    }
+    final ts =
+        DateTime.tryParse(
+          bill['updated_at'] as String? ??
+              bill['bill_date'] as String? ??
+              bill['created_at'] as String? ??
+              '',
+        ) ??
+        DateTime.now();
+    return [
+      BillVersionEntry(
+        version: 1,
+        timestamp: ts,
+        amount: (bill['final_amount'] as num?)?.toDouble() ?? 0,
+        qty: fallbackQty,
+        userName: fallbackUser.isNotEmpty ? fallbackUser : fallbackBiller,
+        billerName: fallbackBiller,
+        cashierName: fallbackCashier,
+        items: List<Map<String, dynamic>>.from(
+          (bill['bill_items'] as List? ?? const []).map(
+            (e) => Map<String, dynamic>.from(e as Map),
+          ),
+        ),
+      ),
+    ];
   }
 }
 

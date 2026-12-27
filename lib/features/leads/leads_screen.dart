@@ -8,7 +8,10 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
+import '../billing/billing_admin_screen.dart';
+import '../users/employees_repository.dart';
 import 'lead_audit_screen.dart';
+import 'lead_bill_index_summary.dart';
 import 'lead_editor_screen.dart';
 
 class LeadModel {
@@ -195,12 +198,27 @@ class LeadsRepository {
     List<Map<String, dynamic>> existingHistory = const [],
   }) async {
     final c = SupabaseService.client;
+    var currentStatus = status;
+    var currentHistory = existingHistory;
+    if (id != null) {
+      // A Lost request may have been submitted from another screen while this
+      // editor is open. Never replace that newer history with the editor copy.
+      final current = await c
+          .from('leads')
+          .select('status, history')
+          .eq('id', id)
+          .single();
+      currentStatus = current['status'] as String? ?? status;
+      currentHistory = List<Map<String, dynamic>>.from(
+        current['history'] as List? ?? const [],
+      );
+    }
     final event = {
-      'status': status,
-      'note': id == null ? 'Lead created' : 'Lead updated ($status)',
+      'status': currentStatus,
+      'note': id == null ? 'Lead created' : 'Lead updated ($currentStatus)',
       'at': DateTime.now().toIso8601String(),
     };
-    final history = [event, ...existingHistory];
+    final history = [event, ...currentHistory];
 
     String leadId;
     if (id == null) {
@@ -280,7 +298,7 @@ class LeadsRepository {
             'team_id': teamId,
             'team_leader_id': teamLeaderId,
             'notes': notes.trim(),
-            'status': status,
+            'status': currentStatus,
             'history': history,
           })
           .eq('id', id);
@@ -460,6 +478,18 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
   @override
   Widget build(BuildContext context) {
     final leadsAsync = ref.watch(leadsListProvider);
+    final bills = ref.watch(billsListProvider).value ?? const [];
+    final billsByLead = <String, List<Map<String, dynamic>>>{};
+    for (final bill in bills) {
+      final leadId = bill['lead_id'] as String?;
+      if (leadId != null) {
+        billsByLead.putIfAbsent(leadId, () => []).add(bill);
+      }
+    }
+    final employees = ref.watch(employeesListProvider).value ?? const [];
+    final employeeNames = {
+      for (final employee in employees) employee.id: employee.fullName,
+    };
     final admin = ref.watch(adminAuthProvider).admin;
     final canAddLead = admin == null || admin.permissions.canAdd('leads');
     final canDeleteLead = admin == null || admin.permissions.canDelete('leads');
@@ -563,7 +593,11 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                 }
 
                 return RefreshIndicator(
-                  onRefresh: () async => ref.invalidate(leadsListProvider),
+                  onRefresh: () async {
+                    ref.invalidate(leadsListProvider);
+                    ref.invalidate(billsListProvider);
+                    ref.invalidate(employeesListProvider);
+                  },
                   child: ListView.separated(
                     padding: const EdgeInsets.fromLTRB(14, 6, 14, 90),
                     itemCount: filtered.length,
@@ -579,14 +613,17 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(12),
                           onTap: () => _openLeadForm(context, existing: l),
-                          onLongPress: () =>
-                              _confirmDeleteLead(context, l, canDeleteLead),
+                          onLongPress:
+                              canDeleteLead &&
+                                  (billsByLead[l.id]?.isEmpty ?? true)
+                              ? () => _confirmDeleteLead(context, l, true)
+                              : null,
                           child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                // Row 1: Lead Number + Status + Chevron
+                                // Row 1: Lead Number + Created Date/Time + Status + Chevron
                                 Row(
                                   children: [
                                     Container(
@@ -604,7 +641,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                         ),
                                       ),
                                       child: Text(
-                                        l.leadNumber,
+                                        'no.${l.leadNumber}',
                                         style: const TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w800,
@@ -612,31 +649,17 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(width: 6),
                                     Expanded(
-                                      child: Row(
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              l.customerName,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 14,
-                                                color: AdminColors.charcoal,
-                                              ),
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            l.customerPhone,
-                                            style: const TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w500,
-                                              color: AdminColors.muted,
-                                            ),
-                                          ),
-                                        ],
+                                      child: Text(
+                                        AppFormat.time(l.leadDate),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: AdminColors.muted,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 6),
@@ -649,14 +672,40 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                         bgColor: AdminColors.dangerSoft,
                                       ),
                                     ],
-                                    const SizedBox(width: 2),
-                                    const Icon(
-                                      Icons.chevron_right_rounded,
-                                      size: 20,
-                                      color: AdminColors.muted,
-                                    ),
                                   ],
                                 ),
+                                if (l.customerName.trim().isNotEmpty ||
+                                    l.customerPhone.trim().isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      if (l.customerName.trim().isNotEmpty)
+                                        Flexible(
+                                          child: Text(
+                                            l.customerName,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14,
+                                              color: AdminColors.charcoal,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      if (l.customerName.trim().isNotEmpty &&
+                                          l.customerPhone.trim().isNotEmpty)
+                                        const SizedBox(width: 6),
+                                      if (l.customerPhone.trim().isNotEmpty)
+                                        Text(
+                                          l.customerPhone,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: AdminColors.muted,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
 
                                 // Row 2: Multiple Requirements chips
                                 if (reqs.isNotEmpty) ...[
@@ -746,12 +795,21 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                   ),
                                 ),
 
+                                for (final bill
+                                    in billsByLead[l.id] ??
+                                        const <Map<String, dynamic>>[])
+                                  LeadBillIndexSummary(
+                                    bill: bill,
+                                    employeeNames: employeeNames,
+                                  ),
+
                                 // Footer: Date & Time
                                 const SizedBox(height: 6),
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.end,
                                   children: [
-                                    if (l.status == 'lost') ...[
+                                    if (l.status == 'lost' ||
+                                        l.hasPendingLostRequest) ...[
                                       TextButton.icon(
                                         onPressed: () =>
                                             Navigator.of(context).push(

@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
@@ -40,6 +43,47 @@ class BillSaveSummaryResult {
   });
 }
 
+class _BillSummaryDraftStore {
+  _BillSummaryDraftStore._();
+  static const String _prefix = 'bill_summary_draft_v1_';
+  static final Map<String, Map<String, dynamic>> _cache = {};
+
+  static String _key(String draftKey) => '$_prefix$draftKey';
+
+  static Map<String, dynamic>? getCached(String draftKey) => _cache[draftKey];
+
+  static Future<Map<String, dynamic>?> load(String draftKey) async {
+    final cached = _cache[draftKey];
+    if (cached != null) return cached;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_key(draftKey));
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        _cache[draftKey] = decoded;
+        return decoded;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<void> save(String draftKey, Map<String, dynamic> data) async {
+    _cache[draftKey] = data;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_key(draftKey), jsonEncode(data));
+    } catch (_) {}
+  }
+
+  static Future<void> clear(String draftKey) async {
+    _cache.remove(draftKey);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_key(draftKey));
+    } catch (_) {}
+  }
+}
+
 class BillSaveSummaryScreen extends StatefulWidget {
   final List<DraftBillLine> lines;
   final List<EmployeeModel> employees;
@@ -47,6 +91,7 @@ class BillSaveSummaryScreen extends StatefulWidget {
   final String initialBuyer;
   final String? initialBillerId;
   final String? initialCashierId;
+  final String draftKey;
   final ValueChanged<double>? onBillLessAmountChanged;
 
   const BillSaveSummaryScreen({
@@ -57,6 +102,7 @@ class BillSaveSummaryScreen extends StatefulWidget {
     this.initialBuyer = '',
     this.initialBillerId,
     this.initialCashierId,
+    this.draftKey = 'quick_bill',
     this.onBillLessAmountChanged,
   });
 
@@ -93,12 +139,18 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   final _phoneRowKey = GlobalKey();
   OverlayEntry? _phoneOverlayEntry;
 
+  bool _completed = false;
+
   @override
   void initState() {
     super.initState();
-    _phoneCtrl = TextEditingController();
-    _buyerCtrl = TextEditingController();
+    _phoneCtrl = TextEditingController(text: widget.initialPhone);
+    _buyerCtrl = TextEditingController(text: widget.initialBuyer);
     _billerId = widget.initialBillerId;
+    final cached = _BillSummaryDraftStore.getCached(widget.draftKey);
+    if (cached != null) {
+      _applyDraft(cached);
+    }
     final initialBillOffAmt = widget.lines.fold<double>(
       0,
       (s, l) => s + l.billLevelOffAmt,
@@ -111,7 +163,68 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     _lessPctCtrl.text = initialBillOffAmt.abs() < 0.005
         ? '0'
         : _fmt(initialPct);
+    for (final ctrl in [
+      _phoneCtrl,
+      _buyerCtrl,
+      _addr1Ctrl,
+      _stateCtrl,
+      _gstinCtrl,
+      _cashCtrl,
+      _upiCtrl,
+      _bankCtrl,
+      _promiseCtrl,
+    ]) {
+      ctrl.addListener(_persistLocalDraft);
+    }
+    if (cached == null) {
+      _loadLocalDraft();
+    }
     _loadCustomers();
+  }
+
+  void _applyDraft(Map<String, dynamic> d) {
+    final phone = (d['phone'] as String? ?? '').trim();
+    final buyer = (d['buyer'] as String? ?? '').trim();
+    final addr = (d['address'] as String? ?? '').trim();
+    final state = (d['state'] as String? ?? '').trim();
+    final gstin = (d['gstin'] as String? ?? '').trim();
+    final cash = (d['cash'] as String? ?? '').trim();
+    final upi = (d['upi'] as String? ?? '').trim();
+    final bank = (d['bank'] as String? ?? '').trim();
+    final promise = (d['promise'] as String? ?? '').trim();
+    final billerId = (d['biller_id'] as String?)?.trim();
+    if (phone.isNotEmpty) _phoneCtrl.text = phone;
+    if (buyer.isNotEmpty) _buyerCtrl.text = buyer;
+    if (addr.isNotEmpty) _addr1Ctrl.text = addr;
+    if (state.isNotEmpty) _stateCtrl.text = state;
+    if (gstin.isNotEmpty) _gstinCtrl.text = gstin;
+    if (cash.isNotEmpty) _cashCtrl.text = cash;
+    if (upi.isNotEmpty) _upiCtrl.text = upi;
+    if (bank.isNotEmpty) _bankCtrl.text = bank;
+    if (promise.isNotEmpty) _promiseCtrl.text = promise;
+    if (billerId != null && billerId.isNotEmpty) _billerId = billerId;
+  }
+
+  Future<void> _loadLocalDraft() async {
+    final d = await _BillSummaryDraftStore.load(widget.draftKey);
+    if (d == null || !mounted || _completed) return;
+    setState(() => _applyDraft(d));
+  }
+
+  void _persistLocalDraft() {
+    if (_completed) return;
+    _BillSummaryDraftStore.save(widget.draftKey, {
+      'phone': _phoneCtrl.text,
+      'buyer': _buyerCtrl.text,
+      'address': _addr1Ctrl.text,
+      'state': _stateCtrl.text,
+      'gstin': _gstinCtrl.text,
+      'cash': _cashCtrl.text,
+      'upi': _upiCtrl.text,
+      'bank': _bankCtrl.text,
+      'promise': _promiseCtrl.text,
+      'biller_id': _billerId,
+    });
   }
 
   Future<void> _loadCustomers() async {
@@ -129,6 +242,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
 
   @override
   void dispose() {
+    if (!_completed) _persistLocalDraft();
     _removePhoneOverlay();
     _phoneCtrl.dispose();
     _buyerCtrl.dispose();
@@ -274,37 +388,17 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     ).hasMatch(g);
   }
 
-  Future<void> _pickPromiseDate() async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    DateTime initial = today;
-    final parts = _promiseCtrl.text.trim().split('/');
-    if (parts.length == 3) {
-      final d = int.tryParse(parts[0]);
-      final m = int.tryParse(parts[1]);
-      final y = int.tryParse(parts[2]);
-      if (d != null && m != null && y != null) {
-        final parsed = DateTime(y, m, d);
-        if (!parsed.isBefore(today)) {
-          initial = parsed;
-        }
-      }
+  static bool _isValidPromiseDate(String raw) {
+    final parts = raw.trim().split('/');
+    if (parts.length != 3 || parts[2].length != 4) return false;
+    final d = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    final y = int.tryParse(parts[2]);
+    if (d == null || m == null || y == null || m < 1 || m > 12 || d < 1) {
+      return false;
     }
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: today,
-      lastDate: DateTime(now.year + 10),
-    );
-    if (picked != null && mounted) {
-      final dd = picked.day.toString().padLeft(2, '0');
-      final mm = picked.month.toString().padLeft(2, '0');
-      final yyyy = picked.year.toString().padLeft(4, '0');
-      setState(() {
-        _promiseCtrl.text = '$dd/$mm/$yyyy';
-        _promiseError = null;
-      });
-    }
+    final parsed = DateTime(y, m, d);
+    return parsed.year == y && parsed.month == m && parsed.day == d;
   }
 
   void _submitUpdate({bool isComplete = false, double grandTotal = 0}) {
@@ -323,11 +417,19 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     if (isComplete) {
       final totalPaid = _d(_cashCtrl) + _d(_upiCtrl) + _d(_bankCtrl);
       final balance = grandTotal - totalPaid;
-      final payErr = grandTotal > 0.01 && totalPaid <= 0.005
+      final promText = _promiseCtrl.text.trim();
+      final hasValidPromiseDate =
+          promText.isNotEmpty && _isValidPromiseDate(promText);
+      final payErr =
+          grandTotal > 0.01 && totalPaid <= 0.005 && !hasValidPromiseDate
           ? 'Enter Cash, UPI or Bank amount'
           : null;
-      final promErr = balance > 0.01 && _promiseCtrl.text.trim().isEmpty
-          ? 'Select promise date for balance'
+      final promErr = balance > 0.01
+          ? (promText.isEmpty
+                ? 'Enter promise date for balance'
+                : (!hasValidPromiseDate
+                      ? 'Enter valid DD/MM/YYYY date'
+                      : null))
           : null;
       if (payErr != null || promErr != null) {
         setState(() {
@@ -339,6 +441,10 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     }
 
     final addr = _addr1Ctrl.text.trim();
+    if (isComplete) {
+      _completed = true;
+      _BillSummaryDraftStore.clear(widget.draftKey);
+    }
 
     Navigator.of(context).pop(
       BillSaveSummaryResult(
@@ -352,7 +458,11 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
         cashAmount: _d(_cashCtrl),
         upiAmount: _d(_upiCtrl),
         bankAmount: _d(_bankCtrl),
-        promiseDate: _promiseCtrl.text.trim(),
+        promiseDate:
+            ((grandTotal - (_d(_cashCtrl) + _d(_upiCtrl) + _d(_bankCtrl))) <=
+                0.01)
+            ? ''
+            : _promiseCtrl.text.trim(),
         billerId: _billerId,
         cashierId: widget.initialCashierId,
         isComplete: isComplete,
@@ -836,18 +946,64 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                 ],
               ),
             ),
-            _paymentInputRow(
-              'PROMISE DATE =',
-              _promiseCtrl,
-              readOnly: true,
-              onTap: _pickPromiseDate,
-              hintText: 'DD/MM/YYYY',
-              errorText: _promiseError,
-            ),
+            if (balance > 0.01)
+              _paymentInputRow(
+                'PROMISE DATE =',
+                _promiseCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [_DateSlashInputFormatter()],
+                hintText: 'DD/MM/YYYY',
+                errorText: _promiseError,
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      flex: 6,
+                      child: Text(
+                        'PROMISE DATE =',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 4,
+                      child: Container(
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        alignment: Alignment.centerRight,
+                        decoration: BoxDecoration(
+                          color: AdminColors.surfaceAlt,
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: AdminColors.border),
+                        ),
+                        child: const Text(
+                          'NA',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             _staffDropdownRow(
               'biller =',
               _billerId,
-              (v) => setState(() => _billerId = v),
+              (v) {
+                setState(() => _billerId = v);
+                _persistLocalDraft();
+              },
             ),
             const SizedBox(height: 16),
             SizedBox(
@@ -929,7 +1085,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                   TextField(
                     controller: nameC,
                     decoration: const InputDecoration(
-                      labelText: 'Customer Name *',
+                      labelText: 'Customer Name',
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -937,7 +1093,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                     controller: phoneC,
                     keyboardType: TextInputType.phone,
                     decoration: const InputDecoration(
-                      labelText: 'Phone Number *',
+                      labelText: 'Phone Number',
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1034,16 +1190,6 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                           final a = addrC.text.trim();
                           final g = gstinC.text.trim().toUpperCase();
                           final s = stateC.text.trim();
-                          if (n.isEmpty || p.isEmpty) {
-                            ScaffoldMessenger.of(sheetCtx).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Customer name and phone number are required.',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
                           if (!_isValidGstin(g)) {
                             ScaffoldMessenger.of(sheetCtx).showSnackBar(
                               const SnackBar(
@@ -1162,8 +1308,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       _phoneOverlayEntry!.markNeedsBuild();
       return;
     }
-    final box =
-        _phoneRowKey.currentContext?.findRenderObject() as RenderBox?;
+    final box = _phoneRowKey.currentContext?.findRenderObject() as RenderBox?;
     final width = box?.size.width ?? (MediaQuery.sizeOf(context).width - 24);
     _phoneOverlayEntry = OverlayEntry(
       builder: (_) {
@@ -1231,9 +1376,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      name.isEmpty
-                                          ? 'Unnamed Customer'
-                                          : name,
+                                      name.isEmpty ? 'Unnamed Customer' : name,
                                       style: const TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
@@ -1633,7 +1776,9 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     TextEditingController targetCtrl,
     double grandTotal,
   ) {
-    if (targetCtrl.text.trim().isNotEmpty) return;
+    if (targetCtrl.text.trim().isNotEmpty && targetCtrl.text.trim() != '0') {
+      return;
+    }
     final otherPaid =
         (targetCtrl != _cashCtrl ? _d(_cashCtrl) : 0.0) +
         (targetCtrl != _upiCtrl ? _d(_upiCtrl) : 0.0) +
@@ -1742,11 +1887,21 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                       ),
                     ),
                     onChanged: (_) => setState(() {
+                      if ((ctrl == _cashCtrl ||
+                              ctrl == _upiCtrl ||
+                              ctrl == _bankCtrl) &&
+                          ctrl.text.trim() == '0') {
+                        ctrl.clear();
+                      }
+                      if (_promiseCtrl.text.isNotEmpty) _promiseError = null;
                       if (_d(_cashCtrl) + _d(_upiCtrl) + _d(_bankCtrl) > 0) {
                         _paymentError = null;
                       }
                       if (_promiseCtrl.text.trim().isNotEmpty) {
                         _promiseError = null;
+                        if (_isValidPromiseDate(_promiseCtrl.text.trim())) {
+                          _paymentError = null;
+                        }
                       }
                     }),
                   ),
@@ -1816,62 +1971,22 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                     borderRadius: BorderRadius.circular(6),
                     onTap: () async {
                       FocusManager.instance.primaryFocus?.unfocus();
-                      final box = btnCtx.findRenderObject() as RenderBox?;
-                      final overlay =
-                          Overlay.of(btnCtx).context.findRenderObject()
-                              as RenderBox?;
-                      if (box == null || overlay == null) return;
-                      final topLeft = box.localToGlobal(
-                        Offset.zero,
-                        ancestor: overlay,
-                      );
-                      final bottomRight = box.localToGlobal(
-                        box.size.bottomRight(Offset.zero),
-                        ancestor: overlay,
-                      );
                       final options = <({String? value, String label})>[
                         (value: null, label: '-'),
                         ...widget.employees.map(
                           (e) => (value: e.id, label: e.fullName),
                         ),
                       ];
-                      final picked = await showMenu<({String? value})>(
-                        context: btnCtx,
-                        color: AdminColors.surface,
-                        surfaceTintColor: Colors.transparent,
-                        elevation: 4,
-                        constraints: BoxConstraints(
-                          minWidth: box.size.width,
-                          maxWidth: box.size.width,
-                          maxHeight: 260,
-                        ),
-                        position: RelativeRect.fromLTRB(
-                          topLeft.dx,
-                          bottomRight.dy + 2,
-                          overlay.size.width - bottomRight.dx,
-                          overlay.size.height - bottomRight.dy,
-                        ),
-                        items: options
-                            .map(
-                              (opt) => PopupMenuItem<({String? value})>(
-                                value: (value: opt.value),
-                                height: 30,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                child: Text(
-                                  opt.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: AdminColors.charcoal,
-                                  ),
-                                ),
+                      final picked = await Navigator.of(context)
+                          .push<({String? value})>(
+                            MaterialPageRoute(
+                              builder: (_) => _FullScreenStaffPicker(
+                                title: 'Select Biller',
+                                options: options,
+                                currentValue: value,
                               ),
-                            )
-                            .toList(),
-                      );
+                            ),
+                          );
                       if (picked != null) {
                         onChanged(picked.value);
                       }
@@ -1929,6 +2044,120 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                     ),
                   ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DateSlashInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    final clamped = digits.length > 8 ? digits.substring(0, 8) : digits;
+    final buf = StringBuffer();
+    for (int i = 0; i < clamped.length; i++) {
+      if (i == 2 || i == 4) buf.write('/');
+      buf.write(clamped[i]);
+    }
+    final formatted = buf.toString();
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
+
+class _FullScreenStaffPicker extends StatefulWidget {
+  final String title;
+  final List<({String? value, String label})> options;
+  final String? currentValue;
+
+  const _FullScreenStaffPicker({
+    required this.title,
+    required this.options,
+    required this.currentValue,
+  });
+
+  @override
+  State<_FullScreenStaffPicker> createState() => _FullScreenStaffPickerState();
+}
+
+class _FullScreenStaffPickerState extends State<_FullScreenStaffPicker> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.options
+        : widget.options
+              .where((o) => o.label.toLowerCase().contains(q))
+              .toList();
+    return Scaffold(
+      backgroundColor: AdminColors.background,
+      appBar: AppBar(
+        backgroundColor: AdminColors.surfaceAlt,
+        title: Text(
+          widget.title,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: AdminColors.charcoal,
+          ),
+        ),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            child: TextField(
+              autofocus: false,
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                hintText: 'Search...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                isDense: true,
+                filled: true,
+                fillColor: AdminColors.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AdminColors.border),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView.separated(
+              itemCount: filtered.length,
+              separatorBuilder: (_, _) =>
+                  const Divider(height: 1, color: AdminColors.border),
+              itemBuilder: (ctx, i) {
+                final opt = filtered[i];
+                final selected = opt.value == widget.currentValue;
+                return ListTile(
+                  title: Text(
+                    opt.label,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                  trailing: selected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          color: AdminColors.goldDark,
+                        )
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop((value: opt.value)),
+                );
+              },
             ),
           ),
         ],

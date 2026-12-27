@@ -924,173 +924,226 @@ class _BillCompleteIncentiveScreenState
     const double pctW = 54;
     const double nameW = 108;
     const double staffW = 46;
+    const double rowH = 32;
+    const double footerH = 32;
+    final maxStaffNameLen = staffCols.fold<int>(
+      0,
+      (m, s) => s.length > m ? s.length : m,
+    );
+    final headerH = (maxStaffNameLen * 7.2 + 20).clamp(48.0, 130.0);
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Container(
-        decoration: BoxDecoration(
-          color: AdminColors.surface,
-          border: Border.all(color: AdminColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Header row with vertical staff names
-            Container(
-              decoration: const BoxDecoration(
-                color: AdminColors.surfaceAlt,
-                border: Border(bottom: thickSide),
-              ),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    boxCell(
-                      const Text('roles', style: hdrStyle),
-                      width: roleW,
-                      alignment: Alignment.bottomLeft,
-                      bottomBorder: false,
+    return Container(
+      decoration: BoxDecoration(
+        color: AdminColors.surface,
+        border: Border.all(color: AdminColors.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Frozen left column: roles
+          SizedBox(
+            width: roleW,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  height: headerH,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 5,
+                  ),
+                  alignment: Alignment.bottomLeft,
+                  decoration: const BoxDecoration(
+                    color: AdminColors.surfaceAlt,
+                    border: Border(
+                      right: gridSide,
+                      bottom: thickSide,
                     ),
-                    boxCell(
-                      const Text('%', style: hdrStyle),
-                      width: pctW,
-                      alignment: Alignment.bottomRight,
-                      bottomBorder: false,
+                  ),
+                  child: const Text('roles', style: hdrStyle),
+                ),
+                for (final row in rowData)
+                  Container(
+                    height: rowH,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 5,
                     ),
-                    boxCell(
-                      const Text('NAMES', style: hdrStyle),
-                      width: nameW,
-                      alignment: Alignment.bottomLeft,
-                      bottomBorder: false,
-                      rightBorder: staffCols.isNotEmpty,
+                    alignment: Alignment.centerRight,
+                    decoration: const BoxDecoration(
+                      border: Border(
+                        right: gridSide,
+                        bottom: gridSide,
+                      ),
                     ),
-                    for (var idx = 0; idx < staffCols.length; idx++)
-                      boxCell(
-                        RotatedBox(
-                          quarterTurns: 3,
-                          child: Text(
-                            staffCols[idx],
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: AdminColors.charcoal,
+                    child: Text(
+                      row.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: cellStyle,
+                    ),
+                  ),
+                Container(
+                  height: footerH,
+                  decoration: const BoxDecoration(
+                    color: AdminColors.surfaceAlt,
+                    border: Border(
+                      right: gridSide,
+                      top: thickSide,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Scrollable right columns: %, NAMES, staff columns
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Header row with vertical staff names
+                  Container(
+                    height: headerH,
+                    decoration: const BoxDecoration(
+                      color: AdminColors.surfaceAlt,
+                      border: Border(bottom: thickSide),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        boxCell(
+                          const Text('%', style: hdrStyle),
+                          width: pctW,
+                          alignment: Alignment.bottomRight,
+                          bottomBorder: false,
+                        ),
+                        boxCell(
+                          const Text('NAMES', style: hdrStyle),
+                          width: nameW,
+                          alignment: Alignment.bottomLeft,
+                          bottomBorder: false,
+                          rightBorder: staffCols.isNotEmpty,
+                        ),
+                        for (var idx = 0; idx < staffCols.length; idx++)
+                          boxCell(
+                            RotatedBox(
+                              quarterTurns: 3,
+                              child: Text(
+                                staffCols[idx],
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                            width: staffW,
+                            alignment: Alignment.bottomCenter,
+                            bottomBorder: false,
+                            rightBorder: idx < staffCols.length - 1,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 8,
                             ),
                           ),
-                        ),
-                        width: staffW,
-                        alignment: Alignment.bottomCenter,
-                        bottomBorder: false,
-                        rightBorder: idx < staffCols.length - 1,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 8,
-                        ),
+                      ],
+                    ),
+                  ),
+                  // 11 role rows
+                  for (final row in rowData)
+                    SizedBox(
+                      height: rowH,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          boxCell(
+                            Text(
+                              '${row.pct == row.pct.roundToDouble() ? row.pct.round() : row.pct.toStringAsFixed(1)}%',
+                              textAlign: TextAlign.right,
+                              style: cellStyle,
+                            ),
+                            width: pctW,
+                            alignment: Alignment.centerRight,
+                          ),
+                          boxCell(
+                            Text(
+                              row.nameCol,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: splitRoles.contains(row.code)
+                                  ? TextAlign.center
+                                  : TextAlign.left,
+                              style: cellStyle,
+                            ),
+                            width: nameW,
+                            alignment: splitRoles.contains(row.code)
+                                ? Alignment.center
+                                : Alignment.centerLeft,
+                            rightBorder: staffCols.isNotEmpty,
+                          ),
+                          for (var idx = 0; idx < staffCols.length; idx++)
+                            boxCell(
+                              Text(
+                                row.staffVals[staffCols[idx]] ?? '',
+                                textAlign: TextAlign.right,
+                                style: cellStyle,
+                              ),
+                              width: staffW,
+                              alignment: Alignment.centerRight,
+                              rightBorder: idx < staffCols.length - 1,
+                            ),
+                        ],
                       ),
-                  ],
-                ),
+                    ),
+                  // Footer row: total % & per-staff ₹ totals
+                  Container(
+                    height: footerH,
+                    decoration: const BoxDecoration(
+                      color: AdminColors.surfaceAlt,
+                      border: Border(top: thickSide),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        boxCell(
+                          Text(
+                            '${totalPct == totalPct.roundToDouble() ? totalPct.round() : totalPct.toStringAsFixed(1)}%',
+                            textAlign: TextAlign.right,
+                            style: hdrStyle,
+                          ),
+                          width: pctW,
+                          alignment: Alignment.centerRight,
+                          bottomBorder: false,
+                        ),
+                        boxCell(
+                          const SizedBox(),
+                          width: nameW,
+                          bottomBorder: false,
+                          rightBorder: staffCols.isNotEmpty,
+                        ),
+                        for (var idx = 0; idx < staffCols.length; idx++)
+                          boxCell(
+                            Text(
+                              _fmtPc(totalByStaff[staffCols[idx]] ?? 0),
+                              textAlign: TextAlign.right,
+                              style: hdrStyle,
+                            ),
+                            width: staffW,
+                            alignment: Alignment.centerRight,
+                            bottomBorder: false,
+                            rightBorder: idx < staffCols.length - 1,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-            // 11 role rows
-            for (final row in rowData)
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    boxCell(
-                      Text(
-                        row.label,
-                        textAlign: TextAlign.right,
-                        style: cellStyle,
-                      ),
-                      width: roleW,
-                      alignment: Alignment.centerRight,
-                    ),
-                    boxCell(
-                      Text(
-                        '${row.pct == row.pct.roundToDouble() ? row.pct.round() : row.pct.toStringAsFixed(1)}%',
-                        textAlign: TextAlign.right,
-                        style: cellStyle,
-                      ),
-                      width: pctW,
-                      alignment: Alignment.centerRight,
-                    ),
-                    boxCell(
-                      Text(
-                        row.nameCol,
-                        textAlign: splitRoles.contains(row.code)
-                            ? TextAlign.center
-                            : TextAlign.left,
-                        style: cellStyle,
-                      ),
-                      width: nameW,
-                      alignment: splitRoles.contains(row.code)
-                          ? Alignment.center
-                          : Alignment.centerLeft,
-                      rightBorder: staffCols.isNotEmpty,
-                    ),
-                    for (var idx = 0; idx < staffCols.length; idx++)
-                      boxCell(
-                        Text(
-                          row.staffVals[staffCols[idx]] ?? '',
-                          textAlign: TextAlign.right,
-                          style: cellStyle,
-                        ),
-                        width: staffW,
-                        alignment: Alignment.centerRight,
-                        rightBorder: idx < staffCols.length - 1,
-                      ),
-                  ],
-                ),
-              ),
-            // Footer row: total % & per-staff ₹ totals
-            Container(
-              decoration: const BoxDecoration(
-                color: AdminColors.surfaceAlt,
-                border: Border(top: thickSide),
-              ),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    boxCell(
-                      const SizedBox(),
-                      width: roleW,
-                      bottomBorder: false,
-                    ),
-                    boxCell(
-                      Text(
-                        '${totalPct == totalPct.roundToDouble() ? totalPct.round() : totalPct.toStringAsFixed(1)}%',
-                        textAlign: TextAlign.right,
-                        style: hdrStyle,
-                      ),
-                      width: pctW,
-                      alignment: Alignment.centerRight,
-                      bottomBorder: false,
-                    ),
-                    boxCell(
-                      const SizedBox(),
-                      width: nameW,
-                      bottomBorder: false,
-                      rightBorder: staffCols.isNotEmpty,
-                    ),
-                    for (var idx = 0; idx < staffCols.length; idx++)
-                      boxCell(
-                        Text(
-                          _fmtPc(totalByStaff[staffCols[idx]] ?? 0),
-                          textAlign: TextAlign.right,
-                          style: hdrStyle,
-                        ),
-                        width: staffW,
-                        alignment: Alignment.centerRight,
-                        bottomBorder: false,
-                        rightBorder: idx < staffCols.length - 1,
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

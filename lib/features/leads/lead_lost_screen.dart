@@ -24,6 +24,7 @@ class _LeadLostScreenState extends ConsumerState<LeadLostScreen> {
 
   late LeadModel _lead;
   bool _busy = false;
+  bool _lostRequested = false;
   final ScrollController _scrollCtrl = ScrollController();
 
   @override
@@ -39,15 +40,13 @@ class _LeadLostScreenState extends ConsumerState<LeadLostScreen> {
   }
 
   Future<void> _onMarkLost() async {
-    final reasonCtrl = TextEditingController(
-      text: _lead.pendingLostReason ?? '',
-    );
+    var reasonInput = _lead.pendingLostReason ?? '';
     final reason = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Mark Lead Lost'),
         content: TextField(
-          controller: reasonCtrl,
+          onChanged: (value) => reasonInput = value,
           minLines: 2,
           maxLines: 4,
           autofocus: true,
@@ -64,7 +63,7 @@ class _LeadLostScreenState extends ConsumerState<LeadLostScreen> {
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
             onPressed: () {
-              final txt = reasonCtrl.text.trim();
+              final txt = reasonInput.trim();
               if (txt.isEmpty) return;
               Navigator.of(ctx).pop(txt);
             },
@@ -72,7 +71,7 @@ class _LeadLostScreenState extends ConsumerState<LeadLostScreen> {
           ),
         ],
       ),
-    ).whenComplete(reasonCtrl.dispose);
+    );
 
     if (reason == null || reason.isEmpty || !mounted) return;
     setState(() => _busy = true);
@@ -99,6 +98,7 @@ class _LeadLostScreenState extends ConsumerState<LeadLostScreen> {
           );
       ref.invalidate(leadsListProvider);
       if (mounted) {
+        setState(() => _lostRequested = true);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -197,7 +197,9 @@ class _LeadLostScreenState extends ConsumerState<LeadLostScreen> {
 
     final statusLabel = _lead.status == 'lost'
         ? 'Lost'
-        : (_lead.hasPendingLostRequest ? 'Lost Pending' : _lead.status);
+        : (_lead.hasPendingLostRequest || _lostRequested
+              ? 'Lost Pending'
+              : _lead.status);
 
     final leftPanel = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -405,14 +407,22 @@ class _LeadLostScreenState extends ConsumerState<LeadLostScreen> {
               ),
             ),
         const SizedBox(height: 6),
-        const Text('Open Audit to review staff videos and photos.'),
+        Text(
+          _lead.status == 'lost' ||
+                  _lead.hasPendingLostRequest ||
+                  _lostRequested
+              ? 'Open Audit to review staff videos and photos.'
+              : 'Audit is available after Mark Lost is submitted.',
+        ),
         const Divider(height: 10, thickness: 1.5, color: AdminColors.charcoal),
         Row(
           children: [
             _actionCell('quit', () => Navigator.of(context).pop()),
             if (billsState.hasValue &&
                 leadBills.isEmpty &&
-                _lead.status != 'lost')
+                _lead.status != 'lost' &&
+                !_lead.hasPendingLostRequest &&
+                !_lostRequested)
               _actionCell('mark lost', _busy ? null : _onMarkLost),
             _actionCell('save lead', () => Navigator.of(context).pop()),
           ],
@@ -426,11 +436,16 @@ class _LeadLostScreenState extends ConsumerState<LeadLostScreen> {
                 _busy ? null : _onDeleteLead,
                 color: AdminColors.danger,
               ),
-            _actionCell('audit', () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => LeadAuditScreen(lead: _lead)),
-              );
-            }, color: AdminColors.goldDark),
+            if (_lead.status == 'lost' ||
+                _lead.hasPendingLostRequest ||
+                _lostRequested)
+              _actionCell('audit', () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => LeadAuditScreen(lead: _lead),
+                  ),
+                );
+              }, color: AdminColors.goldDark),
             _actionCell(firstBill == null ? 'add bill' : 'update bill', () {
               Navigator.of(context)
                   .push(

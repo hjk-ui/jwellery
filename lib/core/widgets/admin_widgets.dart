@@ -132,50 +132,50 @@ class AdminStatusBadge extends StatelessWidget {
         );
 
   factory AdminStatusBadge.lead(String status) => switch (status) {
-        'new' => const AdminStatusBadge(
-            label: 'New',
-            color: AdminColors.info,
-            bgColor: AdminColors.infoSoft,
-          ),
-        'in_progress' => const AdminStatusBadge(
-            label: 'In Progress',
-            color: AdminColors.goldDark,
-            bgColor: AdminColors.goldSoft,
-          ),
-        'won' => const AdminStatusBadge(
-            label: 'Won',
-            color: AdminColors.success,
-            bgColor: AdminColors.successSoft,
-          ),
-        'lost' => const AdminStatusBadge(
-            label: 'Lost',
-            color: AdminColors.danger,
-            bgColor: AdminColors.dangerSoft,
-          ),
-        _ => AdminStatusBadge(
-            label: status,
-            color: AdminColors.muted,
-            bgColor: AdminColors.surfaceAlt,
-          ),
-      };
+    'new' => const AdminStatusBadge(
+      label: 'New',
+      color: AdminColors.info,
+      bgColor: AdminColors.infoSoft,
+    ),
+    'in_progress' => const AdminStatusBadge(
+      label: 'In Progress',
+      color: AdminColors.goldDark,
+      bgColor: AdminColors.goldSoft,
+    ),
+    'won' => const AdminStatusBadge(
+      label: 'Won',
+      color: AdminColors.success,
+      bgColor: AdminColors.successSoft,
+    ),
+    'lost' => const AdminStatusBadge(
+      label: 'Lost',
+      color: AdminColors.danger,
+      bgColor: AdminColors.dangerSoft,
+    ),
+    _ => AdminStatusBadge(
+      label: status,
+      color: AdminColors.muted,
+      bgColor: AdminColors.surfaceAlt,
+    ),
+  };
 
   factory AdminStatusBadge.payment(String status) => switch (status) {
-        'paid' => const AdminStatusBadge(
-            label: 'Paid',
-            color: AdminColors.success,
-            bgColor: AdminColors.successSoft,
-          ),
-        'partial' => const AdminStatusBadge(
-            label: 'Partial',
-            color: AdminColors.warning,
-            bgColor: AdminColors.warningSoft,
-          ),
-        _ => const AdminStatusBadge(
-            label: 'Unpaid',
-            color: AdminColors.danger,
-            bgColor: AdminColors.dangerSoft,
-          ),
-      };
+    'paid' => const AdminStatusBadge(
+      label: 'Paid',
+      color: AdminColors.success,
+      bgColor: AdminColors.successSoft,
+    ),
+    'partial' => const AdminStatusBadge(
+      label: 'Partial',
+      color: AdminColors.warning,
+      bgColor: AdminColors.warningSoft,
+    ),
+    _ => const AdminStatusBadge(
+      label: 'Unpaid',
+      color: AdminColors.danger,
+      bgColor: AdminColors.dangerSoft,
+    ),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -666,10 +666,7 @@ void confirmEditWithSnackBar(
           ),
           TextButton(
             onPressed: () => messenger.hideCurrentSnackBar(),
-            child: const Text(
-              'No',
-              style: TextStyle(color: Colors.white70),
-            ),
+            child: const Text('No', style: TextStyle(color: Colors.white70)),
           ),
           TextButton(
             onPressed: () {
@@ -711,10 +708,7 @@ void confirmDeleteWithSnackBar(
           ),
           TextButton(
             onPressed: () => messenger.hideCurrentSnackBar(),
-            child: const Text(
-              'No',
-              style: TextStyle(color: Colors.white70),
-            ),
+            child: const Text('No', style: TextStyle(color: Colors.white70)),
           ),
           TextButton(
             onPressed: () {

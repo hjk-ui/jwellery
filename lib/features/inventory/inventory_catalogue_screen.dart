@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
@@ -25,9 +26,13 @@ class InventoryCatalogueScreen extends ConsumerStatefulWidget {
 
 class _InventoryCatalogueScreenState
     extends ConsumerState<InventoryCatalogueScreen> {
+  static const String _catOrderPrefsKey = 'inventory_category_order_v1';
+
   String? _selectedCatId;
   String? _selectedItemId;
   bool _showDisabled = false;
+  List<String> _categoryOrder = const [];
+  String? _dragHoverCatId;
 
   final _newUnitCtrl = TextEditingController();
   final Map<String, bool> _units = {'pc': true, 'gm': true, 'kg': false};
@@ -38,6 +43,39 @@ class _InventoryCatalogueScreenState
     DynamicRateVariantStore.ensureLoaded().then((_) {
       if (mounted) setState(() {});
     });
+    _loadCategoryOrder();
+  }
+
+  Future<void> _loadCategoryOrder() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_catOrderPrefsKey);
+      if (saved != null && mounted) {
+        setState(() => _categoryOrder = saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _reorderCategory(
+    List<CategoryModel> currentList,
+    String draggedId,
+    String targetId,
+  ) async {
+    if (draggedId == targetId) return;
+    final ids = currentList.map((c) => c.id).toList();
+    final oldIdx = ids.indexOf(draggedId);
+    final newIdx = ids.indexOf(targetId);
+    if (oldIdx < 0 || newIdx < 0) return;
+    ids.removeAt(oldIdx);
+    ids.insert(newIdx, draggedId);
+    setState(() {
+      _categoryOrder = ids;
+      _dragHoverCatId = null;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_catOrderPrefsKey, ids);
+    } catch (_) {}
   }
 
   @override
@@ -64,9 +102,21 @@ class _InventoryCatalogueScreenState
       }
     }
 
+    final orderIndex = <String, int>{
+      for (var i = 0; i < _categoryOrder.length; i++) _categoryOrder[i]: i,
+    };
     final sortedCats =
         (_showDisabled ? [...cats] : cats.where((c) => c.isActive).toList())
-          ..sort((a, b) => (b.isActive ? 1 : 0).compareTo(a.isActive ? 1 : 0));
+          ..sort((a, b) {
+            final activeCmp = (b.isActive ? 1 : 0).compareTo(
+              a.isActive ? 1 : 0,
+            );
+            if (activeCmp != 0) return activeCmp;
+            final ia = orderIndex[a.id] ?? 100000;
+            final ib = orderIndex[b.id] ?? 100000;
+            if (ia != ib) return ia.compareTo(ib);
+            return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          });
 
     final activeCatId = sortedCats.any((c) => c.id == _selectedCatId)
         ? _selectedCatId
@@ -355,10 +405,11 @@ class _InventoryCatalogueScreenState
                                       child: Column(
                                         children: [
                                           for (final c in sortedCats)
-                                            _catCell(
+                                            _draggableCatCell(
                                               c: c,
                                               selected: c.id == activeCatId,
                                               items: items,
+                                              sortedCats: sortedCats,
                                             ),
                                         ],
                                       ),
@@ -494,10 +545,59 @@ class _InventoryCatalogueScreenState
       );
   }
 
+  Widget _draggableCatCell({
+    required CategoryModel c,
+    required bool selected,
+    required List<ItemModel> items,
+    required List<CategoryModel> sortedCats,
+  }) {
+    final cell = _catCell(
+      c: c,
+      selected: selected,
+      items: items,
+      isDropTarget: _dragHoverCatId == c.id,
+    );
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) => details.data != c.id,
+      onMove: (_) {
+        if (_dragHoverCatId != c.id) {
+          setState(() => _dragHoverCatId = c.id);
+        }
+      },
+      onLeave: (_) {
+        if (_dragHoverCatId == c.id) {
+          setState(() => _dragHoverCatId = null);
+        }
+      },
+      onAcceptWithDetails: (details) {
+        _reorderCategory(sortedCats, details.data, c.id);
+      },
+      builder: (_, _, _) => LongPressDraggable<String>(
+        data: c.id,
+        feedback: Material(
+          elevation: 6,
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            width: 160,
+            child: Opacity(opacity: 0.92, child: cell),
+          ),
+        ),
+        childWhenDragging: Opacity(opacity: 0.35, child: cell),
+        onDragEnd: (_) {
+          if (_dragHoverCatId != null) {
+            setState(() => _dragHoverCatId = null);
+          }
+        },
+        child: cell,
+      ),
+    );
+  }
+
   Widget _catCell({
     required CategoryModel c,
     required bool selected,
     required List<ItemModel> items,
+    bool isDropTarget = false,
   }) {
     final firstItem = items.where((i) => i.categoryId == c.id).firstOrNull;
     final hsn = c.hsnCode.isNotEmpty
@@ -520,30 +620,47 @@ class _InventoryCatalogueScreenState
       },
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
         decoration: BoxDecoration(
           color: !c.isActive
               ? (selected ? AdminColors.charcoal : const Color(0xFF2B2D31))
               : (selected ? const Color(0xFFF6E08B) : Colors.transparent),
-          border: const Border(bottom: BorderSide(color: AdminColors.border)),
+          border: Border(
+            top: isDropTarget
+                ? const BorderSide(color: AdminColors.goldDark, width: 2.2)
+                : BorderSide.none,
+            bottom: const BorderSide(color: AdminColors.border),
+          ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            Text(
-              c.name,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                color: !c.isActive ? Colors.white : AdminColors.charcoal,
-              ),
+            Icon(
+              Icons.drag_indicator_rounded,
+              size: 16,
+              color: !c.isActive ? Colors.white54 : AdminColors.muted,
             ),
-            const SizedBox(height: 2),
-            Text(
-              !c.isActive ? '$meta · Inactive' : meta,
-              style: TextStyle(
-                fontSize: 11,
-                color: !c.isActive ? Colors.white70 : AdminColors.muted,
+            const SizedBox(width: 2),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.name,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: !c.isActive ? Colors.white : AdminColors.charcoal,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    !c.isActive ? '$meta · Inactive' : meta,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: !c.isActive ? Colors.white70 : AdminColors.muted,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
