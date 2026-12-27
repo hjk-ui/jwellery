@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/app_sync_store.dart';
 import '../../core/services/supabase_service.dart';
+import '../../core/services/trash_store.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/utils/validators.dart';
@@ -910,6 +911,11 @@ class _InventoryCatalogueScreenState
                   if (ok != true) return;
                   try {
                     await ref.read(itemsRepositoryProvider).deleteVariant(v.id);
+                    await TrashStore.addItem(
+                      entityType: 'variant',
+                      label: v.variantName,
+                      subtitle: v.itemName,
+                    );
                     ref.invalidate(variantsListProvider);
                     if (routeCtx.mounted) Navigator.of(routeCtx).pop();
                     if (mounted) {
@@ -1117,6 +1123,10 @@ class _InventoryCatalogueScreenState
                     await ref
                         .read(categoriesRepositoryProvider)
                         .deleteCategory(existing.id);
+                    await TrashStore.addItem(
+                      entityType: 'category',
+                      label: existing.name,
+                    );
                     ref.invalidate(categoriesListProvider);
                     ref.invalidate(itemsListProvider);
                     ref.invalidate(variantsListProvider);
@@ -1324,6 +1334,10 @@ class _InventoryCatalogueScreenState
                     await ref
                         .read(itemsRepositoryProvider)
                         .deleteItem(existing.id);
+                    await TrashStore.addItem(
+                      entityType: 'item',
+                      label: existing.name,
+                    );
                     ref.invalidate(itemsListProvider);
                     ref.invalidate(variantsListProvider);
                     if (ctx.mounted) Navigator.of(ctx).pop();

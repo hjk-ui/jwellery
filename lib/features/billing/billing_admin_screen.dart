@@ -12,6 +12,7 @@ import '../../core/services/admin_calculators.dart';
 import '../../core/services/app_sync_store.dart';
 import '../../core/services/connectivity_service.dart';
 import '../../core/services/supabase_service.dart';
+import '../../core/services/trash_store.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/admin_widgets.dart';
@@ -27,6 +28,7 @@ import '../leads/lead_editor_screen.dart';
 import '../leads/leads_screen.dart';
 import '../payments/payments_screen.dart';
 import '../rates/rates_screen.dart';
+import '../roles/roles_screen.dart';
 import '../teams/teams_screen.dart';
 import '../users/employee_model.dart';
 import '../users/employees_repository.dart';
@@ -1102,6 +1104,17 @@ class _BillingAdminScreenState extends ConsumerState<BillingAdminScreen> {
                           await ref
                               .read(billingRepositoryProvider)
                               .deleteBill(billId);
+                          await TrashStore.addItem(
+                            entityType: 'bill',
+                            label: billNo,
+                            subtitle:
+                                (existingBill['customer_name'] as String? ?? '')
+                                    .trim(),
+                            payload: Map<String, dynamic>.from(existingBill),
+                            deletedBy:
+                                ref.read(adminAuthProvider).admin?.fullName ??
+                                '',
+                          );
                           ref.invalidate(billsListProvider);
                           if (context.mounted) {
                             AppNotifier.showSuccess('$billNo deleted');
@@ -1228,6 +1241,9 @@ class _EstimateBillsListScreenState
   Widget build(BuildContext context) {
     final leads = ref.watch(leadsListProvider).value ?? [];
     final leadById = {for (final l in leads) l.id: l};
+    final employees = ref.watch(employeesListProvider).value ?? [];
+    final empById = {for (final e in employees) e.id: e.fullName};
+    final adminName = ref.watch(adminAuthProvider).admin?.fullName ?? '';
     final q = _searchCtrl.text.trim().toLowerCase();
 
     final drafts = List<_QuickBillDraft>.from(_QuickBillDraftStore.allDrafts)
@@ -1349,161 +1365,110 @@ class _EstimateBillsListScreenState
                           0,
                           (s, l) => s + l.lineFinalAmount,
                         );
-                        final totalPcs = d.lines.fold<double>(
-                          0,
-                          (s, l) => s + l.effectivePieces,
-                        );
-                        final itemSummary = d.lines
-                            .map((l) => l.variant.itemName.trim())
-                            .where((s) => s.isNotEmpty)
-                            .toSet()
-                            .join(', ');
                         final dt = d.savedAt ?? DateTime.now();
+                        final billNo = lead?.leadNumber.trim().isNotEmpty == true
+                            ? lead!.leadNumber.trim()
+                            : 'EST ${idx + 1}';
+                        final draftBill = <String, dynamic>{
+                          'bill_number': billNo,
+                          'customer_name': custName,
+                          'customer_phone': d.customerPhone.trim(),
+                          'notes': d.notes.trim(),
+                          'bill_date': dt.toIso8601String(),
+                          'final_amount': totalAmt,
+                          'biller_id': d.salesId ?? d.rmId,
+                          'biller_name':
+                              empById[d.salesId ?? d.rmId ?? ''] ?? adminName,
+                          'cashier_id': d.cashierId,
+                          'cashier_name': empById[d.cashierId ?? ''] ?? '',
+                          'bill_items': d.lines
+                              .map(
+                                (l) => <String, dynamic>{
+                                  'variant_id': l.variant.id,
+                                  'item_id': l.variant.itemId,
+                                  'item_name': l.variant.itemName,
+                                  'category_id': l.variant.categoryId,
+                                  'category_name': l.variant.categoryName,
+                                  'hsn_code': l.variant.hsnCode,
+                                  'gst_percent': l.variant.gstPercent,
+                                  'variant_name': l.variant.variantName,
+                                  'unit': l.unit.toUpperCase(),
+                                  'quantity': l.effectiveQty,
+                                  'piece_count': l.effectivePieces,
+                                  'weight_grams': l.weightGrams,
+                                  'unit_price': l.effectiveRate,
+                                  'discount_percent':
+                                      l.less1Percent + l.less2Percent,
+                                  'discount_amount': l.lessTotal,
+                                  'value_addition_percent':
+                                      l.va1Percent + l.va2Percent,
+                                  'value_addition_amount':
+                                      (l.va1Amt * l.effectiveQty) + l.va2Amt,
+                                  'taxable_amount': l.taxableValue,
+                                  'gst_amount': l.gstAmount,
+                                  'final_amount': l.lineFinalAmount,
+                                  'salesman_id': l.salesmanId,
+                                  'helper_id': l.helperId,
+                                  'assembler_id': l.assemblerId,
+                                  'team_id': l.teamId,
+                                },
+                              )
+                              .toList(),
+                        };
 
-                        return Material(
-                          color: AdminColors.surface,
-                          borderRadius: BorderRadius.circular(10),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () async {
-                              final targetLead =
-                                  lead ??
-                                  LeadModel(
-                                    id: '',
-                                    leadNumber: 'ESTIMATE',
-                                    customerName: d.customerName.trim(),
-                                    customerPhone: d.customerPhone.trim(),
-                                    requirement: d.notes.trim(),
-                                    status: 'open',
-                                    leadDate: dt,
-                                  );
-                              final draftBill = <String, dynamic>{
-                                'bill_number': lead?.leadNumber ?? 'ESTIMATE',
-                                'customer_name': d.customerName.trim(),
-                                'customer_phone': d.customerPhone.trim(),
-                                'notes': d.notes.trim(),
-                                'bill_date': dt.toIso8601String(),
-                                'final_amount': totalAmt,
-                                'bill_items': d.lines
-                                    .map(
-                                      (l) => <String, dynamic>{
-                                        'variant_id': l.variant.id,
-                                        'item_id': l.variant.itemId,
-                                        'item_name': l.variant.itemName,
-                                        'category_id': l.variant.categoryId,
-                                        'category_name': l.variant.categoryName,
-                                        'hsn_code': l.variant.hsnCode,
-                                        'gst_percent': l.variant.gstPercent,
-                                        'variant_name': l.variant.variantName,
-                                        'unit': l.unit.toUpperCase(),
-                                        'quantity': l.effectiveQty,
-                                        'piece_count': l.effectivePieces,
-                                        'weight_grams': l.weightGrams,
-                                        'unit_price': l.effectiveRate,
-                                        'discount_percent':
-                                            l.less1Percent + l.less2Percent,
-                                        'discount_amount': l.lessTotal,
-                                        'value_addition_percent':
-                                            l.va1Percent + l.va2Percent,
-                                        'value_addition_amount':
-                                            (l.va1Amt * l.effectiveQty) +
-                                            l.va2Amt,
-                                        'taxable_amount': l.taxableValue,
-                                        'gst_amount': l.gstAmount,
-                                        'final_amount': l.lineFinalAmount,
-                                        'salesman_id': l.salesmanId,
-                                        'helper_id': l.helperId,
-                                        'assembler_id': l.assemblerId,
-                                        'team_id': l.teamId,
-                                      },
-                                    )
-                                    .toList(),
-                              };
-                              await Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => BillingAdminScreen(
-                                    initialLead: targetLead,
-                                    existingBill: draftBill,
-                                    viewOnly: true,
-                                  ),
+                        return InkWell(
+                          onTap: () async {
+                            final targetLead =
+                                lead ??
+                                LeadModel(
+                                  id: '',
+                                  leadNumber: billNo,
+                                  customerName: d.customerName.trim(),
+                                  customerPhone: d.customerPhone.trim(),
+                                  requirement: '',
+                                  status: 'open',
+                                  leadDate: dt,
+                                );
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => BillingAdminScreen(
+                                  initialLead: targetLead,
+                                  existingBill: draftBill,
+                                  viewOnly: true,
                                 ),
-                              );
-                              if (mounted) setState(() {});
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: AdminColors.border),
                               ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          custName,
-                                          style: const TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w800,
-                                            color: AdminColors.charcoal,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '${lead != null ? '${lead.leadNumber} · ' : ''}${_fmtRegisterDateTime(dt)} · ${totalPcs == totalPcs.roundToDouble() ? totalPcs.round() : totalPcs.toStringAsFixed(1)} pc',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: AdminColors.muted,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        if (itemSummary.isNotEmpty) ...[
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            itemSummary,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: AdminColors.charcoalSoft,
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '₹${totalAmt.round()}',
-                                    style: const TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: AdminColors.charcoal,
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Delete Estimate',
-                                    icon: const Icon(
-                                      Icons.delete_outline_rounded,
-                                      size: 20,
-                                      color: AdminColors.danger,
-                                    ),
-                                    onPressed: () {
-                                      confirmDeleteWithSnackBar(
-                                        context,
-                                        label: custName,
-                                        onConfirm: () {
-                                          _QuickBillDraftStore.clear(d.leadId);
-                                          if (mounted) setState(() {});
-                                        },
-                                      );
-                                    },
-                                  ),
-                                ],
+                            );
+                            if (mounted) setState(() {});
+                          },
+                          child: LeadBillIndexSummary(
+                            bill: draftBill,
+                            employeeNames: empById,
+                            versionsTrailing: IconButton(
+                              tooltip: 'Delete Estimate',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 20,
+                                color: AdminColors.danger,
                               ),
+                              onPressed: () {
+                                confirmDeleteWithSnackBar(
+                                  context,
+                                  label: custName,
+                                  onConfirm: () {
+                                    TrashStore.addItem(
+                                      entityType: 'estimate',
+                                      label: custName,
+                                      subtitle: '$billNo • ₹${totalAmt.round()}',
+                                      payload: draftBill,
+                                      deletedBy: adminName,
+                                    );
+                                    _QuickBillDraftStore.clear(d.leadId);
+                                    if (mounted) setState(() {});
+                                  },
+                                );
+                              },
                             ),
                           ),
                         );
@@ -2496,9 +2461,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
     final effectiveName = (summary?.buyer.isNotEmpty == true)
         ? summary!.buyer
-        : (_nameCtrl.text.trim().isNotEmpty
-              ? _nameCtrl.text.trim()
-              : (hasEmptyLeadName ? selectedLead.requirement.trim() : ''));
+        : _nameCtrl.text.trim();
     final effectivePhone = (summary?.phone.isNotEmpty == true)
         ? summary!.phone
         : (_phoneCtrl.text.trim().isNotEmpty
@@ -5400,6 +5363,43 @@ class _UniversalBillsListViewState
     final billId = (bill['id'] as String? ?? '').trim();
     if (billId.isEmpty) return;
     final billNo = (bill['bill_number'] as String? ?? 'Bill').trim();
+    var roles = ref.read(rolesListProvider).value ?? const [];
+    if (roles.isEmpty) {
+      try {
+        roles = await ref.read(rolesListProvider.future);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final cashierRoleIds = <String>{};
+    final cashierRoleNames = <String>{};
+    for (final r in roles) {
+      final rName = r.name.trim().toLowerCase();
+      bool hasCashierPerm = rName.contains('cashier');
+      if (!hasCashierPerm && r.description.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(r.description);
+          if (decoded is Map<String, dynamic>) {
+            final matrix = decoded['matrix'];
+            if (matrix is Map<String, dynamic>) {
+              final row = matrix['cashier'];
+              if (row is Map<String, dynamic>) {
+                hasCashierPerm = row.values.any((v) => v == true);
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      if (hasCashierPerm) {
+        cashierRoleIds.add(r.id);
+        cashierRoleNames.add(rName);
+      }
+    }
+    final cashierOnly = employees.where((e) {
+      final role = (e.roleName ?? '').trim().toLowerCase();
+      return role.contains('cashier') ||
+          (e.roleId != null && cashierRoleIds.contains(e.roleId)) ||
+          cashierRoleNames.contains(role);
+    }).toList();
     final selected = await showModalBottomSheet<EmployeeModel>(
       context: context,
       isScrollControlled: true,
@@ -5412,7 +5412,7 @@ class _UniversalBillsListViewState
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             final q = searchCtrl.text.trim().toLowerCase();
-            final list = employees.where((e) {
+            final list = cashierOnly.where((e) {
               if (q.isEmpty) return true;
               return e.fullName.toLowerCase().contains(q) ||
                   (e.roleName ?? '').toLowerCase().contains(q);
@@ -5455,7 +5455,10 @@ class _UniversalBillsListViewState
                             ? const Center(
                                 child: Padding(
                                   padding: EdgeInsets.all(16),
-                                  child: Text('No staff found'),
+                                  child: Text(
+                                    'No user with Cashier permission found. Enable CASHIER permission in Staff › Permission.',
+                                    textAlign: TextAlign.center,
+                                  ),
                                 ),
                               )
                             : ListView.separated(
@@ -5581,10 +5584,8 @@ class _UniversalBillsListViewState
                 final pending = allBills
                     .where((b) => _decision(b) == 'pending')
                     .length;
-                final unassigned = allBills
-                    .where(
-                      (b) => (b['lead_id'] as String? ?? '').trim().isEmpty,
-                    )
+                final rejected = allBills
+                    .where((b) => _decision(b) == 'rejected')
                     .length;
                 Widget chip(String key, String label, int count) {
                   final sel = _approvalFilter == key;
@@ -5630,7 +5631,7 @@ class _UniversalBillsListViewState
                     const SizedBox(width: 5),
                     chip('pending', 'PENDING', pending),
                     const SizedBox(width: 5),
-                    chip('unassigned', 'UNASSIGNED', unassigned),
+                    chip('rejected', 'REJECTED', rejected),
                   ],
                 );
               },
@@ -5658,9 +5659,7 @@ class _UniversalBillsListViewState
                 final leadId = (raw['lead_id'] as String? ?? '').trim();
                 if (widget.unassignedOnly && leadId.isNotEmpty) return false;
                 if (widget.showApprovalFilters && _approvalFilter != 'all') {
-                  if (_approvalFilter == 'unassigned') {
-                    if (leadId.isNotEmpty) return false;
-                  } else if (_decision(raw) != _approvalFilter) {
+                  if (_decision(raw) != _approvalFilter) {
                     return false;
                   }
                 }
@@ -5745,8 +5744,22 @@ class _UniversalBillsListViewState
                               .trim();
                           final cashierId = (raw['cashier_id'] as String? ?? '')
                               .trim();
+                          final rawCustName =
+                              (raw['customer_name'] as String? ?? '').trim();
+                          final leadReq = (lead?.requirement ?? '').trim();
+                          final leadHasEmptyName =
+                              lead != null && lead.customerName.trim().isEmpty;
+                          final cleanCustName =
+                              (rawCustName.isEmpty ||
+                                  (leadHasEmptyName &&
+                                      leadReq.isNotEmpty &&
+                                      rawCustName.toLowerCase() ==
+                                          leadReq.toLowerCase()))
+                              ? 'Walk-in'
+                              : rawCustName;
                           final enriched = <String, dynamic>{
                             ...raw,
+                            'customer_name': cleanCustName,
                             if ((raw['biller_name'] as String? ?? '')
                                 .trim()
                                 .isEmpty)

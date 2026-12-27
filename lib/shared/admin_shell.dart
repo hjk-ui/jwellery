@@ -25,6 +25,7 @@ import '../features/reports/reports_screen.dart';
 import '../features/roles/permission_users_screen.dart';
 import '../features/roles/roles_screen.dart';
 import '../features/teams/teams_screen.dart';
+import '../features/trash/trash_screen.dart';
 import '../features/users/employees_screen.dart';
 
 class AdminShellTabNotifier extends Notifier<int> {
@@ -824,6 +825,28 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           ),
         ),
         const Divider(height: 1),
+        ListTile(
+          dense: true,
+          minTileHeight: 38,
+          visualDensity: const VisualDensity(vertical: -3),
+          leading: const Icon(
+            Icons.delete_outline_rounded,
+            color: AdminColors.danger,
+          ),
+          title: const Text(
+            'Trash',
+            style: TextStyle(
+              color: AdminColors.danger,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          onTap: () {
+            if (closeDrawerOnTap) Navigator.of(context).pop();
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const TrashScreen()),
+            );
+          },
+        ),
         ListTile(
           dense: true,
           minTileHeight: 38,

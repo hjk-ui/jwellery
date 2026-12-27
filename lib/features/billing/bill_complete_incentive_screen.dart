@@ -33,6 +33,7 @@ class BillCompleteIncentiveScreen extends ConsumerStatefulWidget {
 class _BillCompleteIncentiveScreenState
     extends ConsumerState<BillCompleteIncentiveScreen> {
   bool _busy = false;
+  bool _includeIncentiveInPdf = false;
   late Map<String, dynamic> _bill;
   late List<Map<String, dynamic>> _shares;
   late bool _saving;
@@ -45,25 +46,27 @@ class _BillCompleteIncentiveScreenState
     _shares = widget.incentiveShares;
     _saving = widget.saveFuture != null;
     if (widget.saveFuture != null) {
-      widget.saveFuture!.then((saved) {
-        if (!mounted) return;
-        setState(() {
-          _bill = {...widget.bill, ...saved};
-          _shares = List<Map<String, dynamic>>.from(
-            saved['incentive_shares'] as List? ?? const [],
-          );
-          _saving = false;
-        });
-      }).catchError((Object e) {
-        if (!mounted) return;
-        setState(() {
-          _saving = false;
-          _saveError = e.toString();
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save bill: $e')),
-        );
-      });
+      widget.saveFuture!
+          .then((saved) {
+            if (!mounted) return;
+            setState(() {
+              _bill = {...widget.bill, ...saved};
+              _shares = List<Map<String, dynamic>>.from(
+                saved['incentive_shares'] as List? ?? const [],
+              );
+              _saving = false;
+            });
+          })
+          .catchError((Object e) {
+            if (!mounted) return;
+            setState(() {
+              _saving = false;
+              _saveError = e.toString();
+            });
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('Failed to save bill: $e')));
+          });
     }
   }
 
@@ -71,7 +74,6 @@ class _BillCompleteIncentiveScreenState
   String get _customerName =>
       (_bill['customer_name'] as String? ?? 'Walk-in').trim();
   double get _finalAmt => (_bill['final_amount'] as num?)?.toDouble() ?? 0;
-
 
   double get _totalPieces {
     final items = List<Map<String, dynamic>>.from(
@@ -142,7 +144,8 @@ class _BillCompleteIncentiveScreenState
     final cashAmt = (_bill['cash_amount'] as num?)?.toDouble() ?? 0;
     final bankAmt = (_bill['bank_amount'] as num?)?.toDouble() ?? 0;
     final cardAmt = (_bill['card_amount'] as num?)?.toDouble() ?? 0;
-    final paidAmt = (_bill['paid_amount'] as num?)?.toDouble() ??
+    final paidAmt =
+        (_bill['paid_amount'] as num?)?.toDouble() ??
         (upiAmt + cashAmt + bankAmt + cardAmt);
     final balanceDue = (_finalAmt - paidAmt).clamp(0.0, double.infinity);
     final savedAmt =
@@ -153,147 +156,281 @@ class _BillCompleteIncentiveScreenState
         );
     final billerName = (_bill['biller_name'] as String? ?? '').trim();
     final cashierName = (_bill['cashier_name'] as String? ?? '').trim();
+    final leadNo =
+        (_bill['lead_number'] as String? ?? _bill['lead_no'] as String? ?? '')
+            .trim();
+    final narrationParts = notes.split('|').map((p) => p.trim()).where((p) {
+      final l = p.toLowerCase();
+      return p.isNotEmpty &&
+          !l.startsWith('address:') &&
+          !l.startsWith('state:') &&
+          !l.startsWith('gstin:') &&
+          !l.startsWith('promise date:');
+    }).toList();
+    final narrationText = narrationParts.join(' | ');
     final billDt =
         DateTime.tryParse(_bill['bill_date'] as String? ?? '') ??
         DateTime.tryParse(_bill['created_at'] as String? ?? '') ??
         DateTime.now();
+    final dLocal = billDt.toLocal();
     final dateStr =
-        '${billDt.day.toString().padLeft(2, '0')}/${billDt.month.toString().padLeft(2, '0')}/${(billDt.year % 100).toString().padLeft(2, '0')}';
+        '${dLocal.day.toString().padLeft(2, '0')}-${dLocal.month.toString().padLeft(2, '0')}-${(dLocal.year % 100).toString().padLeft(2, '0')} ${dLocal.hour.toString().padLeft(2, '0')}.${dLocal.minute.toString().padLeft(2, '0')}';
 
     pw.Widget kvLine(String label, String value) => pw.Padding(
-      padding: const pw.EdgeInsets.symmetric(vertical: 1),
+      padding: const pw.EdgeInsets.symmetric(vertical: 0.8),
       child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.SizedBox(
-            width: 52,
-            child: pw.Text(label, style: const pw.TextStyle(fontSize: 7.5)),
+            width: 48,
+            child: pw.Text(
+              '$label =',
+              textAlign: pw.TextAlign.right,
+              style: const pw.TextStyle(fontSize: 7.0),
+            ),
           ),
+          pw.SizedBox(width: 4),
           pw.Expanded(
             child: pw.Text(
               _pdfSafe(value),
-              style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+              style: pw.TextStyle(
+                fontSize: 7.0,
+                fontWeight: pw.FontWeight.bold,
+              ),
             ),
           ),
         ],
       ),
     );
 
-    pw.Widget rightStat(String label, String value, {bool bold = false}) =>
-        pw.Container(
-          decoration: const pw.BoxDecoration(
-            border: pw.Border(
-              bottom: pw.BorderSide(color: PdfColors.grey400, width: 0.5),
+    pw.Widget rightStat(
+      String label,
+      String value, {
+      bool bold = false,
+      bool topBorder = false,
+    }) => pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 1.0),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.end,
+        children: [
+          pw.Expanded(
+            child: pw.Text(
+              '$label =',
+              textAlign: pw.TextAlign.right,
+              style: pw.TextStyle(
+                fontSize: 7.2,
+                fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+              ),
             ),
           ),
-          child: pw.Row(
-            children: [
-              pw.Expanded(
-                flex: 3,
-                child: pw.Container(
-                  padding: const pw.EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 2.5,
-                  ),
-                  decoration: const pw.BoxDecoration(
+          pw.SizedBox(width: 5),
+          pw.Container(
+            width: 68,
+            padding: const pw.EdgeInsets.only(top: 0.8),
+            decoration: topBorder
+                ? const pw.BoxDecoration(
                     border: pw.Border(
-                      right: pw.BorderSide(
-                        color: PdfColors.grey600,
-                        width: 0.5,
-                      ),
+                      top: pw.BorderSide(color: PdfColors.black, width: 0.8),
                     ),
-                  ),
-                  child: pw.Text(
-                    label,
-                    style: pw.TextStyle(
-                      fontSize: 7.5,
-                      fontWeight: bold
-                          ? pw.FontWeight.bold
-                          : pw.FontWeight.normal,
-                    ),
-                  ),
-                ),
+                  )
+                : null,
+            child: pw.Text(
+              _pdfSafe(value),
+              textAlign: pw.TextAlign.right,
+              style: pw.TextStyle(
+                fontSize: 7.2,
+                fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
               ),
-              pw.Expanded(
-                flex: 2,
-                child: pw.Container(
-                  padding: const pw.EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 2.5,
-                  ),
-                  child: pw.Text(
-                    _pdfSafe(value),
-                    textAlign: pw.TextAlign.right,
-                    style: pw.TextStyle(
-                      fontSize: 7.5,
-                      fontWeight: bold
-                          ? pw.FontWeight.bold
-                          : pw.FontWeight.normal,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        );
+        ],
+      ),
+    );
 
+    final estimatedHeightMm =
+        165.0 + items.length * 16.0 + (_includeIncentiveInPdf ? 95.0 : 0.0);
     final roll80Format = PdfPageFormat(
       80 * PdfPageFormat.mm,
-      (160 + items.length * 14).clamp(150, 297) * PdfPageFormat.mm,
+      estimatedHeightMm.clamp(160.0, 420.0) * PdfPageFormat.mm,
       marginAll: 0,
     );
+    final matrix = _includeIncentiveInPdf ? _computeRoleMatrix() : null;
+
     doc.addPage(
       pw.MultiPage(
         pageFormat: roll80Format,
         margin: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 8),
         build: (_) => [
-          pw.Center(
-            child: pw.Text(
-              'subhash jewellers',
-              style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold),
-            ),
+          pw.Text(
+            'subhash jewellers',
+            style: pw.TextStyle(fontSize: 13.5, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 1.5),
-          pw.Center(
-            child: pw.Text(
-              'scf 31-32 sector 8.b inner market chandigarh',
-              textAlign: pw.TextAlign.center,
-              style: pw.TextStyle(fontSize: 7.2, fontWeight: pw.FontWeight.bold),
-            ),
+          pw.Text(
+            'scf 32 sector 8, inner market chandigarh',
+            style: const pw.TextStyle(fontSize: 7.0),
           ),
-          pw.Center(
-            child: pw.Text(
-              'ph 7087140688',
-              style: const pw.TextStyle(fontSize: 7.2),
+          pw.Text('ph 9812549668', style: const pw.TextStyle(fontSize: 7.0)),
+          if (gstNo.trim().isNotEmpty)
+            pw.Text(
+              _pdfSafe('gst no ${gstNo.trim()}'),
+              style: const pw.TextStyle(fontSize: 7.0),
             ),
-          ),
           pw.SizedBox(height: 5),
-          pw.Divider(thickness: 0.6),
-          pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              pw.Text(
-                'date: $dateStr',
-                style: const pw.TextStyle(fontSize: 7.5),
-              ),
-              pw.Text(
-                _pdfSafe('V.no $_billNo'),
-                style: pw.TextStyle(
-                  fontSize: 7.5,
-                  fontWeight: pw.FontWeight.bold,
-                ),
-              ),
-            ],
+          pw.Text(
+            _pdfSafe('bill no $_billNo date $dateStr'),
+            style: pw.TextStyle(fontSize: 7.2, fontWeight: pw.FontWeight.bold),
           ),
+          if (leadNo.isNotEmpty)
+            pw.Text(
+              _pdfSafe('lead no $leadNo date $dateStr'),
+              style: const pw.TextStyle(fontSize: 7.0),
+            ),
+          pw.SizedBox(height: 4),
+          pw.Divider(thickness: 0.6, height: 4),
           if (_customerName.trim().isNotEmpty &&
               _customerName.trim().toLowerCase() != 'walk-in')
             kvLine('buyer', _customerName.trim()),
-          if (custPhone.trim().isNotEmpty) kvLine('phone', custPhone.trim()),
+          if (custPhone.trim().isNotEmpty) kvLine('mobile', custPhone.trim()),
           if (address.trim().isNotEmpty) kvLine('address', address.trim()),
           if (state.trim().isNotEmpty && state.trim() != '0')
             kvLine('state', state.trim()),
-          if (gstNo.trim().isNotEmpty) kvLine('gst no', gstNo.trim()),
-          pw.SizedBox(height: 6),
+          if (gstNo.trim().isNotEmpty) kvLine('gst', gstNo.trim()),
+          pw.SizedBox(height: 5),
           if (items.isNotEmpty) ...[
+            // Table Header matching screenshot (no edit/delete icons)
+            pw.Container(
+              padding: const pw.EdgeInsets.symmetric(
+                horizontal: 3,
+                vertical: 2.5,
+              ),
+              decoration: const pw.BoxDecoration(
+                color: PdfColors.grey200,
+                border: pw.Border(
+                  top: pw.BorderSide(color: PdfColors.grey700, width: 0.7),
+                  left: pw.BorderSide(color: PdfColors.grey500, width: 0.5),
+                  right: pw.BorderSide(color: PdfColors.grey500, width: 0.5),
+                  bottom: pw.BorderSide(color: PdfColors.grey600, width: 0.5),
+                ),
+              ),
+              child: pw.Column(
+                children: [
+                  pw.Row(
+                    children: [
+                      pw.Expanded(
+                        flex: 15,
+                        child: pw.Text(
+                          'ITEM @',
+                          style: pw.TextStyle(
+                            fontSize: 5.8,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      pw.Expanded(
+                        flex: 9,
+                        child: pw.Text(
+                          'QTY',
+                          textAlign: pw.TextAlign.center,
+                          style: pw.TextStyle(
+                            fontSize: 5.8,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      pw.Expanded(
+                        flex: 11,
+                        child: pw.Text(
+                          'SUM',
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            fontSize: 5.8,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      pw.Expanded(
+                        flex: 10,
+                        child: pw.Text(
+                          'LESS',
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            fontSize: 5.8,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      pw.Expanded(
+                        flex: 11,
+                        child: pw.Text(
+                          'SUM',
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            fontSize: 5.8,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      pw.Expanded(
+                        flex: 10,
+                        child: pw.Text(
+                          'GST',
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            fontSize: 5.8,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      pw.Expanded(
+                        flex: 12,
+                        child: pw.Text(
+                          'AMT',
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            fontSize: 5.8,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  pw.Row(
+                    children: [
+                      pw.Expanded(
+                        child: pw.Text(
+                          'Saleman',
+                          style: const pw.TextStyle(
+                            fontSize: 5.0,
+                            color: PdfColors.grey700,
+                          ),
+                        ),
+                      ),
+                      pw.Expanded(
+                        child: pw.Text(
+                          'Helper',
+                          textAlign: pw.TextAlign.center,
+                          style: const pw.TextStyle(
+                            fontSize: 5.0,
+                            color: PdfColors.grey700,
+                          ),
+                        ),
+                      ),
+                      pw.Expanded(
+                        child: pw.Text(
+                          'Assembler',
+                          textAlign: pw.TextAlign.right,
+                          style: const pw.TextStyle(
+                            fontSize: 5.0,
+                            color: PdfColors.grey700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
             for (var idx = 0; idx < items.length; idx++)
               () {
                 final it = items[idx];
@@ -309,8 +446,7 @@ class _BillCompleteIncentiveScreenState
                 final unitUpper = (it['unit'] as String? ?? 'PC')
                     .trim()
                     .toUpperCase();
-                final isGm =
-                    unitUpper == 'GR' || unitUpper == 'GM' || wt > 0;
+                final isGm = unitUpper == 'GR' || unitUpper == 'GM' || wt > 0;
                 final effQty = isGm
                     ? (pc != null && pc > 0 ? pc : 1.0)
                     : (pc != null && pc > 0 ? pc : qty);
@@ -342,11 +478,14 @@ class _BillCompleteIncentiveScreenState
                   (it['assembler_name'] as String? ?? '').trim(),
                 );
 
-                String fShort(double v) =>
-                    (v - v.roundToDouble()).abs() < 0.005
-                        ? v.round().toString()
-                        : v.toStringAsFixed(1);
+                String fShort(double v) => (v - v.roundToDouble()).abs() < 0.005
+                    ? v.round().toString()
+                    : v.toStringAsFixed(1);
 
+                final less1Pct = (it['less1_percent'] as num?)?.toDouble() ?? 0;
+                final less2Pct = (it['less2_percent'] as num?)?.toDouble() ?? 0;
+                final va1Pct = (it['va1_percent'] as num?)?.toDouble() ?? 0;
+                final va2Pct = (it['va2_percent'] as num?)?.toDouble() ?? 0;
                 final netDelta = vaAmt - discAmt;
                 final deltaSign = netDelta < 0 ? '-' : '+';
                 final breakdownSpans = <pw.InlineSpan>[];
@@ -355,29 +494,35 @@ class _BillCompleteIncentiveScreenState
                   fontWeight: pw.FontWeight.bold,
                   decoration: pw.TextDecoration.underline,
                 );
-                const plainStyle = pw.TextStyle(fontSize: 6.2);
-                if (discAmt > 0.005) {
+                if (va1Pct > 0.005) {
                   breakdownSpans.add(
-                    pw.TextSpan(
-                      text: discPct > 0
-                          ? '-${fShort(discPct)}%(${fShort(discAmt)}) '
-                          : '-${fShort(discAmt)} ',
-                      style: ulStyle,
-                    ),
-                  );
-                  breakdownSpans.add(
-                    pw.TextSpan(
-                      text: '=${fShort(gross - discAmt)} ',
-                      style: plainStyle,
-                    ),
+                    pw.TextSpan(text: '+va${fShort(va1Pct)}% ', style: ulStyle),
                   );
                 }
-                if (vaAmt > 0.005) {
+                if (less1Pct > 0.005 || less2Pct > 0.005) {
+                  final parts = <String>[
+                    if (less1Pct > 0.005) '-${fShort(less1Pct)}%',
+                    if (less2Pct > 0.005) '-${fShort(less2Pct)}%',
+                  ];
                   breakdownSpans.add(
-                    pw.TextSpan(
-                      text: '+VA${fShort(vaAmt)} ',
-                      style: ulStyle,
-                    ),
+                    pw.TextSpan(text: '${parts.join('')} ', style: ulStyle),
+                  );
+                } else if (discPct > 0.005) {
+                  breakdownSpans.add(
+                    pw.TextSpan(text: '-${fShort(discPct)}% ', style: ulStyle),
+                  );
+                } else if (discAmt > 0.005) {
+                  breakdownSpans.add(
+                    pw.TextSpan(text: '-${fShort(discAmt)} ', style: ulStyle),
+                  );
+                }
+                if (va2Pct > 0.005) {
+                  breakdownSpans.add(
+                    pw.TextSpan(text: '+va${fShort(va2Pct)}% ', style: ulStyle),
+                  );
+                } else if (va1Pct <= 0.005 && vaAmt > 0.005) {
+                  breakdownSpans.add(
+                    pw.TextSpan(text: '+va${fShort(vaAmt)} ', style: ulStyle),
                   );
                 }
                 if (rOff.abs() > 0.05) {
@@ -390,6 +535,21 @@ class _BillCompleteIncentiveScreenState
                     ),
                   );
                 }
+
+                final catName = (it['category_name'] as String? ?? '').trim();
+                final hsnRaw =
+                    (it['hsn_code'] as String? ?? it['hsn'] as String? ?? '')
+                        .trim();
+                final hsnTxt = hsnRaw.isNotEmpty ? ' HSN $hsnRaw' : '';
+                final gstPctVal = (it['gst_percent'] as num?)?.toDouble() ?? 0;
+                final prevCat = idx > 0
+                    ? (items[idx - 1]['category_name'] as String? ?? '')
+                          .trim()
+                          .toLowerCase()
+                    : null;
+                final showCatHeader =
+                    catName.isNotEmpty &&
+                    (idx == 0 || catName.toLowerCase() != prevCat);
 
                 return pw.Container(
                   padding: const pw.EdgeInsets.symmetric(
@@ -421,30 +581,54 @@ class _BillCompleteIncentiveScreenState
                   child: pw.Column(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      // Line 1: 3> Silver jewellery @ 6250x10pc=62500
-                      pw.RichText(
-                        text: pw.TextSpan(
-                          children: [
-                            pw.TextSpan(
-                              text: '${idx + 1}> $itemName',
-                              style: pw.TextStyle(
-                                fontSize: 7.5,
-                                fontWeight: pw.FontWeight.bold,
+                      if (showCatHeader)
+                        pw.Padding(
+                          padding: const pw.EdgeInsets.only(bottom: 1.5),
+                          child: pw.Text(
+                            _pdfSafe(
+                              'CATEGORY : ${catName.toUpperCase()}$hsnTxt  GST ${fShort(gstPctVal)}%',
+                            ),
+                            style: pw.TextStyle(
+                              fontSize: 5.8,
+                              fontWeight: pw.FontWeight.bold,
+                              color: PdfColors.grey700,
+                            ),
+                          ),
+                        ),
+                      // Line 1: 3> Silver jewellery @ 6250x10pc=62500 (single line)
+                      pw.FittedBox(
+                        fit: pw.BoxFit.scaleDown,
+                        alignment: pw.Alignment.centerLeft,
+                        child: pw.RichText(
+                          maxLines: 1,
+                          text: pw.TextSpan(
+                            children: [
+                              pw.TextSpan(
+                                text: '${idx + 1}> $itemName',
+                                style: pw.TextStyle(
+                                  fontSize: 7.5,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
                               ),
-                            ),
-                            pw.TextSpan(
-                              text:
-                                  ' @ ${fShort(rate)}x${fShort(isGm && wt > 0 ? wt : effQty)}$unitShort=${fShort(gross)}',
-                              style: const pw.TextStyle(fontSize: 6.2),
-                            ),
-                          ],
+                              pw.TextSpan(
+                                text:
+                                    ' @ ${fShort(rate)}x${fShort(isGm && wt > 0 ? wt : effQty)}$unitShort=${fShort(gross)}',
+                                style: const pw.TextStyle(fontSize: 6.2),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      // Line 2: underlined breakdown (-50%(31250) =31250 +VA100 -R.off100)
+                      // Line 2: underlined breakdown (-50%-20% +va100 -R.off100) (single line)
                       if (breakdownSpans.isNotEmpty) ...[
                         pw.SizedBox(height: 1),
-                        pw.RichText(
-                          text: pw.TextSpan(children: breakdownSpans),
+                        pw.FittedBox(
+                          fit: pw.BoxFit.scaleDown,
+                          alignment: pw.Alignment.centerLeft,
+                          child: pw.RichText(
+                            maxLines: 1,
+                            text: pw.TextSpan(children: breakdownSpans),
+                          ),
                         ),
                       ],
                       // Line 3: gray variant sub-label (e.g. payal)
@@ -543,20 +727,17 @@ class _BillCompleteIncentiveScreenState
                   pcOnly += effPc;
                 }
                 final r = (i['unit_price'] as num?)?.toDouble() ?? 0;
-                sumGross +=
-                    (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
+                sumGross += (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
                 sumDisc += (i['discount_amount'] as num?)?.toDouble() ?? 0;
-                sumVa +=
-                    (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
+                sumVa += (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
                 sumTaxable += (i['taxable_amount'] as num?)?.toDouble() ?? 0;
                 sumGst += (i['gst_amount'] as num?)?.toDouble() ?? 0;
                 sumFinal += (i['final_amount'] as num?)?.toDouble() ?? 0;
               }
               final totPc = pcOnly + gmPcs;
-              String f(double v) =>
-                  (v - v.roundToDouble()).abs() < 0.005
-                      ? v.round().toString()
-                      : v.toStringAsFixed(1);
+              String f(double v) => (v - v.roundToDouble()).abs() < 0.005
+                  ? v.round().toString()
+                  : v.toStringAsFixed(1);
               final qText = (pcOnly > 0 && gmPcs > 0)
                   ? '${f(pcOnly)} pc +${f(gmPcs)} pc (${f(gmWt)}gr)= ${f(totPc)} pc'
                   : (gmPcs > 0
@@ -569,78 +750,163 @@ class _BillCompleteIncentiveScreenState
               return pw.Container(
                 padding: const pw.EdgeInsets.symmetric(
                   horizontal: 3,
-                  vertical: 3,
+                  vertical: 2.5,
                 ),
                 decoration: pw.BoxDecoration(
                   color: PdfColors.grey200,
                   border: pw.Border.all(color: PdfColors.grey700, width: 0.6),
                 ),
-                child: pw.Row(
+                child: pw.Column(
                   children: [
-                    pw.Expanded(
-                      flex: 28,
-                      child: pw.Text(
-                        qText,
-                        style: pw.TextStyle(
-                          fontSize: 5.5,
-                          fontWeight: pw.FontWeight.bold,
+                    pw.Row(
+                      children: [
+                        pw.Expanded(
+                          flex: 15,
+                          child: pw.Text(
+                            'ITEM @',
+                            style: pw.TextStyle(
+                              fontSize: 5.2,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ),
-                      ),
+                        pw.Expanded(
+                          flex: 9,
+                          child: pw.Text(
+                            'QTY',
+                            textAlign: pw.TextAlign.center,
+                            style: pw.TextStyle(
+                              fontSize: 5.2,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        pw.Expanded(
+                          flex: 11,
+                          child: pw.Text(
+                            'SUM',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.2,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        pw.Expanded(
+                          flex: 10,
+                          child: pw.Text(
+                            'LESS',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.2,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        pw.Expanded(
+                          flex: 11,
+                          child: pw.Text(
+                            'SUM',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.2,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        pw.Expanded(
+                          flex: 10,
+                          child: pw.Text(
+                            'GST',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.2,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        pw.Expanded(
+                          flex: 12,
+                          child: pw.Text(
+                            'AMT',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.2,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    pw.Expanded(
-                      flex: 10,
-                      child: pw.Text(
-                        (sumGross + sumVa).toStringAsFixed(0),
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(
-                          fontSize: 5.5,
-                          fontWeight: pw.FontWeight.bold,
+                    pw.SizedBox(height: 1.5),
+                    pw.Row(
+                      children: [
+                        pw.Expanded(
+                          flex: 24,
+                          child: pw.Text(
+                            qText,
+                            style: pw.TextStyle(
+                              fontSize: 5.5,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    pw.Expanded(
-                      flex: 9,
-                      child: pw.Text(
-                        dText,
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(
-                          fontSize: 5.5,
-                          fontWeight: pw.FontWeight.bold,
+                        pw.Expanded(
+                          flex: 11,
+                          child: pw.Text(
+                            '${(sumGross + sumVa).toStringAsFixed(2)} -',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.3,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    pw.Expanded(
-                      flex: 11,
-                      child: pw.Text(
-                        '=${sumTaxable.toStringAsFixed(1)}',
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(
-                          fontSize: 5.5,
-                          fontWeight: pw.FontWeight.bold,
+                        pw.Expanded(
+                          flex: 10,
+                          child: pw.Text(
+                            '$dText =',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.3,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    pw.Expanded(
-                      flex: 9,
-                      child: pw.Text(
-                        '+${sumGst.toStringAsFixed(1)}',
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(
-                          fontSize: 5.5,
-                          fontWeight: pw.FontWeight.bold,
+                        pw.Expanded(
+                          flex: 11,
+                          child: pw.Text(
+                            '${sumTaxable.toStringAsFixed(1)} +',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.3,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    pw.Expanded(
-                      flex: 11,
-                      child: pw.Text(
-                        '=${sumFinal.round()}',
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(
-                          fontSize: 5.5,
-                          fontWeight: pw.FontWeight.bold,
+                        pw.Expanded(
+                          flex: 10,
+                          child: pw.Text(
+                            '${sumGst.toStringAsFixed(1)} =',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.3,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ),
-                      ),
+                        pw.Expanded(
+                          flex: 12,
+                          child: pw.Text(
+                            sumFinal.toStringAsFixed(1),
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontSize: 5.3,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -648,68 +914,80 @@ class _BillCompleteIncentiveScreenState
             }(),
             pw.SizedBox(height: 8),
           ],
-          pw.Container(
-            width: double.infinity,
-            decoration: pw.BoxDecoration(
-              border: pw.Border.all(color: PdfColors.grey700, width: 0.7),
-            ),
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-              children: [
-                rightStat('total =', _finalAmt.toStringAsFixed(0), bold: true),
-                if (upiAmt > 0) rightStat('upi', upiAmt.toStringAsFixed(0)),
-                if (cashAmt > 0) rightStat('cash', cashAmt.toStringAsFixed(0)),
-                if (bankAmt > 0) rightStat('bank', bankAmt.toStringAsFixed(0)),
-                if (cardAmt > 0) rightStat('card', cardAmt.toStringAsFixed(0)),
-                if (balanceDue > 0.01)
-                  rightStat('balance', balanceDue.toStringAsFixed(0)),
-                if (promiseDate.isNotEmpty)
-                  rightStat('promise date', promiseDate),
-                if (billerName.isNotEmpty) rightStat('biller', billerName),
-                if (cashierName.isNotEmpty) rightStat('cashier', cashierName),
-              ],
-            ),
+          pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              if (cashAmt > 0) rightStat('cash', cashAmt.toStringAsFixed(0)),
+              if (upiAmt > 0) rightStat('upi', upiAmt.toStringAsFixed(0)),
+              if (bankAmt > 0) rightStat('bank', bankAmt.toStringAsFixed(0)),
+              if (cardAmt > 0) rightStat('card', cardAmt.toStringAsFixed(0)),
+              if (balanceDue > 0.01)
+                rightStat(
+                  'balance',
+                  balanceDue.toStringAsFixed(0),
+                  bold: true,
+                  topBorder: true,
+                )
+              else
+                rightStat(
+                  'total',
+                  _finalAmt.toStringAsFixed(0),
+                  bold: true,
+                  topBorder: true,
+                ),
+              if (balanceDue > 0.01 && promiseDate.isNotEmpty)
+                rightStat('promise date', promiseDate),
+              if (billerName.isNotEmpty) rightStat('biller', billerName),
+              if (cashierName.isNotEmpty) rightStat('cashier', cashierName),
+            ],
           ),
+          if (narrationText.isNotEmpty) ...[
+            pw.SizedBox(height: 5),
+            pw.Text(
+              _pdfSafe('narration: $narrationText'),
+              style: const pw.TextStyle(fontSize: 6.8),
+            ),
+          ],
           pw.SizedBox(height: 8),
+          pw.Text(
+            'terms & conditions :',
+            style: pw.TextStyle(fontSize: 6.8, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.Text(
+            'no guarantee / no warranty',
+            style: const pw.TextStyle(fontSize: 6.4),
+          ),
+          pw.Text(
+            'no repair / no return / no exchange',
+            style: const pw.TextStyle(fontSize: 6.4),
+          ),
+          pw.Text(
+            'all disputes are subject to chandigarh jurisdiction only',
+            style: const pw.TextStyle(fontSize: 6.4),
+          ),
+          pw.SizedBox(height: 7),
           if (savedAmt.round() > 0) ...[
             pw.Center(
               child: pw.Text(
-                'you saved = ${savedAmt.toStringAsFixed(0)}',
+                'you saved Rs. ${savedAmt.toStringAsFixed(0)}',
                 style: pw.TextStyle(
-                  fontSize: 10,
+                  fontSize: 8.5,
                   fontWeight: pw.FontWeight.bold,
                 ),
               ),
             ),
-            pw.SizedBox(height: 2),
+            pw.SizedBox(height: 1.5),
           ],
           pw.Center(
             child: pw.Text(
-              'thanks for shopping',
+              'thanks pls visit again',
               style: const pw.TextStyle(fontSize: 7.5),
             ),
           ),
-          pw.SizedBox(height: 6),
-          pw.Text(
-            'terms & conditions',
-            style: pw.TextStyle(
-              fontSize: 7.2,
-              decoration: pw.TextDecoration.underline,
-            ),
-          ),
-          pw.SizedBox(height: 2),
-          pw.Text(
-            'goods once sold will not be taken back',
-            style: const pw.TextStyle(fontSize: 6.5),
-          ),
-          pw.Text(
-            'all disputes are subject to chandigarh jurisdiction only',
-            style: const pw.TextStyle(fontSize: 6.5),
-          ),
-          pw.Text(
-            'no guarantee, no warranty, no return, no exchange, no repair',
-            style: const pw.TextStyle(fontSize: 6.5),
-          ),
+          if (_includeIncentiveInPdf && matrix != null) ...[
+            pw.SizedBox(height: 10),
+            _buildPdfIncentiveTable(matrix),
+          ],
         ],
       ),
     );
@@ -771,7 +1049,7 @@ class _BillCompleteIncentiveScreenState
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(14),
+        padding: EdgeInsets.zero,
         children: [
           Card(
             color: _saveError != null
@@ -835,9 +1113,11 @@ class _BillCompleteIncentiveScreenState
             ),
           ),
           const SizedBox(height: 12),
+          _buildReceiptPreviewCard(),
+          const SizedBox(height: 12),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -896,84 +1176,1310 @@ class _BillCompleteIncentiveScreenState
       ),
       bottomNavigationBar: SafeArea(
         child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
           decoration: const BoxDecoration(
             color: AdminColors.surface,
             border: Border(top: BorderSide(color: AdminColors.border)),
           ),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                flex: 3,
-                child: SizedBox(
-                  height: 44,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AdminColors.goldDark,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                    onPressed: _busy ? null : _onShareAndPrint,
-                    icon: const Icon(Icons.print_rounded, size: 17),
-                    label: const FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        'Share / Print',
-                        style: TextStyle(fontWeight: FontWeight.w800),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setState(
+                  () => _includeIncentiveInPdf = !_includeIncentiveInPdf,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Checkbox(
+                          value: _includeIncentiveInPdf,
+                          activeColor: AdminColors.goldDark,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          onChanged: (v) => setState(
+                            () => _includeIncentiveInPdf = v ?? false,
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Include Incentive Table in PDF',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: AdminColors.charcoal,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 2,
-                child: SizedBox(
-                  height: 44,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: AdminColors.danger),
-                    ),
-                    onPressed: () {
-                      ref.read(adminShellTabProvider.notifier).setTab(0);
-                      Navigator.of(context).popUntil((r) => r.isFirst);
-                    },
-                    child: const Text(
-                      'Exit',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: AdminColors.danger,
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: SizedBox(
+                      height: 44,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AdminColors.goldDark,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: _busy ? null : _onShareAndPrint,
+                        icon: const Icon(Icons.print_rounded, size: 17),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'Share / Print',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 3,
-                child: SizedBox(
-                  height: 44,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF3E6E58),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                    onPressed: () {
-                      ref.read(adminShellTabProvider.notifier).setTab(2);
-                      Navigator.of(context).popUntil((r) => r.isFirst);
-                    },
-                    child: const FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        'Another Bill',
-                        style: TextStyle(fontWeight: FontWeight.w800),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: SizedBox(
+                      height: 44,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: AdminColors.danger),
+                        ),
+                        onPressed: () {
+                          ref.read(adminShellTabProvider.notifier).setTab(0);
+                          Navigator.of(context).popUntil((r) => r.isFirst);
+                        },
+                        child: const Text(
+                          'Exit',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: AdminColors.danger,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 3,
+                    child: SizedBox(
+                      height: 44,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF3E6E58),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () {
+                          ref.read(adminShellTabProvider.notifier).setTab(2);
+                          Navigator.of(context).popUntil((r) => r.isFirst);
+                        },
+                        child: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'Another Bill',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  ({
+    List<String> staffCols,
+    List<
+      ({
+        String code,
+        String label,
+        double pct,
+        String nameCol,
+        Map<String, String> staffVals,
+      })
+    >
+    rowData,
+    double totalPct,
+  })
+  _computeRoleMatrix() {
+    const roleOrder = <({String code, String label})>[
+      (code: 'rm', label: 'RM'),
+      (code: 'receptionist', label: 'RECEPTIONIST'),
+      (code: 'team', label: 'TEAM'),
+      (code: 'incharge', label: 'INCHARGE'),
+      (code: 'consultant', label: 'CONSULTANT'),
+      (code: 'salesman', label: 'SALESMAN'),
+      (code: 'helper', label: 'HELPER'),
+      (code: 'assembler', label: 'ASSEMBLER'),
+      (code: 'biller', label: 'BILLER'),
+      (code: 'cashier', label: 'CASHIER'),
+      (code: 'all_team_members', label: 'all members'),
+    ];
+
+    String normRole(Map<String, dynamic> r) {
+      final code = (r['role_code'] as String? ?? '').trim().toLowerCase();
+      if (code.isNotEmpty) return code;
+      final name = (r['role_name'] as String? ?? '').trim().toLowerCase();
+      if (name.contains('all')) return 'all_team_members';
+      if (name.contains('recept')) return 'receptionist';
+      if (name.contains('bill')) return 'biller';
+      return name;
+    }
+
+    const splitRoles = {'salesman', 'helper', 'assembler'};
+    final billItems = List<Map<String, dynamic>>.from(
+      _bill['bill_items'] as List? ?? const [],
+    );
+
+    final itemQtyByRoleStaff = <String, Map<String, double>>{
+      'salesman': {},
+      'helper': {},
+      'assembler': {},
+    };
+    for (final it in billItems) {
+      final q =
+          (it['piece_count'] as num?)?.toDouble() ??
+          (it['quantity'] as num?)?.toDouble() ??
+          1.0;
+      void addItemStaff(String role, String nameKey) {
+        final name = (it[nameKey] as String? ?? '').trim().toUpperCase();
+        if (name.isEmpty) return;
+        itemQtyByRoleStaff[role]![name] =
+            (itemQtyByRoleStaff[role]![name] ?? 0) + q;
+      }
+
+      addItemStaff('salesman', 'salesman_name');
+      addItemStaff('helper', 'helper_name');
+      addItemStaff('assembler', 'assembler_name');
+    }
+
+    final staffCols = <String>[];
+    for (final role in ['salesman', 'helper', 'assembler']) {
+      for (final emp in itemQtyByRoleStaff[role]!.keys) {
+        if (!staffCols.contains(emp)) staffCols.add(emp);
+      }
+    }
+    for (final r in _shares) {
+      final rc = normRole(r);
+      if (splitRoles.contains(rc)) {
+        final emp = (r['employee_name'] as String? ?? '').trim().toUpperCase();
+        if (emp.isNotEmpty && !staffCols.contains(emp)) {
+          staffCols.add(emp);
+        }
+      }
+    }
+
+    double totalPct = 0;
+    final rowData =
+        <
+          ({
+            String code,
+            String label,
+            double pct,
+            String nameCol,
+            Map<String, String> staffVals,
+          })
+        >[];
+
+    for (final role in roleOrder) {
+      final matches = _shares.where((r) => normRole(r) == role.code).toList();
+      final pct = matches.isNotEmpty
+          ? ((matches.first['percentage_applied'] as num?)?.toDouble() ?? 0)
+          : 0.0;
+      totalPct += pct;
+
+      String nameCol = '';
+      final staffVals = <String, String>{for (final s in staffCols) s: ''};
+
+      if (role.code == 'all_team_members') {
+        nameCol = 'all members';
+      } else if (splitRoles.contains(role.code)) {
+        if (role.code == 'salesman') {
+          final pcs = _totalPieces;
+          nameCol = pcs > 0 ? '${_fmtPc(pcs)} pc' : '';
+        }
+        final fromItems = itemQtyByRoleStaff[role.code] ?? const {};
+        if (fromItems.isNotEmpty) {
+          for (final entry in fromItems.entries) {
+            if (staffVals.containsKey(entry.key)) {
+              staffVals[entry.key] = _fmtPc(entry.value);
+            }
+          }
+        } else {
+          final qtyByStaff = <String, double>{for (final s in staffCols) s: 0};
+          for (final m in matches) {
+            final emp = (m['employee_name'] as String? ?? '')
+                .trim()
+                .toUpperCase();
+            final qty =
+                (m['piece_count'] as num?)?.toDouble() ??
+                (m['quantity'] as num?)?.toDouble() ??
+                1.0;
+            if (emp.isNotEmpty && staffVals.containsKey(emp)) {
+              qtyByStaff[emp] = (qtyByStaff[emp] ?? 0) + qty;
+              staffVals[emp] = _fmtPc(qtyByStaff[emp]!);
+            }
+          }
+        }
+      } else {
+        final names = matches
+            .map((m) => (m['employee_name'] as String? ?? '').trim())
+            .where((s) => s.isNotEmpty)
+            .toSet()
+            .toList();
+        if (names.isEmpty) {
+          final fallback = switch (role.code) {
+            'rm' => (_bill['rm_name'] as String? ?? '').trim(),
+            'receptionist' =>
+              (_bill['receptionist_name'] as String? ?? '').trim(),
+            'team' => (_bill['team_name'] as String? ?? '').trim(),
+            'incharge' => (_bill['incharge_name'] as String? ?? '').trim(),
+            'consultant' => (_bill['consultant_name'] as String? ?? '').trim(),
+            'biller' => (_bill['biller_name'] as String? ?? '').trim(),
+            'cashier' => (_bill['cashier_name'] as String? ?? '').trim(),
+            _ => '',
+          };
+          if (fallback.isNotEmpty) names.add(fallback);
+        }
+        nameCol = names.join(', ');
+      }
+
+      rowData.add((
+        code: role.code,
+        label: role.label,
+        pct: pct,
+        nameCol: nameCol,
+        staffVals: staffVals,
+      ));
+    }
+
+    return (staffCols: staffCols, rowData: rowData, totalPct: totalPct);
+  }
+
+  pw.Widget _buildPdfIncentiveTable(
+    ({
+      List<String> staffCols,
+      List<
+        ({
+          String code,
+          String label,
+          double pct,
+          String nameCol,
+          Map<String, String> staffVals,
+        })
+      >
+      rowData,
+      double totalPct,
+    })
+    matrix,
+  ) {
+    final staffCols = matrix.staffCols;
+    final rowData = matrix.rowData;
+    final totalPct = matrix.totalPct;
+    const gridSide = pw.BorderSide(color: PdfColors.grey500, width: 0.45);
+    const thickSide = pw.BorderSide(color: PdfColors.black, width: 1.0);
+    String fmtPct(double v) =>
+        v == v.roundToDouble() ? '${v.round()}%' : '${v.toStringAsFixed(1)}%';
+
+    final colWidths = <int, pw.TableColumnWidth>{
+      0: const pw.FlexColumnWidth(2.6),
+      1: const pw.FlexColumnWidth(1.0),
+      2: const pw.FlexColumnWidth(2.4),
+      for (var i = 0; i < staffCols.length; i++)
+        3 + i: const pw.FlexColumnWidth(0.95),
+    };
+
+    pw.Widget cell(
+      String text, {
+      pw.TextAlign align = pw.TextAlign.left,
+      bool bold = false,
+      double fontSize = 5.4,
+      pw.EdgeInsets padding = const pw.EdgeInsets.symmetric(
+        horizontal: 2,
+        vertical: 1.6,
+      ),
+    }) => pw.Padding(
+      padding: padding,
+      child: pw.Text(
+        _pdfSafe(text),
+        textAlign: align,
+        maxLines: 1,
+        style: pw.TextStyle(
+          fontSize: fontSize,
+          fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+        ),
+      ),
+    );
+
+    return pw.Table(
+      columnWidths: colWidths,
+      border: const pw.TableBorder(
+        top: gridSide,
+        bottom: thickSide,
+        left: gridSide,
+        right: gridSide,
+        horizontalInside: gridSide,
+        verticalInside: gridSide,
+      ),
+      children: [
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(
+            border: pw.Border(bottom: thickSide),
+          ),
+          children: [
+            pw.Container(
+              alignment: pw.Alignment.bottomLeft,
+              child: cell('roles', bold: true, fontSize: 5.8),
+            ),
+            pw.Container(
+              alignment: pw.Alignment.bottomRight,
+              child: cell(
+                '%',
+                align: pw.TextAlign.right,
+                bold: true,
+                fontSize: 5.8,
+              ),
+            ),
+            pw.Container(
+              alignment: pw.Alignment.bottomLeft,
+              child: cell('NAMES', bold: true, fontSize: 5.8),
+            ),
+            for (final s in staffCols)
+              pw.Container(
+                height: 36,
+                alignment: pw.Alignment.bottomCenter,
+                padding: const pw.EdgeInsets.only(bottom: 1.5),
+                child: pw.Transform.rotate(
+                  angle: 1.5708,
+                  child: pw.Text(
+                    _pdfSafe(s),
+                    maxLines: 1,
+                    style: pw.TextStyle(
+                      fontSize: 4.8,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        for (final r in rowData)
+          pw.TableRow(
+            children: [
+              cell(r.label, align: pw.TextAlign.right, fontSize: 5.3),
+              cell(
+                r.pct > 0 ? fmtPct(r.pct) : '',
+                align: pw.TextAlign.right,
+                fontSize: 5.3,
+              ),
+              cell(r.nameCol, fontSize: 5.3),
+              for (final s in staffCols)
+                cell(
+                  r.staffVals[s] ?? '',
+                  align: pw.TextAlign.center,
+                  fontSize: 5.3,
+                ),
+            ],
+          ),
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(border: pw.Border(top: thickSide)),
+          children: [
+            cell('', fontSize: 5.4),
+            cell(
+              totalPct > 0 ? fmtPct(totalPct) : '',
+              align: pw.TextAlign.right,
+              bold: true,
+              fontSize: 5.5,
+            ),
+            cell('', fontSize: 5.4),
+            for (var i = 0; i < staffCols.length; i++) cell('', fontSize: 5.4),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildReceiptPreviewCard() {
+    final items = List<Map<String, dynamic>>.from(
+      _bill['bill_items'] as List? ?? const [],
+    );
+    final custPhone = (_bill['customer_phone'] as String? ?? '').trim();
+    final notes = (_bill['notes'] as String? ?? '').trim();
+    String extractTag(String prefix) {
+      for (final part in notes.split('|')) {
+        final t = part.trim();
+        if (t.toLowerCase().startsWith(prefix.toLowerCase())) {
+          return t.substring(prefix.length).trim();
+        }
+      }
+      return '';
+    }
+
+    final address = (_bill['address'] as String? ?? '').trim().isNotEmpty
+        ? (_bill['address'] as String).trim()
+        : extractTag('Address:');
+    final state = (_bill['state'] as String? ?? '').trim().isNotEmpty
+        ? (_bill['state'] as String).trim()
+        : extractTag('State:');
+    final gstNo = (_bill['gstin'] as String? ?? '').trim().isNotEmpty
+        ? (_bill['gstin'] as String).trim()
+        : extractTag('GSTIN:');
+    final promiseDate =
+        (_bill['promise_date'] as String? ?? '').trim().isNotEmpty
+        ? (_bill['promise_date'] as String).trim()
+        : extractTag('Promise Date:');
+    final leadNo =
+        (_bill['lead_number'] as String? ?? _bill['lead_no'] as String? ?? '')
+            .trim();
+    final narrationText = notes
+        .split('|')
+        .map((p) => p.trim())
+        .where((p) {
+          final l = p.toLowerCase();
+          return p.isNotEmpty &&
+              !l.startsWith('address:') &&
+              !l.startsWith('state:') &&
+              !l.startsWith('gstin:') &&
+              !l.startsWith('promise date:');
+        })
+        .join(' | ');
+
+    final upiAmt = (_bill['upi_amount'] as num?)?.toDouble() ?? 0;
+    final cashAmt = (_bill['cash_amount'] as num?)?.toDouble() ?? 0;
+    final bankAmt = (_bill['bank_amount'] as num?)?.toDouble() ?? 0;
+    final cardAmt = (_bill['card_amount'] as num?)?.toDouble() ?? 0;
+    final paidAmt =
+        (_bill['paid_amount'] as num?)?.toDouble() ??
+        (upiAmt + cashAmt + bankAmt + cardAmt);
+    final balanceDue = (_finalAmt - paidAmt).clamp(0.0, double.infinity);
+    final savedAmt =
+        (_bill['total_discount'] as num?)?.toDouble() ??
+        items.fold<double>(
+          0,
+          (s, it) => s + ((it['discount_amount'] as num?)?.toDouble() ?? 0),
+        );
+    final billerName = (_bill['biller_name'] as String? ?? '').trim();
+    final cashierName = (_bill['cashier_name'] as String? ?? '').trim();
+    final billDt =
+        (DateTime.tryParse(_bill['bill_date'] as String? ?? '') ??
+                DateTime.tryParse(_bill['created_at'] as String? ?? '') ??
+                DateTime.now())
+            .toLocal();
+    final dateStr =
+        '${billDt.day.toString().padLeft(2, '0')}-${billDt.month.toString().padLeft(2, '0')}-${(billDt.year % 100).toString().padLeft(2, '0')} ${billDt.hour.toString().padLeft(2, '0')}.${billDt.minute.toString().padLeft(2, '0')}';
+
+    String fShort(double v) => (v - v.roundToDouble()).abs() < 0.005
+        ? v.round().toString()
+        : v.toStringAsFixed(1);
+
+    Widget kvLine(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 68,
+            child: Text(
+              '$label =',
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AdminColors.charcoal,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AdminColors.charcoal,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    Widget rightStat(
+      String label,
+      String value, {
+      bool bold = false,
+      bool topBorder = false,
+    }) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Text(
+              '$label =',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+                color: AdminColors.charcoal,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            width: 96,
+            padding: const EdgeInsets.only(top: 1.5),
+            decoration: topBorder
+                ? const BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: AdminColors.charcoal, width: 1.0),
+                    ),
+                  )
+                : null,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+                color: AdminColors.charcoal,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    double pcOnly = 0, gmPcs = 0, gmWt = 0;
+    double sumGross = 0,
+        sumDisc = 0,
+        sumVa = 0,
+        sumTaxable = 0,
+        sumGst = 0,
+        sumFinal = 0;
+    for (final i in items) {
+      final q = (i['quantity'] as num?)?.toDouble() ?? 1;
+      final wt = (i['weight_grams'] as num?)?.toDouble() ?? 0;
+      final pc = (i['piece_count'] as num?)?.toDouble();
+      final u = (i['unit'] as String? ?? 'PC').trim().toUpperCase();
+      final isGm = u == 'GR' || u == 'GM' || wt > 0;
+      final effPc = isGm
+          ? (pc != null && pc > 0 ? pc : 1.0)
+          : (pc != null && pc > 0 ? pc : q);
+      if (isGm) {
+        gmPcs += effPc;
+        gmWt += wt > 0 ? wt : q;
+      } else {
+        pcOnly += effPc;
+      }
+      final r = (i['unit_price'] as num?)?.toDouble() ?? 0;
+      sumGross += (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
+      sumDisc += (i['discount_amount'] as num?)?.toDouble() ?? 0;
+      sumVa += (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
+      sumTaxable += (i['taxable_amount'] as num?)?.toDouble() ?? 0;
+      sumGst += (i['gst_amount'] as num?)?.toDouble() ?? 0;
+      sumFinal += (i['final_amount'] as num?)?.toDouble() ?? 0;
+    }
+    final totPc = pcOnly + gmPcs;
+    final footerQtyText = (pcOnly > 0 && gmPcs > 0)
+        ? '${fShort(pcOnly)} pc +${fShort(gmPcs)} pc (${fShort(gmWt)}gr)= ${fShort(totPc)} pc'
+        : (gmPcs > 0
+              ? '${fShort(gmPcs)} pc (${fShort(gmWt)}gr)'
+              : '${fShort(totPc)} pc');
+    final totalDelta = sumVa - sumDisc;
+    final totalDeltaText = totalDelta < 0
+        ? totalDelta.toStringAsFixed(0)
+        : '+${totalDelta.toStringAsFixed(0)}';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AdminColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'subhash jewellers',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AdminColors.charcoal,
+            ),
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'scf 32 sector 8, inner market chandigarh',
+            style: TextStyle(fontSize: 11.5, color: AdminColors.charcoal),
+          ),
+          const Text(
+            'ph 9812549668',
+            style: TextStyle(fontSize: 11.5, color: AdminColors.charcoal),
+          ),
+          if (gstNo.isNotEmpty)
+            Text(
+              'gst no $gstNo',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AdminColors.charcoal,
+              ),
+            ),
+          const SizedBox(height: 8),
+          Text(
+            'bill no $_billNo date $dateStr',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AdminColors.charcoal,
+            ),
+          ),
+          if (leadNo.isNotEmpty)
+            Text(
+              'lead no $leadNo date $dateStr',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AdminColors.charcoal,
+              ),
+            ),
+          const Divider(height: 14),
+          if (_customerName.trim().isNotEmpty &&
+              _customerName.trim().toLowerCase() != 'walk-in')
+            kvLine('buyer', _customerName.trim()),
+          if (custPhone.isNotEmpty) kvLine('mobile', custPhone),
+          if (address.isNotEmpty) kvLine('address', address),
+          if (state.isNotEmpty && state != '0') kvLine('state', state),
+          if (gstNo.isNotEmpty) kvLine('gst', gstNo),
+          if (items.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              decoration: BoxDecoration(
+                color: AdminColors.background,
+                border: Border.all(color: AdminColors.border),
+              ),
+              child: const Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 15,
+                        child: Text(
+                          'ITEM @',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 9,
+                        child: Text(
+                          'QTY',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 11,
+                        child: Text(
+                          'SUM',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 10,
+                        child: Text(
+                          'LESS',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 11,
+                        child: Text(
+                          'SUM',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 10,
+                        child: Text(
+                          'GST',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 12,
+                        child: Text(
+                          'AMT',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Saleman',
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          'Helper',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          'Assembler',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            for (var idx = 0; idx < items.length; idx++)
+              () {
+                final it = items[idx];
+                final itemName = (it['item_name'] as String? ?? 'Item').trim();
+                final varName = (it['variant_name'] as String? ?? '').trim();
+                final qty = (it['quantity'] as num?)?.toDouble() ?? 1;
+                final wt = (it['weight_grams'] as num?)?.toDouble() ?? 0;
+                final pc = (it['piece_count'] as num?)?.toDouble();
+                final unitUpper = (it['unit'] as String? ?? 'PC')
+                    .trim()
+                    .toUpperCase();
+                final isGm = unitUpper == 'GR' || unitUpper == 'GM' || wt > 0;
+                final effQty = isGm
+                    ? (pc != null && pc > 0 ? pc : 1.0)
+                    : (pc != null && pc > 0 ? pc : qty);
+                final unitShort = isGm ? 'gr' : 'pc';
+                final rate = (it['unit_price'] as num?)?.toDouble() ?? 0;
+                final gross =
+                    (it['gross_amount'] as num?)?.toDouble() ?? (rate * qty);
+                final discPct =
+                    (it['discount_percent'] as num?)?.toDouble() ?? 0;
+                final discAmt =
+                    (it['discount_amount'] as num?)?.toDouble() ?? 0;
+                final vaAmt =
+                    (it['value_addition_amount'] as num?)?.toDouble() ?? 0;
+                final taxable =
+                    (it['taxable_amount'] as num?)?.toDouble() ??
+                    (gross + vaAmt - discAmt);
+                final gstAmt = (it['gst_amount'] as num?)?.toDouble() ?? 0;
+                final finalLine =
+                    (it['final_amount'] as num?)?.toDouble() ??
+                    (taxable + gstAmt);
+                final rOff = (gross + vaAmt - discAmt) - taxable;
+                final netDelta = vaAmt - discAmt;
+                final deltaSign = netDelta < 0 ? '-' : '+';
+                final salesman = (it['salesman_name'] as String? ?? '').trim();
+                final helper = (it['helper_name'] as String? ?? '').trim();
+                final assembler = (it['assembler_name'] as String? ?? '')
+                    .trim();
+
+                final less1Pct = (it['less1_percent'] as num?)?.toDouble() ?? 0;
+                final less2Pct = (it['less2_percent'] as num?)?.toDouble() ?? 0;
+                final va1Pct = (it['va1_percent'] as num?)?.toDouble() ?? 0;
+                final va2Pct = (it['va2_percent'] as num?)?.toDouble() ?? 0;
+                final breakdownSpans = <InlineSpan>[];
+                const ulStyle = TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  decoration: TextDecoration.underline,
+                  color: AdminColors.charcoal,
+                );
+                if (va1Pct > 0.005) {
+                  breakdownSpans.add(
+                    TextSpan(text: '+va${fShort(va1Pct)}% ', style: ulStyle),
+                  );
+                }
+                if (less1Pct > 0.005 || less2Pct > 0.005) {
+                  final parts = <String>[
+                    if (less1Pct > 0.005) '-${fShort(less1Pct)}%',
+                    if (less2Pct > 0.005) '-${fShort(less2Pct)}%',
+                  ];
+                  breakdownSpans.add(
+                    TextSpan(text: '${parts.join('')} ', style: ulStyle),
+                  );
+                } else if (discPct > 0.005) {
+                  breakdownSpans.add(
+                    TextSpan(text: '-${fShort(discPct)}% ', style: ulStyle),
+                  );
+                } else if (discAmt > 0.005) {
+                  breakdownSpans.add(
+                    TextSpan(text: '-${fShort(discAmt)} ', style: ulStyle),
+                  );
+                }
+                if (va2Pct > 0.005) {
+                  breakdownSpans.add(
+                    TextSpan(text: '+va${fShort(va2Pct)}% ', style: ulStyle),
+                  );
+                } else if (va1Pct <= 0.005 && vaAmt > 0.005) {
+                  breakdownSpans.add(
+                    TextSpan(text: '+va${fShort(vaAmt)} ', style: ulStyle),
+                  );
+                }
+                if (rOff.abs() > 0.05) {
+                  breakdownSpans.add(
+                    TextSpan(
+                      text: rOff > 0
+                          ? '-R.off${fShort(rOff)}'
+                          : '+R.off${fShort(rOff.abs())}',
+                      style: ulStyle,
+                    ),
+                  );
+                }
+
+                final catName = (it['category_name'] as String? ?? '').trim();
+                final hsnRaw =
+                    (it['hsn_code'] as String? ?? it['hsn'] as String? ?? '')
+                        .trim();
+                final hsnTxt = hsnRaw.isNotEmpty ? ' HSN $hsnRaw' : '';
+                final gstPctVal = (it['gst_percent'] as num?)?.toDouble() ?? 0;
+                final prevCat = idx > 0
+                    ? (items[idx - 1]['category_name'] as String? ?? '')
+                          .trim()
+                          .toLowerCase()
+                    : null;
+                final showCatHeader =
+                    catName.isNotEmpty &&
+                    (idx == 0 || catName.toLowerCase() != prevCat);
+
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 5,
+                  ),
+                  decoration: const BoxDecoration(
+                    border: Border(
+                      left: BorderSide(color: AdminColors.border),
+                      right: BorderSide(color: AdminColors.border),
+                      bottom: BorderSide(color: AdminColors.border),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (showCatHeader)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            'CATEGORY : ${catName.toUpperCase()}$hsnTxt  GST ${fShort(gstPctVal)}%',
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: AdminColors.muted,
+                            ),
+                          ),
+                        ),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text.rich(
+                          maxLines: 1,
+                          softWrap: false,
+                          TextSpan(
+                            style: const TextStyle(color: AdminColors.charcoal),
+                            children: [
+                              TextSpan(
+                                text: '${idx + 1}> $itemName',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              TextSpan(
+                                text:
+                                    ' @ ${fShort(rate)}x${fShort(isGm && wt > 0 ? wt : effQty)}$unitShort=${fShort(gross)}',
+                                style: const TextStyle(fontSize: 10),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (breakdownSpans.isNotEmpty) ...[
+                        const SizedBox(height: 1.5),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: RichText(
+                            maxLines: 1,
+                            softWrap: false,
+                            text: TextSpan(children: breakdownSpans),
+                          ),
+                        ),
+                      ],
+
+                      if (varName.isNotEmpty) ...[
+                        const SizedBox(height: 1.5),
+                        Text(
+                          varName,
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            color: AdminColors.muted,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text.rich(
+                          TextSpan(
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: AdminColors.charcoal,
+                            ),
+                            children: [
+                              TextSpan(
+                                text:
+                                    '${rate.toStringAsFixed(2)} X ${effQty.toStringAsFixed(2)} $unitUpper = ${gross.toStringAsFixed(2)} $deltaSign ',
+                              ),
+                              TextSpan(
+                                text: netDelta.abs().toStringAsFixed(2),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              TextSpan(
+                                text:
+                                    ' = ${taxable.toStringAsFixed(2)} + ${gstAmt.toStringAsFixed(2)} = ${finalLine.toStringAsFixed(2)}',
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (salesman.isNotEmpty ||
+                          helper.isNotEmpty ||
+                          assembler.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                salesman,
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  color: AdminColors.charcoalSoft,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                helper,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  color: AdminColors.charcoalSoft,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                assembler,
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  color: AdminColors.charcoalSoft,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              }(),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              decoration: BoxDecoration(
+                color: AdminColors.background,
+                border: Border.all(color: AdminColors.charcoal, width: 0.8),
+              ),
+              child: Column(
+                children: [
+                  const Row(
+                    children: [
+                      Expanded(
+                        flex: 15,
+                        child: Text(
+                          'ITEM @',
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 9,
+                        child: Text(
+                          'QTY',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 11,
+                        child: Text(
+                          'SUM',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 10,
+                        child: Text(
+                          'LESS',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 11,
+                        child: Text(
+                          'SUM',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 10,
+                        child: Text(
+                          'GST',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 12,
+                        child: Text(
+                          'AMT',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 24,
+                        child: Text(
+                          footerQtyText,
+                          style: const TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 11,
+                        child: Text(
+                          '${(sumGross + sumVa).toStringAsFixed(2)} -',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 10,
+                        child: Text(
+                          '$totalDeltaText =',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 11,
+                        child: Text(
+                          '${sumTaxable.toStringAsFixed(1)} +',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 10,
+                        child: Text(
+                          '${sumGst.toStringAsFixed(1)} =',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 12,
+                        child: Text(
+                          sumFinal.toStringAsFixed(1),
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (cashAmt > 0) rightStat('cash', cashAmt.toStringAsFixed(0)),
+          if (upiAmt > 0) rightStat('upi', upiAmt.toStringAsFixed(0)),
+          if (bankAmt > 0) rightStat('bank', bankAmt.toStringAsFixed(0)),
+          if (cardAmt > 0) rightStat('card', cardAmt.toStringAsFixed(0)),
+          if (balanceDue > 0.01)
+            rightStat(
+              'balance',
+              balanceDue.toStringAsFixed(0),
+              bold: true,
+              topBorder: true,
+            )
+          else
+            rightStat(
+              'total',
+              _finalAmt.toStringAsFixed(0),
+              bold: true,
+              topBorder: true,
+            ),
+          if (balanceDue > 0.01 && promiseDate.isNotEmpty)
+            rightStat('promise date', promiseDate),
+          if (billerName.isNotEmpty) rightStat('biller', billerName),
+          if (cashierName.isNotEmpty) rightStat('cashier', cashierName),
+          if (narrationText.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'narration: $narrationText',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AdminColors.charcoal,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          const Text(
+            'terms & conditions :',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: AdminColors.charcoal,
+            ),
+          ),
+          const Text(
+            'no guarantee / no warranty',
+            style: TextStyle(fontSize: 10.5, color: AdminColors.charcoalSoft),
+          ),
+          const Text(
+            'no repair / no return / no exchange',
+            style: TextStyle(fontSize: 10.5, color: AdminColors.charcoalSoft),
+          ),
+          const Text(
+            'all disputes are subject to chandigarh jurisdiction only',
+            style: TextStyle(fontSize: 10.5, color: AdminColors.charcoalSoft),
+          ),
+          const SizedBox(height: 10),
+          if (savedAmt.round() > 0) ...[
+            Center(
+              child: Text(
+                'you saved ₹ ${savedAmt.toStringAsFixed(0)}',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: AdminColors.charcoal,
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+          ],
+          const Center(
+            child: Text(
+              'thanks pls visit again',
+              style: TextStyle(fontSize: 12, color: AdminColors.charcoal),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1120,8 +2626,7 @@ class _BillCompleteIncentiveScreenState
               (_bill['receptionist_name'] as String? ?? '').trim(),
             'team' => (_bill['team_name'] as String? ?? '').trim(),
             'incharge' => (_bill['incharge_name'] as String? ?? '').trim(),
-            'consultant' =>
-              (_bill['consultant_name'] as String? ?? '').trim(),
+            'consultant' => (_bill['consultant_name'] as String? ?? '').trim(),
             'biller' => (_bill['biller_name'] as String? ?? '').trim(),
             'cashier' => (_bill['cashier_name'] as String? ?? '').trim(),
             _ => '',
@@ -1213,10 +2718,7 @@ class _BillCompleteIncentiveScreenState
                   alignment: Alignment.bottomLeft,
                   decoration: const BoxDecoration(
                     color: AdminColors.surfaceAlt,
-                    border: Border(
-                      right: gridSide,
-                      bottom: thickSide,
-                    ),
+                    border: Border(right: gridSide, bottom: thickSide),
                   ),
                   child: const Text('roles', style: hdrStyle),
                 ),
@@ -1229,10 +2731,7 @@ class _BillCompleteIncentiveScreenState
                     ),
                     alignment: Alignment.centerRight,
                     decoration: const BoxDecoration(
-                      border: Border(
-                        right: gridSide,
-                        bottom: gridSide,
-                      ),
+                      border: Border(right: gridSide, bottom: gridSide),
                     ),
                     child: Text(
                       row.label,
@@ -1246,10 +2745,7 @@ class _BillCompleteIncentiveScreenState
                   height: footerH,
                   decoration: const BoxDecoration(
                     color: AdminColors.surfaceAlt,
-                    border: Border(
-                      right: gridSide,
-                      top: thickSide,
-                    ),
+                    border: Border(right: gridSide, top: thickSide),
                   ),
                 ),
               ],
@@ -1461,15 +2957,12 @@ class _IncentivePdfPreviewScreenState
 
   Future<void> _share() async {
     try {
-      await Printing.sharePdf(
-        bytes: widget.bytes,
-        filename: widget.fileName,
-      );
+      await Printing.sharePdf(bytes: widget.bytes, filename: widget.fileName);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Share failed: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Share failed: $e')));
       }
     }
   }
@@ -1482,9 +2975,9 @@ class _IncentivePdfPreviewScreenState
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Print failed: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Print failed: $e')));
       }
     }
   }
