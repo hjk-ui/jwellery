@@ -2610,35 +2610,49 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                   unitUpper == 'GM' ||
                                   unitUpper == 'GR';
 
+                              final isDiscountMode =
+                                  l.less1Percent > 0 || l.less2Percent > 0;
+                              final totalWithVa =
+                                  l.totalBeforeLess +
+                                  (l.va1Amt * l.effectiveQty) +
+                                  l.va2Amt;
+                              final rowGrossTotal = isDiscountMode
+                                  ? l.totalBeforeLess
+                                  : totalWithVa;
+                              final netDelta = l.taxableValue - rowGrossTotal;
+                              final deltaText = netDelta >= 0
+                                  ? '+${netDelta.toStringAsFixed(0)}'
+                                  : '-${netDelta.abs().toStringAsFixed(0)}';
+
                               // Build inline formula title exactly like the invoice preview
                               final titleText =
                                   '${idx + 1}>${l.variant.itemName.toUpperCase()}';
                               final formulaBuf = StringBuffer(
                                 ' @ ${_fmtNum(l.effectiveRate)}',
                               );
-                              if (isGram && l.weightGrams > 0) {
+                              final isByWeight = isGram && l.weightGrams > 0;
+                              if (isDiscountMode) {
+                                formulaBuf.clear();
+                                formulaBuf.write(
+                                  ' @ ${_fmtNum(l.effectiveRate)}x${_fmtNum(l.effectivePieces)}pc=${_fmtNum(l.totalBeforeLess)}',
+                                );
+                              } else if (isByWeight) {
+                                formulaBuf.clear();
+                                formulaBuf.write(
+                                  ' @${_fmtNum(l.effectiveRate)}',
+                                );
                                 if (l.va1Percent > 0) {
                                   formulaBuf.write(
-                                    '+VA ${_fmtNum(l.va1Percent)}%=${_fmtNum(l.afterVa1)}',
-                                  );
-                                }
-                                if (l.less1Percent > 0) {
-                                  formulaBuf.write(
-                                    '-${_fmtNum(l.less1Percent)}%=${_fmtNum(l.afterLess1)}',
-                                  );
-                                }
-                                if (l.less2Percent > 0) {
-                                  formulaBuf.write(
-                                    '-${_fmtNum(l.less2Percent)}%=${_fmtNum(l.afterLess2)}',
+                                    ' +va${_fmtNum(l.va1Percent)}% =${_fmtNum(l.afterVa1)}',
                                   );
                                 }
                                 final gramGross = l.itemAt * l.weightGrams;
                                 formulaBuf.write(
-                                  ' X ${_fmtNum(l.weightGrams)} gr =${_fmtNum(gramGross)}',
+                                  ' x${_fmtNum(l.weightGrams)}gr =${_fmtNum(gramGross)}',
                                 );
                                 if (l.va2Amt > 0) {
                                   formulaBuf.write(
-                                    '+VA ${l.va2Amt > 0 ? _fmtNum(l.va2Amt) : ''}=${_fmtNum(gramGross + l.va2Amt)}',
+                                    ' +va${_fmtNum(l.va2Amt)} =${_fmtNum(gramGross + l.va2Amt)}',
                                   );
                                 }
                               } else {
@@ -2666,32 +2680,6 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                   );
                                 }
                               }
-                              final totalROff =
-                                  l.roundOffRupees +
-                                  (l.applyBillLevelOff ? l.billLevelOffAmt : 0.0);
-                              if (totalROff > 0.005) {
-                                formulaBuf.write(
-                                  '-R.off ${_fmtNum(totalROff)}=${_fmtNum(l.taxableValue)}',
-                                );
-                              } else if (totalROff < -0.005) {
-                                formulaBuf.write(
-                                  '+R.off ${_fmtNum(totalROff.abs())}=${_fmtNum(l.taxableValue)}',
-                                );
-                              }
-
-                              final isDiscountMode =
-                                  l.less1Percent > 0 || l.less2Percent > 0;
-                              final totalWithVa =
-                                  l.totalBeforeLess +
-                                  (l.va1Amt * l.effectiveQty) +
-                                  l.va2Amt;
-                              final rowGrossTotal = isDiscountMode
-                                  ? l.totalBeforeLess
-                                  : totalWithVa;
-                              final netDelta = l.taxableValue - rowGrossTotal;
-                              final deltaText = netDelta >= 0
-                                  ? '+${netDelta.toStringAsFixed(0)}'
-                                  : '-${netDelta.abs().toStringAsFixed(0)}';
                               final prevCat = idx > 0
                                   ? _lines[idx - 1].variant.categoryName
                                         .trim()
@@ -2809,6 +2797,109 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                         ),
                                       ],
                                     ),
+                                    if (isDiscountMode)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          top: 1,
+                                          bottom: 2,
+                                        ),
+                                        child: Builder(
+                                          builder: (_) {
+                                            const ulStyle = TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: AdminColors.charcoal,
+                                              decoration:
+                                                  TextDecoration.underline,
+                                              decorationThickness: 1.5,
+                                            );
+                                            const eqStyle = TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: AdminColors.charcoalSoft,
+                                            );
+                                            final spans = <InlineSpan>[];
+                                            if (l.less1Percent > 0) {
+                                              final l1Tot =
+                                                  l.less1Amt * l.effectiveQty;
+                                              final s1Tot =
+                                                  l.afterLess1 * l.effectiveQty;
+                                              spans.add(
+                                                TextSpan(
+                                                  text:
+                                                      '-${_fmtNum(l.less1Percent)}%(${_fmtNum(l1Tot)})',
+                                                  style: ulStyle,
+                                                ),
+                                              );
+                                              spans.add(
+                                                TextSpan(
+                                                  text: ' =${_fmtNum(s1Tot)} ',
+                                                  style: eqStyle,
+                                                ),
+                                              );
+                                            }
+                                            if (l.less2Percent > 0) {
+                                              final l2Tot =
+                                                  l.less2Amt * l.effectiveQty;
+                                              final s2Tot =
+                                                  l.afterLess2 * l.effectiveQty;
+                                              spans.add(
+                                                TextSpan(
+                                                  text:
+                                                      '-${_fmtNum(l.less2Percent)}%(${_fmtNum(l2Tot)})',
+                                                  style: ulStyle,
+                                                ),
+                                              );
+                                              spans.add(
+                                                TextSpan(
+                                                  text: ' =${_fmtNum(s2Tot)} ',
+                                                  style: eqStyle,
+                                                ),
+                                              );
+                                            }
+                                            if (l.va2Amt > 0) {
+                                              spans.add(
+                                                TextSpan(
+                                                  text:
+                                                      '+VA${_fmtNum(l.va2Amt)}',
+                                                  style: ulStyle,
+                                                ),
+                                              );
+                                              spans.add(
+                                                const TextSpan(
+                                                  text: ' ',
+                                                  style: eqStyle,
+                                                ),
+                                              );
+                                            }
+                                            final totalROff =
+                                                l.roundOffRupees +
+                                                (l.applyBillLevelOff
+                                                    ? l.billLevelOffAmt
+                                                    : 0.0);
+                                            if (totalROff > 0.005) {
+                                              spans.add(
+                                                TextSpan(
+                                                  text:
+                                                      '-R.off${_fmtNum(totalROff)}',
+                                                  style: ulStyle,
+                                                ),
+                                              );
+                                            } else if (totalROff < -0.005) {
+                                              spans.add(
+                                                TextSpan(
+                                                  text:
+                                                      '+R.off${_fmtNum(totalROff.abs())}',
+                                                  style: ulStyle,
+                                                ),
+                                              );
+                                            }
+                                            return Text.rich(
+                                              TextSpan(children: spans),
+                                            );
+                                          },
+                                        ),
+                                      ),
                                     if (l.note.trim().isNotEmpty)
                                       Padding(
                                         padding: const EdgeInsets.only(
