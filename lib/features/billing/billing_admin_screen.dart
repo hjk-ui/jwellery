@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
 
@@ -1678,6 +1679,67 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
   static const String _catOrderPrefsKey = 'inventory_category_order_v1';
   List<String> _categoryOrder = const [];
   String? _dragHoverCatId;
+  final ScrollController _catStripScrollCtrl = ScrollController();
+  final GlobalKey _catStripKey = GlobalKey();
+  Timer? _catAutoScrollTimer;
+  double _catAutoScrollSpeed = 0;
+
+  void _handleCatDragUpdate(DragUpdateDetails details) {
+    final ctx = _catStripKey.currentContext;
+    if (ctx == null || !_catStripScrollCtrl.hasClients) {
+      _stopCatAutoScroll();
+      return;
+    }
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      _stopCatAutoScroll();
+      return;
+    }
+    final localX = box.globalToLocal(details.globalPosition).dx;
+    final width = box.size.width;
+    const edgeZone = 60.0;
+    const maxSpeed = 12.0;
+
+    double speed = 0;
+    if (localX < edgeZone) {
+      final factor = ((edgeZone - localX) / edgeZone).clamp(0.15, 1.0);
+      speed = -maxSpeed * factor;
+    } else if (localX > width - edgeZone) {
+      final factor = ((localX - (width - edgeZone)) / edgeZone).clamp(0.15, 1.0);
+      speed = maxSpeed * factor;
+    }
+
+    if (speed == 0) {
+      _stopCatAutoScroll();
+      return;
+    }
+    _catAutoScrollSpeed = speed;
+    _catAutoScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) {
+        if (!mounted ||
+            !_catStripScrollCtrl.hasClients ||
+            _catAutoScrollSpeed == 0) {
+          _stopCatAutoScroll();
+          return;
+        }
+        final pos = _catStripScrollCtrl.position;
+        final next = (pos.pixels + _catAutoScrollSpeed).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if (next != pos.pixels) {
+          _catStripScrollCtrl.jumpTo(next);
+        }
+      },
+    );
+  }
+
+  void _stopCatAutoScroll() {
+    _catAutoScrollSpeed = 0;
+    _catAutoScrollTimer?.cancel();
+    _catAutoScrollTimer = null;
+  }
 
   Future<void> _loadCategoryOrder() async {
     try {
@@ -1700,6 +1762,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     if (oldIdx < 0 || newIdx < 0) return;
     ids.removeAt(oldIdx);
     ids.insert(newIdx, draggedId);
+    _stopCatAutoScroll();
     setState(() {
       _categoryOrder = ids;
       _dragHoverCatId = null;
@@ -1885,6 +1948,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     _grandTotalCtrl.dispose();
     _grandTotalFocus.dispose();
     _cartScrollCtrl.dispose();
+    _stopCatAutoScroll();
+    _catStripScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -4314,12 +4379,13 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                     children: [
                       // Recent pill + Category pills
                       SizedBox(
+                        key: _catStripKey,
                         height: 34,
-                        child: ListView.separated(
+                        child: SingleChildScrollView(
+                          controller: _catStripScrollCtrl,
                           scrollDirection: Axis.horizontal,
-                          itemCount: categories.length + 1,
-                          separatorBuilder: (_, _) => const SizedBox(width: 8),
-                          itemBuilder: (_, idx) {
+                          child: Row(
+                            children: List.generate(categories.length + 1, (idx) {
                             if (idx == 0) {
                               return InkWell(
                                 borderRadius: BorderRadius.circular(18),
@@ -4400,7 +4466,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                 ),
                               ),
                             );
-                            return DragTarget<String>(
+                            return Padding(
+                              padding: const EdgeInsets.only(left: 8),
+                              child: DragTarget<String>(
                               onWillAcceptWithDetails: (details) =>
                                   details.data != cat.id,
                               onMove: (_) {
@@ -4433,7 +4501,12 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                   opacity: 0.35,
                                   child: chip,
                                 ),
+                                onDragUpdate: _handleCatDragUpdate,
+                                onDragCompleted: _stopCatAutoScroll,
+                                onDraggableCanceled: (_, _) =>
+                                    _stopCatAutoScroll(),
                                 onDragEnd: (_) {
+                                  _stopCatAutoScroll();
                                   if (_dragHoverCatId != null) {
                                     setState(() => _dragHoverCatId = null);
                                   }
@@ -4448,8 +4521,10 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                   child: chip,
                                 ),
                               ),
+                            ),
                             );
-                          },
+                          }),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 8),
