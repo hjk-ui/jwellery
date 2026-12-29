@@ -898,6 +898,101 @@ class _TeamsAdminScreenState extends ConsumerState<TeamsAdminScreen> {
                             ],
                           ),
                         ),
+                        const Divider(height: 1),
+                        // Footer Totals Row: total teams | selected team leaders | selected team members
+                        Builder(
+                          builder: (_) {
+                            final savedLeaderIds =
+                                _teamLeadersMap[selectedTeam.id];
+                            final leaderIds =
+                                (savedLeaderIds != null &&
+                                    savedLeaderIds.isNotEmpty)
+                                ? savedLeaderIds
+                                : (selectedTeam.leaderId != null
+                                      ? [selectedTeam.leaderId!]
+                                      : const <String>[]);
+                            final leaderCount = leaderIds.length;
+                            final memberCount = selectedTeam.members.length;
+                            return Container(
+                              color: AdminColors.goldSoft,
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    flex: 4,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 9,
+                                      ),
+                                      child: Text(
+                                        'total = ${teams.length}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 3,
+                                    child: Container(
+                                      decoration: const BoxDecoration(
+                                        border: Border(
+                                          left: BorderSide(
+                                            color: AdminColors.border,
+                                          ),
+                                        ),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 9,
+                                      ),
+                                      child: Text(
+                                        'leaders = $leaderCount',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 3,
+                                    child: Container(
+                                      decoration: const BoxDecoration(
+                                        border: Border(
+                                          left: BorderSide(
+                                            color: AdminColors.border,
+                                          ),
+                                        ),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 9,
+                                      ),
+                                      child: Text(
+                                        'members = $memberCount',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: AdminColors.charcoal,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),

@@ -50,13 +50,14 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     'Bridal Set',
   ];
 
-  static const double _roleRowHeight = 32.0;
+  static const double _roleRowHeight = 40.0;
   static const Color _sheetYellow = Color(0xFFFFFF00);
 
   final _formKey = GlobalKey<FormState>();
   final _reqKey = GlobalKey();
   final _listSearchCtrl = TextEditingController();
   final _listScrollCtrl = ScrollController();
+  final _reqFocusNode = FocusNode();
   int _activeRow = 0;
   late final TextEditingController _nameCtrl;
   late final TextEditingController _phoneCtrl;
@@ -151,6 +152,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
   void dispose() {
     _listSearchCtrl.dispose();
     _listScrollCtrl.dispose();
+    _reqFocusNode.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _reqCtrl.dispose();
@@ -388,10 +390,16 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     final selectedReqs = _selectedReqs.map((s) => s.toLowerCase()).toSet();
 
     void selectActiveRow(int idx) {
+      final clamped = idx.clamp(0, 10);
       setState(() {
-        _activeRow = idx.clamp(0, 10);
+        _activeRow = clamped;
         _listSearchCtrl.clear();
       });
+      if (clamped == 0) {
+        _reqFocusNode.requestFocus();
+      } else {
+        _reqFocusNode.unfocus();
+      }
       if (_listScrollCtrl.hasClients) {
         _listScrollCtrl.jumpTo(0);
       }
@@ -403,6 +411,9 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
         _activeRow = next;
         _listSearchCtrl.clear();
       });
+      if (next != 0) {
+        _reqFocusNode.unfocus();
+      }
       if (_listScrollCtrl.hasClients) {
         _listScrollCtrl.jumpTo(0);
       }
@@ -540,14 +551,14 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
           onTap: onTap,
           child: Container(
             width: double.infinity,
-            padding: EdgeInsets.fromLTRB(indented ? 16 : 8, 5, 6, 5),
+            padding: EdgeInsets.fromLTRB(indented ? 18 : 9, 7, 6, 7),
             color: selected
                 ? AdminColors.charcoal.withValues(alpha: 0.12)
                 : Colors.transparent,
             child: Row(
               children: [
                 if (leadingIcon != null) ...[
-                  Icon(leadingIcon, size: 13, color: AdminColors.charcoal),
+                  Icon(leadingIcon, size: 16, color: AdminColors.charcoal),
                   const SizedBox(width: 4),
                 ],
                 Expanded(
@@ -556,7 +567,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 14,
                       fontWeight: bold || selected
                           ? FontWeight.w800
                           : FontWeight.w600,
@@ -567,7 +578,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 if (selected)
                   const Icon(
                     Icons.check_rounded,
-                    size: 13,
+                    size: 16,
                     color: AdminColors.charcoal,
                   ),
               ],
@@ -667,6 +678,9 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 tn.contains(' rm ') ||
                 tn.contains('relationship');
           }
+          if (roleKey == 'receptionist') {
+            return tn.contains('reception');
+          }
           if (roleKey == 'incharge') {
             return tn.contains('incharge') || tn.contains('leader');
           }
@@ -687,130 +701,585 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
           return out;
         }
 
-        final priorityTeams = teams.where(isRoleNamedTeam).toList();
-        final otherTeams = teams.where((t) => !isRoleNamedTeam(t)).toList();
-        final inAnyTeam = <String>{};
-        final shownInPriorityTeam = <String>{};
+        final selectedTeam = (_teamId != null && _teamId!.isNotEmpty)
+            ? teams.where((t) => t.id == _teamId).firstOrNull
+            : null;
+        const postTeamRoles = {
+          'incharge',
+          'consultant',
+          'salesman',
+          'helper',
+          'assembler',
+          'biller',
+          'cashier',
+        };
 
-        void addTeamBlock(TeamModel team, {required bool isPriority}) {
-          final teamNameLower = team.name.trim().toLowerCase();
-          final teamMatchesQuery =
-              listQLower.isNotEmpty && teamNameLower.contains(listQLower);
-          final allMembers = membersOfTeam(team);
-          for (final m in allMembers) {
-            inAnyTeam.add(m.id);
-          }
-          final members = allMembers
-              .where(
-                (m) =>
-                    listQLower.isEmpty ||
-                    teamMatchesQuery ||
-                    m.name.toLowerCase().contains(listQLower),
-              )
-              .toList();
-          if (members.isEmpty) return;
-          entries.add(
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 7, 6, 2),
-              child: Text(
-                team.name.toUpperCase(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w900,
-                  color: AdminColors.charcoal,
-                ),
-              ),
-            ),
-          );
-          for (final m in members) {
-            if (isPriority) shownInPriorityTeam.add(m.id);
+        if (roleKey == 'receptionist') {
+          final seenIds = <String>{};
+          for (final team in teams.where(isRoleNamedTeam)) {
+            final teamMatchesQuery =
+                listQLower.isNotEmpty &&
+                team.name.trim().toLowerCase().contains(listQLower);
+            final members = membersOfTeam(team)
+                .where(
+                  (m) =>
+                      (listQLower.isEmpty ||
+                          teamMatchesQuery ||
+                          m.name.toLowerCase().contains(listQLower)) &&
+                      seenIds.add(m.id),
+                )
+                .toList();
+            if (members.isEmpty) continue;
             entries.add(
-              listItemTile(
-                text: m.name.toLowerCase(),
-                indented: true,
-                selected: currentVal == m.id,
-                onTap: () => setRoleEmp(_activeRow, roleKey, m.id),
-              ),
-            );
-          }
-        }
-
-        // 1. Role-named team first (e.g. RM team at the very top when tapping RM).
-        for (final team in priorityTeams) {
-          addTeamBlock(team, isPriority: true);
-        }
-
-        // 2. Top picks: recent selections + users matching this role.
-        final topSeen = <String>{...shownInPriorityTeam};
-        final topEmployees = <dynamic>[];
-        for (final id in recentIds) {
-          final emp = employees.where((e) => e.id == id).firstOrNull;
-          if (emp != null &&
-              (listQLower.isEmpty ||
-                  emp.fullName.toLowerCase().contains(listQLower)) &&
-              topSeen.add(emp.id)) {
-            topEmployees.add(emp);
-          }
-        }
-        for (final emp in employees) {
-          if (roleIds.contains(emp.id) &&
-              (listQLower.isEmpty ||
-                  emp.fullName.toLowerCase().contains(listQLower)) &&
-              topSeen.add(emp.id)) {
-            topEmployees.add(emp);
-          }
-        }
-        for (final emp in topEmployees) {
-          entries.add(
-            listItemTile(
-              text: emp.fullName.toLowerCase(),
-              selected: currentVal == emp.id,
-              onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
-            ),
-          );
-        }
-
-        // 3. Remaining teams grouped by team name.
-        for (final team in otherTeams) {
-          addTeamBlock(team, isPriority: false);
-        }
-
-        // 4. Any remaining employees not in any team.
-        final ungrouped = employees
-            .where(
-              (e) =>
-                  !inAnyTeam.contains(e.id) &&
-                  (listQLower.isEmpty ||
-                      e.fullName.toLowerCase().contains(listQLower)),
-            )
-            .toList();
-        if (ungrouped.isNotEmpty) {
-          if (teams.isNotEmpty) {
-            entries.add(
-              const Padding(
-                padding: EdgeInsets.fromLTRB(8, 7, 6, 2),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 6, 2),
                 child: Text(
-                  'OTHER',
-                  style: TextStyle(
-                    fontSize: 11.5,
+                  team.name.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w900,
                     color: AdminColors.charcoal,
                   ),
                 ),
               ),
             );
+            for (final m in members) {
+              entries.add(
+                listItemTile(
+                  text: m.name.toLowerCase(),
+                  indented: true,
+                  selected: currentVal == m.id,
+                  onTap: () => setRoleEmp(_activeRow, roleKey, m.id),
+                ),
+              );
+            }
           }
-          for (final emp in ungrouped) {
+
+          final roleOnly = employees
+              .where(
+                (e) =>
+                    roleIds.contains(e.id) &&
+                    !seenIds.contains(e.id) &&
+                    (listQLower.isEmpty ||
+                        e.fullName.toLowerCase().contains(listQLower)),
+              )
+              .toList()
+            ..sort((a, b) {
+              final ia = recentIds.indexOf(a.id);
+              final ib = recentIds.indexOf(b.id);
+              if (ia >= 0 && ib >= 0) return ia.compareTo(ib);
+              if (ia >= 0) return -1;
+              if (ib >= 0) return 1;
+              return a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase());
+            });
+          if (roleOnly.isNotEmpty) {
             entries.add(
-              listItemTile(
-                text: emp.fullName.toLowerCase(),
-                indented: teams.isNotEmpty,
-                selected: currentVal == emp.id,
-                onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 6, 2),
+                child: Text(
+                  activeSpec.label.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w900,
+                    color: AdminColors.charcoal,
+                  ),
+                ),
               ),
             );
+            for (final emp in roleOnly) {
+              seenIds.add(emp.id);
+              entries.add(
+                listItemTile(
+                  text: emp.fullName.toLowerCase(),
+                  indented: true,
+                  selected: currentVal == emp.id,
+                  onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+                ),
+              );
+            }
+          }
+
+          final allOtherUsers = employees
+              .where(
+                (e) =>
+                    !seenIds.contains(e.id) &&
+                    (listQLower.isEmpty ||
+                        e.fullName.toLowerCase().contains(listQLower)),
+              )
+              .toList()
+            ..sort(
+              (a, b) =>
+                  a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()),
+            );
+          if (allOtherUsers.isNotEmpty) {
+            entries.add(
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8, 7, 6, 2),
+                child: Text(
+                  'ALL USERS',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w900,
+                    color: AdminColors.charcoal,
+                  ),
+                ),
+              ),
+            );
+            for (final emp in allOtherUsers) {
+              entries.add(
+                listItemTile(
+                  text: emp.fullName.toLowerCase(),
+                  indented: true,
+                  selected: currentVal == emp.id,
+                  onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+                ),
+              );
+            }
+          }
+        } else if (postTeamRoles.contains(roleKey)) {
+          if (selectedTeam != null) {
+            final seenTeamIds = <String>{};
+            final allTeamMembers = membersOfTeam(
+              selectedTeam,
+            ).where((m) => seenTeamIds.add(m.id)).toList();
+            final teamNameMatches =
+                listQLower.isNotEmpty &&
+                selectedTeam.name.trim().toLowerCase().contains(listQLower);
+
+            if (allTeamMembers.isEmpty && listQLower.isEmpty) {
+              entries.add(
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 6, 4),
+                  child: Text(
+                    'No members in ${selectedTeam.name}',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black54,
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            final filteredTeamMembers = allTeamMembers
+                .where(
+                  (m) =>
+                      listQLower.isEmpty ||
+                      teamNameMatches ||
+                      m.name.toLowerCase().contains(listQLower),
+                )
+                .toList();
+
+            if (filteredTeamMembers.isNotEmpty) {
+              final roleTeamMembers = filteredTeamMembers
+                  .where((m) => roleIds.contains(m.id))
+                  .toList()
+                ..sort((a, b) {
+                  final ia = recentIds.indexOf(a.id);
+                  final ib = recentIds.indexOf(b.id);
+                  if (ia >= 0 && ib >= 0) return ia.compareTo(ib);
+                  if (ia >= 0) return -1;
+                  if (ib >= 0) return 1;
+                  return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+                });
+              final otherTeamMembers = filteredTeamMembers
+                  .where((m) => !roleIds.contains(m.id))
+                  .toList();
+
+              entries.add(
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 7, 6, 2),
+                  child: Text(
+                    selectedTeam.name.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              );
+              for (final m in [...roleTeamMembers, ...otherTeamMembers]) {
+                entries.add(
+                  listItemTile(
+                    text: m.name.toLowerCase(),
+                    indented: true,
+                    selected: currentVal == m.id,
+                    onTap: () => setRoleEmp(_activeRow, roleKey, m.id),
+                  ),
+                );
+              }
+            }
+
+            final allOtherUsers = employees
+                .where(
+                  (e) =>
+                      !seenTeamIds.contains(e.id) &&
+                      (listQLower.isEmpty ||
+                          e.fullName.toLowerCase().contains(listQLower)),
+                )
+                .toList()
+              ..sort((a, b) {
+                final ra = roleIds.contains(a.id) ? 0 : 1;
+                final rb = roleIds.contains(b.id) ? 0 : 1;
+                if (ra != rb) return ra.compareTo(rb);
+                if (ra == 0) {
+                  final ia = recentIds.indexOf(a.id);
+                  final ib = recentIds.indexOf(b.id);
+                  if (ia >= 0 && ib >= 0) return ia.compareTo(ib);
+                  if (ia >= 0) return -1;
+                  if (ib >= 0) return 1;
+                }
+                return a.fullName.toLowerCase().compareTo(
+                  b.fullName.toLowerCase(),
+                );
+              });
+
+            if (allOtherUsers.isNotEmpty) {
+              entries.add(
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(8, 7, 6, 2),
+                  child: Text(
+                    'ALL USERS',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              );
+              for (final emp in allOtherUsers) {
+                entries.add(
+                  listItemTile(
+                    text: emp.fullName.toLowerCase(),
+                    indented: true,
+                    selected: currentVal == emp.id,
+                    onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+                  ),
+                );
+              }
+            }
+
+            if (filteredTeamMembers.isEmpty &&
+                allOtherUsers.isEmpty &&
+                listQLower.isNotEmpty) {
+              entries.add(
+                const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Text(
+                    'No match',
+                    style: TextStyle(fontSize: 13.5, color: Colors.black54),
+                  ),
+                ),
+              );
+            }
+          } else {
+            final roleTeamMemberIds = <String>{};
+            for (final t in teams.where(isRoleNamedTeam)) {
+              for (final m in membersOfTeam(t)) {
+                roleTeamMemberIds.add(m.id);
+              }
+            }
+            final primaryRoleIds = <String>{...roleIds, ...roleTeamMemberIds};
+
+            final roleMatched = employees
+                .where(
+                  (e) =>
+                      primaryRoleIds.contains(e.id) &&
+                      (listQLower.isEmpty ||
+                          e.fullName.toLowerCase().contains(listQLower)),
+                )
+                .toList()
+              ..sort((a, b) {
+                final ta = roleTeamMemberIds.contains(a.id) ? 0 : 1;
+                final tb = roleTeamMemberIds.contains(b.id) ? 0 : 1;
+                if (ta != tb) return ta.compareTo(tb);
+                final ia = recentIds.indexOf(a.id);
+                final ib = recentIds.indexOf(b.id);
+                if (ia >= 0 && ib >= 0) return ia.compareTo(ib);
+                if (ia >= 0) return -1;
+                if (ib >= 0) return 1;
+                return a.fullName.toLowerCase().compareTo(
+                  b.fullName.toLowerCase(),
+                );
+              });
+
+            final shownIds = roleMatched.map((e) => e.id).toSet();
+            final allOtherUsers = employees
+                .where(
+                  (e) =>
+                      !shownIds.contains(e.id) &&
+                      (listQLower.isEmpty ||
+                          e.fullName.toLowerCase().contains(listQLower)),
+                )
+                .toList()
+              ..sort(
+                (a, b) => a.fullName.toLowerCase().compareTo(
+                  b.fullName.toLowerCase(),
+                ),
+              );
+
+            if (roleMatched.isNotEmpty) {
+              entries.add(
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 7, 6, 2),
+                  child: Text(
+                    activeSpec.label.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              );
+              for (final emp in roleMatched) {
+                entries.add(
+                  listItemTile(
+                    text: emp.fullName.toLowerCase(),
+                    indented: true,
+                    selected: currentVal == emp.id,
+                    onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+                  ),
+                );
+              }
+            }
+
+            if (allOtherUsers.isNotEmpty) {
+              entries.add(
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(8, 7, 6, 2),
+                  child: Text(
+                    'ALL USERS',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              );
+              for (final emp in allOtherUsers) {
+                entries.add(
+                  listItemTile(
+                    text: emp.fullName.toLowerCase(),
+                    indented: true,
+                    selected: currentVal == emp.id,
+                    onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+                  ),
+                );
+              }
+            }
+
+            if (roleMatched.isEmpty && allOtherUsers.isEmpty) {
+              entries.add(
+                const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Text(
+                    'No match',
+                    style: TextStyle(fontSize: 13.5, color: Colors.black54),
+                  ),
+                ),
+              );
+            }
+          }
+        } else {
+          final priorityTeams = teams.where(isRoleNamedTeam).toList();
+          final otherTeams = teams.where((t) => !isRoleNamedTeam(t)).toList();
+          final inAnyTeam = <String>{};
+          final shownInPriorityTeam = <String>{};
+
+          void addTeamBlock(TeamModel team, {required bool isPriority}) {
+            final teamNameLower = team.name.trim().toLowerCase();
+            final teamMatchesQuery =
+                listQLower.isNotEmpty && teamNameLower.contains(listQLower);
+            final allMembers = membersOfTeam(team);
+            for (final m in allMembers) {
+              inAnyTeam.add(m.id);
+            }
+            final members = allMembers
+                .where(
+                  (m) =>
+                      listQLower.isEmpty ||
+                      teamMatchesQuery ||
+                      m.name.toLowerCase().contains(listQLower),
+                )
+                .toList();
+            if (members.isEmpty) return;
+            entries.add(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 6, 2),
+                child: Text(
+                  team.name.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w900,
+                    color: AdminColors.charcoal,
+                  ),
+                ),
+              ),
+            );
+            for (final m in members) {
+              if (isPriority) shownInPriorityTeam.add(m.id);
+              entries.add(
+                listItemTile(
+                  text: m.name.toLowerCase(),
+                  indented: true,
+                  selected: currentVal == m.id,
+                  onTap: () => setRoleEmp(_activeRow, roleKey, m.id),
+                ),
+              );
+            }
+          }
+
+          // 1. Role-named team first (e.g. RM team for Rm, Receptionist team for Receptionist).
+          for (final team in priorityTeams) {
+            addTeamBlock(team, isPriority: true);
+          }
+
+          // 2. All users whose role matches this row (strict priority before other staff/teams).
+          final topSeen = <String>{...shownInPriorityTeam};
+          final roleMatchedEmps = employees
+              .where(
+                (e) =>
+                    roleIds.contains(e.id) &&
+                    (listQLower.isEmpty ||
+                        e.fullName.toLowerCase().contains(listQLower)) &&
+                    topSeen.add(e.id),
+              )
+              .toList()
+            ..sort((a, b) {
+              final ia = recentIds.indexOf(a.id);
+              final ib = recentIds.indexOf(b.id);
+              if (ia >= 0 && ib >= 0) return ia.compareTo(ib);
+              if (ia >= 0) return -1;
+              if (ib >= 0) return 1;
+              return a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase());
+            });
+          if (roleMatchedEmps.isNotEmpty) {
+            entries.add(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 6, 2),
+                child: Text(
+                  activeSpec.label.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w900,
+                    color: AdminColors.charcoal,
+                  ),
+                ),
+              ),
+            );
+            for (final emp in roleMatchedEmps) {
+              entries.add(
+                listItemTile(
+                  text: emp.fullName.toLowerCase(),
+                  indented: true,
+                  selected: currentVal == emp.id,
+                  onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+                ),
+              );
+            }
+          }
+
+          // 3. Remaining recent picks not already in role team / role users.
+          final otherRecents = <dynamic>[];
+          for (final id in recentIds) {
+            final emp = employees.where((e) => e.id == id).firstOrNull;
+            if (emp != null &&
+                (listQLower.isEmpty ||
+                    emp.fullName.toLowerCase().contains(listQLower)) &&
+                topSeen.add(emp.id)) {
+              otherRecents.add(emp);
+            }
+          }
+          if (otherRecents.isNotEmpty) {
+            entries.add(
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8, 7, 6, 2),
+                child: Text(
+                  'RECENT',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.black54,
+                  ),
+                ),
+              ),
+            );
+            for (final emp in otherRecents) {
+              entries.add(
+                listItemTile(
+                  text: emp.fullName.toLowerCase(),
+                  indented: true,
+                  selected: currentVal == emp.id,
+                  onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+                ),
+              );
+            }
+          }
+
+          // 4. Remaining teams grouped by team name.
+          for (final team in otherTeams) {
+            addTeamBlock(team, isPriority: false);
+          }
+
+          // 5. Any remaining employees not in any team.
+          final ungrouped = employees
+              .where(
+                (e) =>
+                    !inAnyTeam.contains(e.id) &&
+                    !topSeen.contains(e.id) &&
+                    (listQLower.isEmpty ||
+                        e.fullName.toLowerCase().contains(listQLower)),
+              )
+              .toList();
+          if (ungrouped.isNotEmpty) {
+            if (teams.isNotEmpty) {
+              entries.add(
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(8, 7, 6, 2),
+                  child: Text(
+                    'OTHER',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+              );
+            }
+            for (final emp in ungrouped) {
+              entries.add(
+                listItemTile(
+                  text: emp.fullName.toLowerCase(),
+                  indented: teams.isNotEmpty,
+                  selected: currentVal == emp.id,
+                  onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+                ),
+              );
+            }
           }
         }
       }
@@ -821,7 +1290,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
             padding: EdgeInsets.all(10),
             child: Text(
               'No match',
-              style: TextStyle(fontSize: 11.5, color: Colors.black54),
+              style: TextStyle(fontSize: 13.5, color: Colors.black54),
             ),
           ),
         );
@@ -831,72 +1300,73 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
         color: _sheetYellow,
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
-              child: SizedBox(
-                height: 28,
-                child: TextField(
-                  controller: _listSearchCtrl,
-                  onChanged: (_) => setState(() {}),
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: AdminColors.charcoal,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'Search ${activeSpec.label}...',
-                    hintStyle: const TextStyle(
-                      fontSize: 11,
-                      color: AdminColors.muted,
+            if (activeSpec.key != 'requirement')
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
+                child: SizedBox(
+                  height: 36,
+                  child: TextField(
+                    controller: _listSearchCtrl,
+                    onChanged: (_) => setState(() {}),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: AdminColors.charcoal,
                     ),
-                    filled: true,
-                    fillColor: Colors.white,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
-                    ),
-                    prefixIcon: const Icon(Icons.search_rounded, size: 14),
-                    prefixIconConstraints: const BoxConstraints(
-                      minWidth: 24,
-                      minHeight: 24,
-                    ),
-                    suffixIcon: listQ.isNotEmpty
-                        ? InkWell(
-                            onTap: () =>
-                                setState(() => _listSearchCtrl.clear()),
-                            child: const Icon(Icons.close_rounded, size: 14),
-                          )
-                        : null,
-                    suffixIconConstraints: const BoxConstraints(
-                      minWidth: 24,
-                      minHeight: 24,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(4),
-                      borderSide: const BorderSide(
-                        color: Colors.black54,
-                        width: 0.8,
+                    decoration: InputDecoration(
+                      hintText: 'Search ${activeSpec.label}...',
+                      hintStyle: const TextStyle(
+                        fontSize: 13,
+                        color: AdminColors.muted,
                       ),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(4),
-                      borderSide: const BorderSide(
-                        color: Colors.black54,
-                        width: 0.8,
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
                       ),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(4),
-                      borderSide: const BorderSide(
-                        color: Colors.black,
-                        width: 1.1,
+                      prefixIcon: const Icon(Icons.search_rounded, size: 17),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      suffixIcon: listQ.isNotEmpty
+                          ? InkWell(
+                              onTap: () =>
+                                  setState(() => _listSearchCtrl.clear()),
+                              child: const Icon(Icons.close_rounded, size: 17),
+                            )
+                          : null,
+                      suffixIconConstraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(4),
+                        borderSide: const BorderSide(
+                          color: Colors.black54,
+                          width: 0.8,
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(4),
+                        borderSide: const BorderSide(
+                          color: Colors.black54,
+                          width: 0.8,
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(4),
+                        borderSide: const BorderSide(
+                          color: Colors.black,
+                          width: 1.1,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
             Expanded(
               child: Scrollbar(
                 controller: _listScrollCtrl,
@@ -928,7 +1398,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
           children: [
             // Header row: # | ROLE | USER | LIST
             Container(
-              height: 28,
+              height: 34,
               decoration: const BoxDecoration(
                 color: Color(0xFFEDEDED),
                 border: Border(
@@ -937,7 +1407,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
               ),
               child: const Row(
                 children: [
-                  SizedBox(width: 24),
+                  SizedBox(width: 28),
                   Expanded(
                     flex: 3,
                     child: DecoratedBox(
@@ -948,7 +1418,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         child: Text(
                           'ROLE',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: FontWeight.w800,
                             color: Colors.black,
                           ),
@@ -966,7 +1436,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         child: Text(
                           'USER',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: FontWeight.w800,
                             color: Colors.black,
                           ),
@@ -986,7 +1456,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                         child: Text(
                           'LIST',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: FontWeight.w800,
                             color: Colors.black,
                           ),
@@ -1022,12 +1492,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                 child: Row(
                                   children: [
                                     SizedBox(
-                                      width: 24,
+                                      width: 28,
                                       child: Center(
                                         child: Text(
                                           '${i + 1}',
                                           style: const TextStyle(
-                                            fontSize: 11,
+                                            fontSize: 13,
                                             fontWeight: FontWeight.w600,
                                             color: Colors.black87,
                                           ),
@@ -1039,7 +1509,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                       child: Container(
                                         alignment: Alignment.centerRight,
                                         padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
+                                          horizontal: 5,
                                         ),
                                         decoration: const BoxDecoration(
                                           border: Border(left: borderSide),
@@ -1049,7 +1519,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            fontSize: 11.5,
+                                            fontSize: 13.5,
                                             fontWeight: FontWeight.w700,
                                             color: Colors.black,
                                           ),
@@ -1061,7 +1531,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                       child: Container(
                                         alignment: Alignment.centerLeft,
                                         padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
+                                          horizontal: 5,
                                         ),
                                         color: _activeRow == i
                                             ? _sheetYellow
@@ -1071,34 +1541,168 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                             const Text(
                                               '= ',
                                               style: TextStyle(
-                                                fontSize: 11.5,
+                                                fontSize: 13.5,
                                                 fontWeight: FontWeight.w700,
                                                 color: Colors.black87,
                                               ),
                                             ),
                                             Expanded(
-                                              child: Text(
-                                                sheetRows[i].value.isNotEmpty
-                                                    ? sheetRows[i].value
-                                                    : (i == 0 ? 'SELECT *' : ''),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight:
+                                              child: i == 0
+                                                  ? Row(
+                                                      children: [
+                                                        Expanded(
+                                                          child: TextField(
+                                                            controller: _reqCtrl,
+                                                            focusNode:
+                                                                _reqFocusNode,
+                                                            textInputAction:
+                                                                TextInputAction
+                                                                    .done,
+                                                            onTap: () {
+                                                              if (_activeRow !=
+                                                                  0) {
+                                                                setState(() {
+                                                                  _activeRow = 0;
+                                                                  _listSearchCtrl
+                                                                      .clear();
+                                                                });
+                                                                if (_listScrollCtrl
+                                                                    .hasClients) {
+                                                                  _listScrollCtrl
+                                                                      .jumpTo(0);
+                                                                }
+                                                              }
+                                                            },
+                                                            onChanged: (_) {
+                                                              setState(() {
+                                                                _activeRow = 0;
+                                                                _listSearchCtrl
+                                                                    .clear();
+                                                              });
+                                                              if (_listScrollCtrl
+                                                                  .hasClients) {
+                                                                _listScrollCtrl
+                                                                    .jumpTo(0);
+                                                              }
+                                                            },
+                                                            onSubmitted: (val) {
+                                                              final clean = val
+                                                                  .trim();
+                                                              if (clean
+                                                                  .isNotEmpty) {
+                                                                _toggleRequirement(
+                                                                  clean,
+                                                                  clearSearch:
+                                                                      true,
+                                                                );
+                                                                advanceFromRow(
+                                                                  0,
+                                                                );
+                                                              }
+                                                            },
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize: 13.5,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w800,
+                                                                  color: Colors
+                                                                      .black,
+                                                                ),
+                                                            decoration: InputDecoration(
+                                                              hintText:
+                                                                  _selectedReqs
+                                                                      .isNotEmpty
+                                                                  ? _selectedReqs
+                                                                        .join(
+                                                                          ', ',
+                                                                        )
+                                                                        .toUpperCase()
+                                                                  : 'SELECT *',
+                                                              hintStyle: TextStyle(
+                                                                fontSize: 13.5,
+                                                                fontWeight:
+                                                                    _selectedReqs
+                                                                        .isNotEmpty
+                                                                    ? FontWeight
+                                                                          .w800
+                                                                    : FontWeight
+                                                                          .w500,
+                                                                color:
+                                                                    _selectedReqs
+                                                                        .isNotEmpty
+                                                                    ? Colors
+                                                                          .black
+                                                                    : AdminColors
+                                                                          .muted,
+                                                              ),
+                                                              isCollapsed: true,
+                                                              filled: false,
+                                                              border:
+                                                                  InputBorder
+                                                                      .none,
+                                                              enabledBorder:
+                                                                  InputBorder
+                                                                      .none,
+                                                              focusedBorder:
+                                                                  InputBorder
+                                                                      .none,
+                                                              contentPadding:
+                                                                  const EdgeInsets.symmetric(
+                                                                    vertical: 4,
+                                                                  ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        if (_reqCtrl
+                                                            .text
+                                                            .isNotEmpty)
+                                                          InkWell(
+                                                            onTap: () => setState(
+                                                              () => _reqCtrl
+                                                                  .clear(),
+                                                            ),
+                                                            child: const Padding(
+                                                              padding:
+                                                                  EdgeInsets.only(
+                                                                    left: 2,
+                                                                  ),
+                                                              child: Icon(
+                                                                Icons
+                                                                    .close_rounded,
+                                                                size: 16,
+                                                                color: Colors
+                                                                    .black54,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    )
+                                                  : Text(
                                                       sheetRows[i]
                                                           .value
                                                           .isNotEmpty
-                                                      ? FontWeight.w800
-                                                      : FontWeight.w500,
-                                                  color:
-                                                      sheetRows[i]
-                                                          .value
-                                                          .isNotEmpty
-                                                      ? Colors.black
-                                                      : AdminColors.muted,
-                                                ),
-                                              ),
+                                                          ? sheetRows[i].value
+                                                          : '',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 13.5,
+                                                        fontWeight:
+                                                            sheetRows[i]
+                                                                .value
+                                                                .isNotEmpty
+                                                            ? FontWeight.w800
+                                                            : FontWeight.w500,
+                                                        color:
+                                                            sheetRows[i]
+                                                                .value
+                                                                .isNotEmpty
+                                                            ? Colors.black
+                                                            : AdminColors.muted,
+                                                      ),
+                                                    ),
                                             ),
                                           ],
                                         ),
@@ -1247,50 +1851,6 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    TextField(
-                      controller: _reqCtrl,
-                      textInputAction: TextInputAction.done,
-                      onTap: () {
-                        if (_activeRow != 0) {
-                          selectActiveRow(0);
-                        }
-                      },
-                      onChanged: (_) {
-                        setState(() {
-                          _activeRow = 0;
-                          _listSearchCtrl.clear();
-                        });
-                        if (_listScrollCtrl.hasClients) {
-                          _listScrollCtrl.jumpTo(0);
-                        }
-                      },
-                      onSubmitted: (val) {
-                        final clean = val.trim();
-                        if (clean.isNotEmpty) {
-                          _toggleRequirement(clean, clearSearch: true);
-                          advanceFromRow(0);
-                        }
-                      },
-                      decoration: InputDecoration(
-                        labelText: 'Search Customer Requirement *',
-                        hintText: 'Type e.g. Payal, Ring, Earrings...',
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 9,
-                        ),
-                        suffixIcon: _reqCtrl.text.isNotEmpty
-                            ? IconButton(
-                                tooltip: 'Clear',
-                                icon: const Icon(Icons.close_rounded, size: 18),
-                                onPressed: () =>
-                                    setState(() => _reqCtrl.clear()),
-                              )
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
                     buildRoleMatrixTable(),
                     if (_selectedReqs.isNotEmpty) ...[
                       const SizedBox(height: 6),

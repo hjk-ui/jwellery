@@ -167,9 +167,11 @@ Set<String> matchingEmployeeIdsForRole({
     key,
     if (key == 'incharge') ...['leader', 'team leader', 'team_leader'],
     if (key == 'rm') 'relationship',
+    if (key == 'receptionist') 'reception',
   };
   final roleIds = <String>{};
   final roleNames = <String>{};
+  final matrixKey = key == 'biller' ? 'billing' : key;
   for (final r in roles) {
     final rName = r.name.trim().toLowerCase();
     final rCode = r.code.trim().toLowerCase();
@@ -182,7 +184,7 @@ Set<String> matchingEmployeeIdsForRole({
         if (decoded is Map<String, dynamic>) {
           final matrix = decoded['matrix'];
           if (matrix is Map<String, dynamic>) {
-            final row = matrix[key];
+            final row = matrix[matrixKey];
             if (row is Map<String, dynamic>) {
               matches = row.values.any((v) => v == true);
             }
@@ -1583,6 +1585,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                 tn.endsWith(' rm') ||
                 tn.contains(' rm ') ||
                 tn.contains('relationship'),
+          'receptionist' => tn.contains('reception'),
           'incharge' => tn.contains('incharge') || tn.contains('leader'),
           _ => tn.contains(roleKey),
         };
