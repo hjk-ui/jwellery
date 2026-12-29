@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
@@ -9,6 +13,10 @@ import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import '../billing/billing_admin_screen.dart';
+import '../roles/role_model.dart';
+import '../roles/roles_screen.dart';
+import '../teams/teams_screen.dart';
+import '../users/employee_model.dart';
 import '../users/employees_repository.dart';
 import 'lead_audit_screen.dart';
 import 'lead_bill_index_summary.dart';
@@ -68,6 +76,20 @@ class LeadModel {
     this.status = 'new',
     this.history = const [],
   });
+
+  bool get isUnassigned {
+    bool empty(String? s) => s == null || s.trim().isEmpty;
+    return empty(teamId) &&
+        empty(teamLeaderId) &&
+        empty(rmId) &&
+        empty(receptionistId) &&
+        empty(consultantId) &&
+        empty(salesmanId) &&
+        empty(helperId) &&
+        empty(assemblerId) &&
+        empty(billerId) &&
+        empty(cashierId);
+  }
 
   Map<String, dynamic>? get _latestLostDecision {
     for (final h in history) {
@@ -133,10 +155,144 @@ class LeadModel {
   }
 }
 
+/// Returns employee IDs whose assigned role (code, name, or role matrix) matches [roleKey].
+Set<String> matchingEmployeeIdsForRole({
+  required String roleKey,
+  required List<EmployeeModel> employees,
+  required List<RoleModel> roles,
+}) {
+  final key = roleKey.trim().toLowerCase();
+  if (key.isEmpty || key == 'team') return const {};
+  final aliases = <String>{
+    key,
+    if (key == 'incharge') ...['leader', 'team leader', 'team_leader'],
+    if (key == 'rm') 'relationship',
+  };
+  final roleIds = <String>{};
+  final roleNames = <String>{};
+  for (final r in roles) {
+    final rName = r.name.trim().toLowerCase();
+    final rCode = r.code.trim().toLowerCase();
+    var matches = aliases.any(
+      (a) => rCode == a || rCode.contains(a) || rName.contains(a),
+    );
+    if (!matches && r.description.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(r.description);
+        if (decoded is Map<String, dynamic>) {
+          final matrix = decoded['matrix'];
+          if (matrix is Map<String, dynamic>) {
+            final row = matrix[key];
+            if (row is Map<String, dynamic>) {
+              matches = row.values.any((v) => v == true);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (matches) {
+      roleIds.add(r.id);
+      if (rName.isNotEmpty) roleNames.add(rName);
+    }
+  }
+  final out = <String>{};
+  for (final e in employees) {
+    final ec = (e.roleCode ?? '').trim().toLowerCase();
+    final en = (e.roleName ?? '').trim().toLowerCase();
+    final matched =
+        aliases.any((a) => ec == a || ec.contains(a) || en.contains(a)) ||
+        (e.roleId != null && roleIds.contains(e.roleId)) ||
+        (en.isNotEmpty && roleNames.contains(en));
+    if (matched) out.add(e.id);
+  }
+  return out;
+}
+
+class LeadStaffMetaStore {
+  LeadStaffMetaStore._();
+  static const String _prefsKey = 'lead_staff_meta_v1';
+  static final Map<String, Map<String, String>> _map = {};
+  static bool _loaded = false;
+
+  static Future<void> ensureLoaded({bool force = false}) async {
+    if (_loaded && !force) return;
+    _loaded = true;
+    try {
+      final raw = await AppSyncStore.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _map.clear();
+        for (final e in decoded.entries) {
+          if (e.value is Map) {
+            final m = e.value as Map;
+            final entry = <String, String>{};
+            final b = (m['biller_id'] as String? ?? '').trim();
+            final ca = (m['cashier_id'] as String? ?? '').trim();
+            if (b.isNotEmpty) entry['biller_id'] = b;
+            if (ca.isNotEmpty) entry['cashier_id'] = ca;
+            if (entry.isNotEmpty) _map[e.key] = entry;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  static ({String? billerId, String? cashierId})? get(String leadId) {
+    if (leadId.isEmpty) return null;
+    final m = _map[leadId];
+    if (m == null) return null;
+    final b = m['biller_id']?.trim();
+    final ca = m['cashier_id']?.trim();
+    return (
+      billerId: (b != null && b.isNotEmpty) ? b : null,
+      cashierId: (ca != null && ca.isNotEmpty) ? ca : null,
+    );
+  }
+
+  static Future<void> saveForLead(
+    String leadId, {
+    String? billerId,
+    String? cashierId,
+  }) async {
+    if (leadId.isEmpty) return;
+    await ensureLoaded();
+    final b = billerId?.trim() ?? '';
+    final ca = cashierId?.trim() ?? '';
+    if (b.isEmpty && ca.isEmpty) {
+      _map.remove(leadId);
+    } else {
+      _map[leadId] = {
+        if (b.isNotEmpty) 'biller_id': b,
+        if (ca.isNotEmpty) 'cashier_id': ca,
+      };
+    }
+    if (_map.length > 1000) {
+      final keysToRemove = _map.keys.take(_map.length - 1000).toList();
+      for (final k in keysToRemove) {
+        _map.remove(k);
+      }
+    }
+    try {
+      await AppSyncStore.setString(_prefsKey, jsonEncode(_map));
+    } catch (_) {}
+  }
+
+  static Future<void> remove(String leadId) async {
+    if (leadId.isEmpty) return;
+    await ensureLoaded();
+    if (_map.remove(leadId) != null) {
+      try {
+        await AppSyncStore.setString(_prefsKey, jsonEncode(_map));
+      } catch (_) {}
+    }
+  }
+}
+
 class LeadsRepository {
   const LeadsRepository();
 
   Future<List<LeadModel>> fetchAll() async {
+    await LeadStaffMetaStore.ensureLoaded(force: true);
     final c = SupabaseService.client;
     final rows = await c
         .from('leads')
@@ -153,10 +309,26 @@ class LeadsRepository {
 
     return (rows as List).map((raw) {
       final map = Map<String, dynamic>.from(raw as Map<String, dynamic>);
+      final leadId = (map['id'] as String? ?? '').trim();
       final assignList = map['lead_assignments'];
-      final assign = assignList is List && assignList.isNotEmpty
+      final rawAssign = assignList is List && assignList.isNotEmpty
           ? assignList.first as Map<String, dynamic>
           : (assignList is Map<String, dynamic> ? assignList : null);
+      final meta = LeadStaffMetaStore.get(leadId);
+      final assign = (rawAssign != null || meta != null)
+          ? <String, dynamic>{...?rawAssign}
+          : null;
+      if (assign != null && meta != null) {
+        if ((assign['biller_id'] as String? ?? '').trim().isEmpty &&
+            meta.billerId != null) {
+          assign['biller_id'] = meta.billerId;
+        }
+        if ((assign['cashier_id'] as String? ?? '').trim().isEmpty &&
+            meta.cashierId != null) {
+          assign['cashier_id'] = meta.cashierId;
+        }
+        map['lead_assignments'] = assign;
+      }
       if (assign != null) {
         final rmId = assign['rm_id'] as String?;
         final recId = assign['receptionist_id'] as String?;
@@ -306,15 +478,26 @@ class LeadsRepository {
       leadId = id;
     }
 
+    String? cleanUuid(String? v) {
+      final t = v?.trim() ?? '';
+      return t.isEmpty ? null : t;
+    }
+
     await c.from('lead_assignments').upsert({
       'lead_id': leadId,
-      'rm_id': rmId,
-      'receptionist_id': receptionistId,
-      'consultant_id': consultantId,
-      'salesman_id': salesmanId,
-      'helper_id': helperId,
-      'assembler_id': assemblerId,
+      'rm_id': cleanUuid(rmId),
+      'receptionist_id': cleanUuid(receptionistId),
+      'consultant_id': cleanUuid(consultantId),
+      'salesman_id': cleanUuid(salesmanId),
+      'helper_id': cleanUuid(helperId),
+      'assembler_id': cleanUuid(assemblerId),
     }, onConflict: 'lead_id');
+
+    await LeadStaffMetaStore.saveForLead(
+      leadId,
+      billerId: cleanUuid(billerId),
+      cashierId: cleanUuid(cashierId),
+    );
   }
 
   Future<void> deleteLead(String id) async {
@@ -329,6 +512,7 @@ class LeadsRepository {
     }
     await c.from('lead_assignments').delete().eq('lead_id', id);
     await c.from('leads').delete().eq('id', id);
+    await LeadStaffMetaStore.remove(id);
   }
 
   Future<void> requestLostApproval({
@@ -475,24 +659,152 @@ class LeadsAdminScreen extends ConsumerStatefulWidget {
 }
 
 class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
+  static const String _teamOrderPrefsKey = 'teams_order_v1';
   final _searchCtrl = TextEditingController();
+  final ScrollController _teamStripScrollCtrl = ScrollController();
+  final GlobalKey _teamStripKey = GlobalKey();
   late String? _statusFilter;
+  String? _selectedTeamId;
+  List<String> _teamOrder = const [];
+  String? _dragHoverTeamId;
+  Timer? _teamAutoScrollTimer;
+  double _teamAutoScrollSpeed = 0;
 
   @override
   void initState() {
     super.initState();
     _statusFilter = widget.initialStatusFilter;
+    _loadTeamOrder();
   }
 
   @override
   void dispose() {
+    _stopTeamAutoScroll();
+    _teamStripScrollCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadTeamOrder() async {
+    try {
+      final saved = await AppSyncStore.getStringList(_teamOrderPrefsKey);
+      if (saved != null && mounted) {
+        setState(() => _teamOrder = saved);
+      }
+    } catch (_) {}
+  }
+
+  List<TeamModel> _sortTeams(List<TeamModel> teams) {
+    if (_teamOrder.isEmpty) return teams;
+    final rank = <String, int>{
+      for (var i = 0; i < _teamOrder.length; i++) _teamOrder[i]: i,
+    };
+    final copy = List<TeamModel>.from(teams);
+    copy.sort((a, b) {
+      final ra = rank[a.id] ?? 9999;
+      final rb = rank[b.id] ?? 9999;
+      if (ra != rb) return ra.compareTo(rb);
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return copy;
+  }
+
+  Future<void> _reorderTeam(
+    List<TeamModel> currentList,
+    String draggedId,
+    String targetId,
+  ) async {
+    if (draggedId == targetId) return;
+    final ids = currentList.map((t) => t.id).toList();
+    final oldIdx = ids.indexOf(draggedId);
+    final newIdx = ids.indexOf(targetId);
+    if (oldIdx < 0 || newIdx < 0) return;
+    ids.removeAt(oldIdx);
+    ids.insert(newIdx, draggedId);
+    _stopTeamAutoScroll();
+    setState(() {
+      _teamOrder = ids;
+      _dragHoverTeamId = null;
+    });
+    try {
+      await AppSyncStore.setStringList(_teamOrderPrefsKey, ids);
+    } catch (_) {}
+  }
+
+  void _handleTeamDragUpdate(DragUpdateDetails details) {
+    final ctx = _teamStripKey.currentContext;
+    if (ctx == null || !_teamStripScrollCtrl.hasClients) {
+      _stopTeamAutoScroll();
+      return;
+    }
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      _stopTeamAutoScroll();
+      return;
+    }
+    final localX = box.globalToLocal(details.globalPosition).dx;
+    final width = box.size.width;
+    const edgeZone = 60.0;
+    const maxSpeed = 12.0;
+
+    double speed = 0;
+    if (localX < edgeZone) {
+      final factor = ((edgeZone - localX) / edgeZone).clamp(0.15, 1.0);
+      speed = -maxSpeed * factor;
+    } else if (localX > width - edgeZone) {
+      final factor = ((localX - (width - edgeZone)) / edgeZone).clamp(0.15, 1.0);
+      speed = maxSpeed * factor;
+    }
+
+    if (speed == 0) {
+      _stopTeamAutoScroll();
+      return;
+    }
+    _teamAutoScrollSpeed = speed;
+    _teamAutoScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) {
+        if (!mounted ||
+            !_teamStripScrollCtrl.hasClients ||
+            _teamAutoScrollSpeed == 0) {
+          _stopTeamAutoScroll();
+          return;
+        }
+        final pos = _teamStripScrollCtrl.position;
+        final next = (pos.pixels + _teamAutoScrollSpeed).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if (next != pos.pixels) {
+          _teamStripScrollCtrl.jumpTo(next);
+        }
+      },
+    );
+  }
+
+  void _stopTeamAutoScroll() {
+    _teamAutoScrollSpeed = 0;
+    _teamAutoScrollTimer?.cancel();
+    _teamAutoScrollTimer = null;
+  }
+
+  bool _matchesStatus(LeadModel l) {
+    if (_statusFilter == null) return true;
+    if (_statusFilter == 'on_hold') {
+      return l.status == 'on_hold' || l.status == 'hold';
+    }
+    if (_statusFilter == 'unassigned') {
+      return l.isUnassigned;
+    }
+    return l.status == _statusFilter;
   }
 
   @override
   Widget build(BuildContext context) {
     final leadsAsync = ref.watch(leadsListProvider);
+    final teams = _sortTeams(
+      ref.watch(teamsListProvider).value ?? const <TeamModel>[],
+    );
     final bills = ref.watch(billsListProvider).value ?? const [];
     final billsByLead = <String, List<Map<String, dynamic>>>{};
     for (final bill in bills) {
@@ -502,11 +814,14 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
       }
     }
     final employees = ref.watch(employeesListProvider).value ?? const [];
+    final roles = ref.watch(rolesListProvider).value ?? const <RoleModel>[];
     final employeeNames = {
       for (final employee in employees) employee.id: employee.fullName,
     };
     final admin = ref.watch(adminAuthProvider).admin;
     final canAddLead = admin == null || admin.permissions.canAdd('leads');
+    final canEditLead =
+        admin == null || admin.isAdmin || admin.permissions.canEdit('leads');
     final canDeleteLead = admin == null || admin.permissions.canDelete('leads');
     final q = _searchCtrl.text.trim().toLowerCase();
 
@@ -557,7 +872,7 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                   child: Builder(
                     builder: (_) {
                       final now = DateTime.now().toLocal();
-                      final scoped = (leadsAsync.value ?? const <LeadModel>[])
+                      final dateScoped = (leadsAsync.value ?? const <LeadModel>[])
                           .where((l) {
                             if (!widget.onlyToday) return true;
                             final d = l.leadDate.toLocal();
@@ -566,6 +881,11 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                 d.day == now.day;
                           })
                           .toList();
+                      final scoped = _selectedTeamId == null
+                          ? dateScoped
+                          : dateScoped
+                                .where((l) => l.teamId == _selectedTeamId)
+                                .toList();
                       final allCount = scoped.length;
                       final wonCount = scoped
                           .where((l) => l.status == 'won')
@@ -575,6 +895,9 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                           .length;
                       final openCount = scoped
                           .where((l) => l.status == 'open')
+                          .length;
+                      final unassignedCount = scoped
+                          .where((l) => l.isUnassigned)
                           .length;
                       Widget compactChip(
                         String label,
@@ -625,29 +948,200 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                             _statusFilter == null,
                             () => setState(() => _statusFilter = null),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                           compactChip(
                             'Won ($wonCount)',
                             _statusFilter == 'won',
                             () => setState(() => _statusFilter = 'won'),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                           compactChip(
                             'Lost ($lostCount)',
                             _statusFilter == 'lost',
                             () => setState(() => _statusFilter = 'lost'),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                           compactChip(
                             'Open ($openCount)',
                             _statusFilter == 'open',
                             () => setState(() => _statusFilter = 'open'),
+                          ),
+                          const SizedBox(width: 4),
+                          compactChip(
+                            'Unassigned ($unassignedCount)',
+                            _statusFilter == 'unassigned',
+                            () => setState(() => _statusFilter = 'unassigned'),
                           ),
                         ],
                       );
                     },
                   ),
                 ),
+                if (teams.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    key: _teamStripKey,
+                    height: 32,
+                    child: Builder(
+                      builder: (_) {
+                        final now = DateTime.now().toLocal();
+                        final statusScoped =
+                            (leadsAsync.value ?? const <LeadModel>[])
+                                .where((l) {
+                                  if (widget.onlyToday) {
+                                    final d = l.leadDate.toLocal();
+                                    if (d.year != now.year ||
+                                        d.month != now.month ||
+                                        d.day != now.day) {
+                                      return false;
+                                    }
+                                  }
+                                  return _matchesStatus(l);
+                                })
+                                .toList();
+                        final countByTeam = <String, int>{};
+                        for (final l in statusScoped) {
+                          final tid = l.teamId;
+                          if (tid != null && tid.isNotEmpty) {
+                            countByTeam[tid] = (countByTeam[tid] ?? 0) + 1;
+                          }
+                        }
+
+                        Widget buildTeamChip({
+                          required String label,
+                          required bool selected,
+                          bool isDropTarget = false,
+                        }) {
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? AdminColors.charcoal
+                                  : AdminColors.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: isDropTarget
+                                    ? AdminColors.goldDark
+                                    : (selected
+                                          ? AdminColors.charcoal
+                                          : AdminColors.border),
+                                width: isDropTarget ? 2.2 : 1,
+                              ),
+                            ),
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: selected
+                                    ? Colors.white
+                                    : AdminColors.charcoal,
+                              ),
+                            ),
+                          );
+                        }
+
+                        return SingleChildScrollView(
+                          controller: _teamStripScrollCtrl,
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              InkWell(
+                                borderRadius: BorderRadius.circular(16),
+                                onTap: () =>
+                                    setState(() => _selectedTeamId = null),
+                                child: buildTeamChip(
+                                  label: 'All Teams (${statusScoped.length})',
+                                  selected: _selectedTeamId == null,
+                                ),
+                              ),
+                              for (final team in teams)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: DragTarget<String>(
+                                    onWillAcceptWithDetails: (details) =>
+                                        details.data != team.id,
+                                    onMove: (_) {
+                                      if (_dragHoverTeamId != team.id) {
+                                        setState(
+                                          () => _dragHoverTeamId = team.id,
+                                        );
+                                      }
+                                    },
+                                    onLeave: (_) {
+                                      if (_dragHoverTeamId == team.id) {
+                                        setState(() => _dragHoverTeamId = null);
+                                      }
+                                    },
+                                    onAcceptWithDetails: (details) {
+                                      _reorderTeam(
+                                        teams,
+                                        details.data,
+                                        team.id,
+                                      );
+                                    },
+                                    builder: (_, _, _) {
+                                      final chip = buildTeamChip(
+                                        label:
+                                            '${team.name} (${countByTeam[team.id] ?? 0})',
+                                        selected: _selectedTeamId == team.id,
+                                        isDropTarget:
+                                            _dragHoverTeamId == team.id,
+                                      );
+                                      return LongPressDraggable<String>(
+                                        data: team.id,
+                                        feedback: Material(
+                                          color: Colors.transparent,
+                                          child: SizedBox(
+                                            height: 32,
+                                            child: Opacity(
+                                              opacity: 0.9,
+                                              child: chip,
+                                            ),
+                                          ),
+                                        ),
+                                        childWhenDragging: Opacity(
+                                          opacity: 0.35,
+                                          child: chip,
+                                        ),
+                                        onDragUpdate: _handleTeamDragUpdate,
+                                        onDragCompleted: _stopTeamAutoScroll,
+                                        onDraggableCanceled: (_, _) =>
+                                            _stopTeamAutoScroll(),
+                                        onDragEnd: (_) {
+                                          _stopTeamAutoScroll();
+                                          if (_dragHoverTeamId != null) {
+                                            setState(
+                                              () => _dragHoverTeamId = null,
+                                            );
+                                          }
+                                        },
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            16,
+                                          ),
+                                          onTap: () => setState(
+                                            () => _selectedTeamId =
+                                                _selectedTeamId == team.id
+                                                ? null
+                                                : team.id,
+                                          ),
+                                          child: chip,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -669,14 +1163,9 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                       return false;
                     }
                   }
-                  if (_statusFilter != null) {
-                    if (_statusFilter == 'on_hold') {
-                      if (l.status != 'on_hold' && l.status != 'hold') {
-                        return false;
-                      }
-                    } else if (l.status != _statusFilter) {
-                      return false;
-                    }
+                  if (!_matchesStatus(l)) return false;
+                  if (_selectedTeamId != null && l.teamId != _selectedTeamId) {
+                    return false;
                   }
                   if (q.isEmpty) return true;
                   final localDt = l.leadDate.toLocal();
@@ -897,14 +1386,44 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                           _RoleInfoChip(
                                             label: 'RM',
                                             value: l.rmName ?? '-',
+                                            onTap: () => _pickRoleForLead(
+                                              lead: l,
+                                              roleKey: 'rm',
+                                              label: 'RM',
+                                              currentId: l.rmId,
+                                              employees: employees,
+                                              roles: roles,
+                                              teams: teams,
+                                              canEditLead: canEditLead,
+                                            ),
                                           ),
                                           _RoleInfoChip(
                                             label: 'Receptionist',
                                             value: l.receptionistName ?? '-',
+                                            onTap: () => _pickRoleForLead(
+                                              lead: l,
+                                              roleKey: 'receptionist',
+                                              label: 'Receptionist',
+                                              currentId: l.receptionistId,
+                                              employees: employees,
+                                              roles: roles,
+                                              teams: teams,
+                                              canEditLead: canEditLead,
+                                            ),
                                           ),
                                           _RoleInfoChip(
                                             label: 'Team',
                                             value: l.teamName ?? '-',
+                                            onTap: () => _pickRoleForLead(
+                                              lead: l,
+                                              roleKey: 'team',
+                                              label: 'Team',
+                                              currentId: l.teamId,
+                                              employees: employees,
+                                              roles: roles,
+                                              teams: teams,
+                                              canEditLead: canEditLead,
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -914,14 +1433,44 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
                                           _RoleInfoChip(
                                             label: 'Incharge',
                                             value: l.teamLeaderName ?? '-',
+                                            onTap: () => _pickRoleForLead(
+                                              lead: l,
+                                              roleKey: 'incharge',
+                                              label: 'Incharge',
+                                              currentId: l.teamLeaderId,
+                                              employees: employees,
+                                              roles: roles,
+                                              teams: teams,
+                                              canEditLead: canEditLead,
+                                            ),
                                           ),
                                           _RoleInfoChip(
                                             label: 'Consultant',
                                             value: l.consultantName ?? '-',
+                                            onTap: () => _pickRoleForLead(
+                                              lead: l,
+                                              roleKey: 'consultant',
+                                              label: 'Consultant',
+                                              currentId: l.consultantId,
+                                              employees: employees,
+                                              roles: roles,
+                                              teams: teams,
+                                              canEditLead: canEditLead,
+                                            ),
                                           ),
                                           _RoleInfoChip(
                                             label: 'Salesman',
                                             value: l.salesmanName ?? '-',
+                                            onTap: () => _pickRoleForLead(
+                                              lead: l,
+                                              roleKey: 'salesman',
+                                              label: 'Salesman',
+                                              currentId: l.salesmanId,
+                                              employees: employees,
+                                              roles: roles,
+                                              teams: teams,
+                                              canEditLead: canEditLead,
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -997,6 +1546,313 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
     );
   }
 
+  Future<void> _pickRoleForLead({
+    required LeadModel lead,
+    required String roleKey,
+    required String label,
+    required String? currentId,
+    required List<EmployeeModel> employees,
+    required List<RoleModel> roles,
+    required List<TeamModel> teams,
+    required bool canEditLead,
+  }) async {
+    if (!canEditLead) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('View only: you do not have Leads Edit permission.'),
+        ),
+      );
+      return;
+    }
+    final isTeam = roleKey == 'team';
+    final matchedIds = isTeam
+        ? const <String>{}
+        : matchingEmployeeIdsForRole(
+            roleKey: roleKey,
+            employees: employees,
+            roles: roles,
+          );
+    final roleTeamMemberIds = <String>{};
+    if (!isTeam) {
+      for (final t in teams) {
+        final tn = t.name.trim().toLowerCase();
+        final matchesRoleTeam = switch (roleKey) {
+          'rm' =>
+            tn == 'rm' ||
+                tn.startsWith('rm ') ||
+                tn.endsWith(' rm') ||
+                tn.contains(' rm ') ||
+                tn.contains('relationship'),
+          'incharge' => tn.contains('incharge') || tn.contains('leader'),
+          _ => tn.contains(roleKey),
+        };
+        if (matchesRoleTeam) {
+          for (final m in t.members) {
+            roleTeamMemberIds.add(m.id);
+          }
+          if (t.leaderId != null && t.leaderId!.isNotEmpty) {
+            roleTeamMemberIds.add(t.leaderId!);
+          }
+        }
+      }
+    }
+    final selected = await showModalBottomSheet<({String? id})>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AdminColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) {
+        final searchCtrl = TextEditingController();
+        return StatefulBuilder(
+          builder: (ctx, setSheet) {
+            final q = searchCtrl.text.trim().toLowerCase();
+            final options = isTeam
+                ? teams
+                      .where(
+                        (t) => q.isEmpty || t.name.toLowerCase().contains(q),
+                      )
+                      .map((t) => (id: t.id, name: t.name, isRole: false))
+                      .toList()
+                : employees
+                      .where(
+                        (e) =>
+                            q.isEmpty ||
+                            e.fullName.toLowerCase().contains(q) ||
+                            (e.roleName ?? '').toLowerCase().contains(q),
+                      )
+                      .map(
+                        (e) => (
+                          id: e.id,
+                          name: e.fullName,
+                          isRole:
+                              matchedIds.contains(e.id) ||
+                              roleTeamMemberIds.contains(e.id),
+                        ),
+                      )
+                      .toList();
+            final roleUsers = isTeam
+                ? const <({String id, String name, bool isRole})>[]
+                : options.where((o) => o.isRole).toList();
+            roleUsers.sort((a, b) {
+              final at = roleTeamMemberIds.contains(a.id) ? 0 : 1;
+              final bt = roleTeamMemberIds.contains(b.id) ? 0 : 1;
+              if (at != bt) return at.compareTo(bt);
+              return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+            });
+            final others = isTeam
+                ? options
+                : options.where((o) => !o.isRole).toList();
+
+            Widget chip({
+              required String? id,
+              required String name,
+              bool isNone = false,
+            }) {
+              final sel = isNone
+                  ? (currentId == null || currentId.isEmpty)
+                  : currentId == id;
+              return InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => Navigator.of(sheetCtx).pop((id: id)),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: sel
+                        ? AdminColors.goldSoft
+                        : (isNone
+                              ? AdminColors.surfaceAlt
+                              : AdminColors.surface),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: sel ? AdminColors.goldDark : AdminColors.border,
+                      width: sel ? 1.4 : 1,
+                    ),
+                  ),
+                  child: Text(
+                    name,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: sel ? FontWeight.w800 : FontWeight.w600,
+                      color: sel
+                          ? AdminColors.goldDark
+                          : (isNone ? AdminColors.muted : AdminColors.charcoal),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  12,
+                  14,
+                  MediaQuery.viewInsetsOf(ctx).bottom + 14,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Select $label • ${lead.leadNumber}',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: AdminColors.charcoal,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () => Navigator.of(sheetCtx).pop(),
+                          ),
+                        ],
+                      ),
+                      TextField(
+                        controller: searchCtrl,
+                        onChanged: (_) => setSheet(() {}),
+                        decoration: InputDecoration(
+                          hintText: 'Search $label...',
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            size: 18,
+                          ),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  chip(id: null, name: 'None', isNone: true),
+                                ],
+                              ),
+                              if (roleUsers.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Text(
+                                  '${label.toUpperCase()} USERS',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.5,
+                                    color: AdminColors.goldDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: roleUsers
+                                      .map((o) => chip(id: o.id, name: o.name))
+                                      .toList(),
+                                ),
+                              ],
+                              if (others.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Text(
+                                  isTeam
+                                      ? 'TEAMS'
+                                      : (roleUsers.isNotEmpty
+                                            ? 'OTHER STAFF'
+                                            : 'ALL STAFF'),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.5,
+                                    color: AdminColors.muted,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: others
+                                      .map((o) => chip(id: o.id, name: o.name))
+                                      .toList(),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (selected == null || !mounted) return;
+    final newId = selected.id;
+    try {
+      final c = SupabaseService.client;
+      String? clean(String? v) {
+        final t = v?.trim() ?? '';
+        return t.isEmpty ? null : t;
+      }
+
+      if (roleKey == 'team') {
+        final pickedTeam = teams.where((t) => t.id == newId).firstOrNull;
+        await c
+            .from('leads')
+            .update({
+              'team_id': clean(newId),
+              'team_leader_id': clean(pickedTeam?.leaderId),
+            })
+            .eq('id', lead.id);
+      } else if (roleKey == 'incharge') {
+        await c
+            .from('leads')
+            .update({'team_leader_id': clean(newId)})
+            .eq('id', lead.id);
+      } else {
+        await c.from('lead_assignments').upsert({
+          'lead_id': lead.id,
+          'rm_id': clean(roleKey == 'rm' ? newId : lead.rmId),
+          'receptionist_id': clean(
+            roleKey == 'receptionist' ? newId : lead.receptionistId,
+          ),
+          'consultant_id': clean(
+            roleKey == 'consultant' ? newId : lead.consultantId,
+          ),
+          'salesman_id': clean(roleKey == 'salesman' ? newId : lead.salesmanId),
+          'helper_id': clean(roleKey == 'helper' ? newId : lead.helperId),
+          'assembler_id': clean(
+            roleKey == 'assembler' ? newId : lead.assemblerId,
+          ),
+        }, onConflict: 'lead_id');
+      }
+      ref.invalidate(leadsListProvider);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(SupabaseService.readableError(e))),
+        );
+      }
+    }
+  }
+
   Future<void> _confirmDeleteLead(
     BuildContext context,
     LeadModel lead,
@@ -1040,41 +1896,65 @@ class _LeadsAdminScreenState extends ConsumerState<LeadsAdminScreen> {
 class _RoleInfoChip extends StatelessWidget {
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
-  const _RoleInfoChip({required this.label, required this.value});
+  const _RoleInfoChip({
+    required this.label,
+    required this.value,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Padding(
-        padding: const EdgeInsets.only(right: 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: AdminColors.muted,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+    final content = Padding(
+      padding: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: AdminColors.muted,
             ),
-            const SizedBox(height: 1),
-            Text(
-              value,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: AdminColors.charcoal,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 1),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AdminColors.charcoal,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
+              if (onTap != null)
+                const Icon(
+                  Icons.arrow_drop_down_rounded,
+                  size: 14,
+                  color: AdminColors.muted,
+                ),
+            ],
+          ),
+        ],
       ),
+    );
+    return Expanded(
+      child: onTap == null
+          ? content
+          : InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: onTap,
+              child: content,
+            ),
     );
   }
 }

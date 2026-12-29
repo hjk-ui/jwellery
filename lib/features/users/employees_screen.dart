@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/app_sync_store.dart';
+import '../../core/services/edit_history_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/widgets/admin_widgets.dart';
@@ -157,46 +158,38 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
     }
   }
 
-  Future<void> _reject(String empId, String empName) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reject & Delete Account?'),
-        content: Text(
-          'This will remove "$empName" from Employees. Are you sure?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Keep'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Reject'),
-          ),
-        ],
-      ),
+  void _reject(String empId, String empName) {
+    confirmDeleteWithSnackBar(
+      context,
+      label: empName,
+      onConfirm: () async {
+        setState(() => _busyIds.add(empId));
+        try {
+          await ref.read(employeesRepositoryProvider).deleteEmployee(empId);
+          await EditHistoryStore.log(
+            category: 'staff',
+            action: 'Deleted',
+            title: 'Employee: $empName',
+            changes: 'Rejected and removed employee account',
+            changedBy: ref.read(adminAuthProvider).admin?.fullName ?? '',
+          );
+          ref.invalidate(employeesListProvider);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('$empName rejected and removed.')),
+            );
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(SupabaseService.readableError(e))),
+            );
+          }
+        } finally {
+          if (mounted) setState(() => _busyIds.remove(empId));
+        }
+      },
     );
-    if (confirmed != true) return;
-    setState(() => _busyIds.add(empId));
-    try {
-      await ref.read(employeesRepositoryProvider).deleteEmployee(empId);
-      ref.invalidate(employeesListProvider);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$empName rejected and removed.')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(SupabaseService.readableError(e))),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busyIds.remove(empId));
-    }
   }
 
   @override
@@ -684,21 +677,16 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
                                                                 .charcoal,
                                                           ),
                                                           onPressed: () =>
-                                                              confirmEditWithSnackBar(
+                                                              Navigator.of(
                                                                 context,
-                                                                label:
-                                                                    e.fullName,
-                                                                onConfirm: () =>
-                                                                    Navigator.of(
-                                                                      context,
-                                                                    ).push(
-                                                                      MaterialPageRoute(
-                                                                        builder: (_) =>
-                                                                            EmployeeFormScreen(
-                                                                              existing: e,
-                                                                            ),
+                                                              ).push(
+                                                                MaterialPageRoute(
+                                                                  builder: (_) =>
+                                                                      EmployeeFormScreen(
+                                                                        existing:
+                                                                            e,
                                                                       ),
-                                                                    ),
+                                                                ),
                                                               ),
                                                         )
                                                       : const SizedBox.shrink(),

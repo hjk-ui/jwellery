@@ -840,8 +840,10 @@ class _InventoryCatalogueScreenState
         )
         .toList();
     if (!mounted) return;
+    await DynamicRateVariantStore.ensureLoaded();
     await VariantCalcMetaStore.ensureLoaded();
     final meta = isNew ? null : VariantCalcMetaStore.get(v.id);
+    final storedRateSource = isNew ? null : DynamicRateVariantStore.get(v.id);
     if (!mounted) return;
 
     final u = v.unit.toLowerCase();
@@ -854,12 +856,18 @@ class _InventoryCatalogueScreenState
       weightGrams: v.weightGrams,
       discountPercent: v.discountPercent,
       valueAdditionPercent: v.valueAdditionPercent,
+      rateSource: storedRateSource,
       less1Percent: meta?.less1 ?? v.discountPercent,
       less2Percent: meta?.less2 ?? 0,
       va1Percent: meta?.va1 ?? v.valueAdditionPercent,
       va2Percent: meta?.va2 ?? 0,
+      va2PerPiece: meta?.va2PerPiece ?? true,
+      va2FlatAmount: meta?.va2FlatAmount ?? 0,
       roundOffPercent: meta?.roundPct ?? 0,
       roundOffRupees: meta?.roundRs ?? 0,
+      incentiveByPercent: meta?.incentiveByPercent ?? false,
+      incentivePercent: meta?.incentivePercent ?? 0,
+      note: meta?.description ?? '',
       unit: v.unit.toLowerCase(),
       applyBillLevelOff: false,
     );
@@ -886,52 +894,37 @@ class _InventoryCatalogueScreenState
           onDelete: (isNew || usedInBill)
               ? null
               : () async {
-                  final ok = await showDialog<bool>(
-                    context: routeCtx,
-                    builder: (dCtx) => AlertDialog(
-                      title: const Text('Delete Variant'),
-                      content: Text(
-                        'Delete "${v.variantName}"? This cannot be undone.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dCtx).pop(false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AdminColors.danger,
-                          ),
-                          onPressed: () => Navigator.of(dCtx).pop(true),
-                          child: const Text('Delete'),
-                        ),
-                      ],
-                    ),
+                  confirmDeleteWithSnackBar(
+                    routeCtx,
+                    label: v.variantName,
+                    onConfirm: () async {
+                      try {
+                        await ref
+                            .read(itemsRepositoryProvider)
+                            .deleteVariant(v.id);
+                        await TrashStore.addItem(
+                          entityType: 'variant',
+                          label: v.variantName,
+                          subtitle: v.itemName,
+                        );
+                        ref.invalidate(variantsListProvider);
+                        if (routeCtx.mounted) Navigator.of(routeCtx).pop();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('${v.variantName} deleted')),
+                          );
+                        }
+                      } catch (e) {
+                        if (routeCtx.mounted) {
+                          ScaffoldMessenger.of(routeCtx).showSnackBar(
+                            SnackBar(
+                              content: Text(SupabaseService.readableError(e)),
+                            ),
+                          );
+                        }
+                      }
+                    },
                   );
-                  if (ok != true) return;
-                  try {
-                    await ref.read(itemsRepositoryProvider).deleteVariant(v.id);
-                    await TrashStore.addItem(
-                      entityType: 'variant',
-                      label: v.variantName,
-                      subtitle: v.itemName,
-                    );
-                    ref.invalidate(variantsListProvider);
-                    if (routeCtx.mounted) Navigator.of(routeCtx).pop();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('${v.variantName} deleted')),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(SupabaseService.readableError(e)),
-                        ),
-                      );
-                    }
-                  }
                 },
         ),
       ),
@@ -1095,56 +1088,39 @@ class _InventoryCatalogueScreenState
                 ),
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
                 label: const Text('Delete'),
-                onPressed: () async {
-                  final ok = await showDialog<bool>(
-                    context: ctx,
-                    builder: (dCtx) => AlertDialog(
-                      title: const Text('Delete Category'),
-                      content: Text(
-                        'Delete "${existing.name}" and its unbilled items? This cannot be undone.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dCtx).pop(false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AdminColors.danger,
-                          ),
-                          onPressed: () => Navigator.of(dCtx).pop(true),
-                          child: const Text('Delete'),
-                        ),
-                      ],
-                    ),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  confirmDeleteWithSnackBar(
+                    context,
+                    label: existing.name,
+                    onConfirm: () async {
+                      try {
+                        await ref
+                            .read(categoriesRepositoryProvider)
+                            .deleteCategory(existing.id);
+                        await TrashStore.addItem(
+                          entityType: 'category',
+                          label: existing.name,
+                        );
+                        ref.invalidate(categoriesListProvider);
+                        ref.invalidate(itemsListProvider);
+                        ref.invalidate(variantsListProvider);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('${existing.name} deleted')),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(SupabaseService.readableError(e)),
+                            ),
+                          );
+                        }
+                      }
+                    },
                   );
-                  if (ok != true) return;
-                  try {
-                    await ref
-                        .read(categoriesRepositoryProvider)
-                        .deleteCategory(existing.id);
-                    await TrashStore.addItem(
-                      entityType: 'category',
-                      label: existing.name,
-                    );
-                    ref.invalidate(categoriesListProvider);
-                    ref.invalidate(itemsListProvider);
-                    ref.invalidate(variantsListProvider);
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('${existing.name} deleted')),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(SupabaseService.readableError(e)),
-                        ),
-                      );
-                    }
-                  }
                 },
               ),
             TextButton(
@@ -1306,55 +1282,38 @@ class _InventoryCatalogueScreenState
                 ),
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
                 label: const Text('Delete'),
-                onPressed: () async {
-                  final ok = await showDialog<bool>(
-                    context: ctx,
-                    builder: (dCtx) => AlertDialog(
-                      title: const Text('Delete Item'),
-                      content: Text(
-                        'Delete "${existing.name}" and its unbilled variants? This cannot be undone.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dCtx).pop(false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AdminColors.danger,
-                          ),
-                          onPressed: () => Navigator.of(dCtx).pop(true),
-                          child: const Text('Delete'),
-                        ),
-                      ],
-                    ),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  confirmDeleteWithSnackBar(
+                    context,
+                    label: existing.name,
+                    onConfirm: () async {
+                      try {
+                        await ref
+                            .read(itemsRepositoryProvider)
+                            .deleteItem(existing.id);
+                        await TrashStore.addItem(
+                          entityType: 'item',
+                          label: existing.name,
+                        );
+                        ref.invalidate(itemsListProvider);
+                        ref.invalidate(variantsListProvider);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('${existing.name} deleted')),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(SupabaseService.readableError(e)),
+                            ),
+                          );
+                        }
+                      }
+                    },
                   );
-                  if (ok != true) return;
-                  try {
-                    await ref
-                        .read(itemsRepositoryProvider)
-                        .deleteItem(existing.id);
-                    await TrashStore.addItem(
-                      entityType: 'item',
-                      label: existing.name,
-                    );
-                    ref.invalidate(itemsListProvider);
-                    ref.invalidate(variantsListProvider);
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('${existing.name} deleted')),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(SupabaseService.readableError(e)),
-                        ),
-                      );
-                    }
-                  }
                 },
               ),
             TextButton(

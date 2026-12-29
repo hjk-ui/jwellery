@@ -11,6 +11,7 @@ import '../features/auth/auth_provider.dart';
 import '../features/billing/billing_admin_screen.dart';
 import '../features/categories/categories_screen.dart';
 import '../features/dashboard/admin_dashboard_screen.dart';
+import '../features/history/edit_history_screen.dart';
 import '../features/incentives/incentives_screen.dart';
 import '../features/inventory/inventory_catalogue_screen.dart';
 import '../features/inventory/inventory_field_editor_screen.dart';
@@ -825,6 +826,28 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           ),
         ),
         const Divider(height: 1),
+        ListTile(
+          dense: true,
+          minTileHeight: 38,
+          visualDensity: const VisualDensity(vertical: -3),
+          leading: const Icon(
+            Icons.history_rounded,
+            color: AdminColors.charcoal,
+          ),
+          title: const Text(
+            'Edit History',
+            style: TextStyle(
+              color: AdminColors.charcoal,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          onTap: () {
+            if (closeDrawerOnTap) Navigator.of(context).pop();
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const EditHistoryScreen()),
+            );
+          },
+        ),
         ListTile(
           dense: true,
           minTileHeight: 38,

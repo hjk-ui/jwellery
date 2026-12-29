@@ -9,6 +9,7 @@ import 'package:printing/printing.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../shared/admin_shell.dart';
+import '../users/employees_repository.dart';
 import 'billing_admin_screen.dart';
 
 class BillCompleteIncentiveScreen extends ConsumerStatefulWidget {
@@ -45,6 +46,15 @@ class _BillCompleteIncentiveScreenState
     _bill = widget.bill;
     _shares = widget.incentiveShares;
     _saving = widget.saveFuture != null;
+    BillItemNoteStore.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
+    BillLinesSnapshotStore.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
+    BillStaffMetaStore.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
     if (widget.saveFuture != null) {
       widget.saveFuture!
           .then((saved) {
@@ -57,7 +67,8 @@ class _BillCompleteIncentiveScreenState
               _saving = false;
             });
           })
-          .catchError((Object e) {
+          .catchError((Object e, StackTrace st) {
+            debugPrint('FAILED TO SAVE BILL: $e\n$st');
             if (!mounted) return;
             setState(() {
               _saving = false;
@@ -71,8 +82,10 @@ class _BillCompleteIncentiveScreenState
   }
 
   String get _billNo => _bill['bill_number'] as String? ?? 'BILL';
-  String get _customerName =>
-      (_bill['customer_name'] as String? ?? 'Walk-in').trim();
+  String get _customerName {
+    final raw = (_bill['customer_name'] as String? ?? '').trim();
+    return raw.isEmpty ? 'Walk-in' : raw;
+  }
   double get _finalAmt => (_bill['final_amount'] as num?)?.toDouble() ?? 0;
 
   double get _totalPieces {
@@ -104,15 +117,181 @@ class _BillCompleteIncentiveScreenState
       .replaceAll('•', '*')
       .replaceAll(RegExp(r'[^\x00-\x7F]'), ' ');
 
+  String get _resolvedBillerName {
+    final billId = (_bill['id'] as String? ?? '').trim();
+    final meta = BillStaffMetaStore.get(billId);
+    final fromBill = (_bill['biller_name'] as String? ?? '').trim();
+    if (fromBill.isNotEmpty) return fromBill;
+    return meta?.billerName ?? '';
+  }
+
+  List<Map<String, dynamic>> _enrichedItems() {
+    final rawItems = List<Map<String, dynamic>>.from(
+      (_bill['bill_items'] as List? ?? const []).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
+    );
+    final employees = ref.read(employeesListProvider).value ?? const [];
+    final empNames = {for (final e in employees) e.id: e.fullName};
+    final billId = (_bill['id'] as String? ?? '').trim();
+    final isHistorical = _bill['_is_historical_version'] == true;
+    final snapLines = isHistorical
+        ? const <DraftBillLine>[]
+        : BillLinesSnapshotStore.linesForBill(billId);
+    final out = <Map<String, dynamic>>[];
+    for (var i = 0; i < rawItems.length; i++) {
+      final it = rawItems[i];
+      final line = i < snapLines.length ? snapLines[i] : null;
+      final smId = ((line?.salesmanId?.isNotEmpty == true
+                  ? line!.salesmanId
+                  : it['salesman_id'] as String?) ??
+              '')
+          .trim();
+      final hpId = ((line?.helperId?.isNotEmpty == true
+                  ? line!.helperId
+                  : it['helper_id'] as String?) ??
+              '')
+          .trim();
+      final asmId = ((line?.assemblerId?.isNotEmpty == true
+                  ? line!.assemblerId
+                  : it['assembler_id'] as String?) ??
+              '')
+          .trim();
+      final rawSm = (it['salesman_name'] as String? ?? '').trim();
+      final rawHp = (it['helper_name'] as String? ?? '').trim();
+      final rawAsm = (it['assembler_name'] as String? ?? '').trim();
+      final staffPatch = <String, dynamic>{
+        if (smId.isNotEmpty) 'salesman_id': smId,
+        if (hpId.isNotEmpty) 'helper_id': hpId,
+        if (asmId.isNotEmpty) 'assembler_id': asmId,
+        if (smId.isNotEmpty)
+          'salesman_name': empNames[smId] ?? rawSm
+        else if (rawSm.isNotEmpty)
+          'salesman_name': rawSm,
+        if (hpId.isNotEmpty)
+          'helper_name': empNames[hpId] ?? rawHp
+        else if (rawHp.isNotEmpty)
+          'helper_name': rawHp,
+        if (asmId.isNotEmpty)
+          'assembler_name': empNames[asmId] ?? rawAsm
+        else if (rawAsm.isNotEmpty)
+          'assembler_name': rawAsm,
+      };
+      if (line != null) {
+        final isDisc = line.less1Percent > 0 || line.less2Percent > 0;
+        final rowGross = isDisc
+            ? line.totalBeforeLess
+            : (line.totalBeforeLess +
+                  (line.va1Amt * line.effectiveQty) +
+                  line.va2Amt);
+        final netDelta = line.taxableValue - rowGross;
+        out.add({
+          ...it,
+          ...staffPatch,
+          'piece_count': line.effectivePieces,
+          'unit': line.unit.toUpperCase(),
+          'quantity': line.effectiveQty,
+          'weight_grams': line.weightGrams,
+          'unit_price': line.effectiveRate,
+          'gross_amount': line.totalBeforeLess,
+          'discount_percent': line.less1Percent + line.less2Percent,
+          'discount_amount': line.lessTotal,
+          'value_addition_percent': line.va1Percent + line.va2Percent,
+          'value_addition_amount':
+              (line.va1Amt * line.effectiveQty) + line.va2Amt,
+          'taxable_amount': line.taxableValue,
+          'gst_amount': line.gstAmount,
+          'final_amount': line.lineFinalAmount,
+          'less1_percent': line.less1Percent,
+          'less1_amount': line.less1Amt * line.effectiveQty,
+          'after_less1_total': line.afterLess1 * line.effectiveQty,
+          'less2_percent': line.less2Percent,
+          'less2_amount': line.less2Amt * line.effectiveQty,
+          'va1_percent': line.va1Percent,
+          'va1_amount': line.va1Amt * line.effectiveQty,
+          'after_va1': line.afterVa1,
+          'va2_percent': line.va2Percent,
+          'va2_amount': line.va2Amt,
+          'round_off_total':
+              line.roundOffRupees +
+              (line.applyBillLevelOff ? line.billLevelOffAmt : 0.0),
+          'is_discount_mode': isDisc,
+          'row_gross_total': rowGross,
+          'net_delta': netDelta,
+          if (line.note.trim().isNotEmpty) 'note': line.note.trim(),
+        });
+      } else {
+        out.add({...it, ...staffPatch});
+      }
+    }
+    return out;
+  }
+
+  String _cartFormulaLine(Map<String, dynamic> it, String Function(double) fmt) {
+    final qty = (it['quantity'] as num?)?.toDouble() ?? 1;
+    final wt = (it['weight_grams'] as num?)?.toDouble() ?? 0;
+    final pc = (it['piece_count'] as num?)?.toDouble();
+    final unitUpper = (it['unit'] as String? ?? 'PC').trim().toUpperCase();
+    final isGm = unitUpper == 'GR' || unitUpper == 'GM' || wt > 0;
+    final effPc = isGm
+        ? (pc != null && pc > 0 ? pc : 1.0)
+        : (pc != null && pc > 0 ? pc : qty);
+    final effQty = qty <= 0 ? 1.0 : qty;
+    final rate = (it['unit_price'] as num?)?.toDouble() ?? 0;
+    final gross = (it['gross_amount'] as num?)?.toDouble() ?? (rate * effQty);
+    final va1Pct = (it['va1_percent'] as num?)?.toDouble() ?? 0;
+    final less1Pct = (it['less1_percent'] as num?)?.toDouble() ?? 0;
+    final less2Pct = (it['less2_percent'] as num?)?.toDouble() ?? 0;
+    final va2Amt = (it['va2_amount'] as num?)?.toDouble() ?? 0;
+    final afterVa1 =
+        (it['after_va1'] as num?)?.toDouble() ?? (rate + rate * va1Pct / 100.0);
+    final afterLess1 = afterVa1 - (afterVa1 * less1Pct / 100.0);
+    final afterLess2 = afterLess1 - (afterLess1 * less2Pct / 100.0);
+    final isDisc =
+        (it['is_discount_mode'] as bool?) ?? (less1Pct > 0 || less2Pct > 0);
+    final buf = StringBuffer();
+    if (isDisc) {
+      buf.write(' @ ${fmt(rate)}x${fmt(effPc)}pc=${fmt(gross)}');
+    } else if (isGm && wt > 0) {
+      buf.write(' @${fmt(rate)}');
+      if (va1Pct > 0.005) {
+        buf.write(' +va${fmt(va1Pct)}% =${fmt(afterVa1)}');
+      }
+      final gramGross = afterLess2 * wt;
+      buf.write(' x${fmt(wt)}gr =${fmt(gramGross)}');
+      if (va2Amt > 0.005) {
+        buf.write(' +va${fmt(va2Amt)} =${fmt(gramGross + va2Amt)}');
+      }
+    } else {
+      buf.write(' @ ${fmt(rate)}');
+      if (va1Pct > 0.005) {
+        buf.write('+VA ${fmt(va1Pct)}%=${fmt(afterVa1)}');
+      }
+      if (less1Pct > 0.005) {
+        buf.write('-${fmt(less1Pct)}%=${fmt(afterLess1)}');
+      }
+      if (less2Pct > 0.005) {
+        buf.write('-${fmt(less2Pct)}%=${fmt(afterLess2)}');
+      }
+      final sumAfterQty = afterLess2 * effQty;
+      buf.write(' X ${fmt(effPc)} PC=${fmt(sumAfterQty)}');
+      if (va2Amt > 0.005) {
+        buf.write('+VA ${fmt(va2Amt)}=${fmt(sumAfterQty + va2Amt)}');
+      }
+    }
+    return buf.toString();
+  }
+
   Future<Uint8List> _buildIncentivePdf() async {
+    await BillLinesSnapshotStore.ensureLoaded();
+    await BillItemNoteStore.ensureLoaded();
+    await BillStaffMetaStore.ensureLoaded();
     final billId = (_bill['id'] as String? ?? '').trim();
     if (billId.isNotEmpty) {
       await BillApprovalStore.markPdfGenerated(billId);
     }
     final doc = pw.Document();
-    final items = List<Map<String, dynamic>>.from(
-      _bill['bill_items'] as List? ?? const [],
-    );
+    final items = _enrichedItems();
     final custPhone = (_bill['customer_phone'] as String? ?? '').trim();
     final notes = (_bill['notes'] as String? ?? '').trim();
 
@@ -154,7 +333,7 @@ class _BillCompleteIncentiveScreenState
           0,
           (s, it) => s + ((it['discount_amount'] as num?)?.toDouble() ?? 0),
         );
-    final billerName = (_bill['biller_name'] as String? ?? '').trim();
+    final billerName = _resolvedBillerName;
     final cashierName = (_bill['cashier_name'] as String? ?? '').trim();
     final leadNo =
         (_bill['lead_number'] as String? ?? _bill['lead_no'] as String? ?? '')
@@ -288,9 +467,13 @@ class _BillCompleteIncentiveScreenState
             ),
           pw.SizedBox(height: 4),
           pw.Divider(thickness: 0.6, height: 4),
-          if (_customerName.trim().isNotEmpty &&
-              _customerName.trim().toLowerCase() != 'walk-in')
-            kvLine('buyer', _customerName.trim()),
+          kvLine(
+            'Buyer',
+            (_customerName.trim().isEmpty ||
+                    _customerName.trim().toLowerCase() == 'walk-in')
+                ? 'Walk-in'
+                : _customerName.trim(),
+          ),
           if (custPhone.trim().isNotEmpty) kvLine('mobile', custPhone.trim()),
           if (address.trim().isNotEmpty) kvLine('address', address.trim()),
           if (state.trim().isNotEmpty && state.trim() != '0')
@@ -450,8 +633,15 @@ class _BillCompleteIncentiveScreenState
                 final effQty = isGm
                     ? (pc != null && pc > 0 ? pc : 1.0)
                     : (pc != null && pc > 0 ? pc : qty);
-                final unitShort = isGm ? 'gr' : 'pc';
                 final rate = (it['unit_price'] as num?)?.toDouble() ?? 0;
+                final savedBillNotes = BillItemNoteStore.notesForBill(
+                  (_bill['id'] as String? ?? '').trim(),
+                );
+                final itemNote = _pdfSafe(
+                  (it['note'] as String? ?? '').trim().isNotEmpty
+                      ? (it['note'] as String).trim()
+                      : (idx < savedBillNotes.length ? savedBillNotes[idx] : ''),
+                );
                 final gross =
                     (it['gross_amount'] as num?)?.toDouble() ?? (rate * qty);
                 final discPct =
@@ -467,7 +657,30 @@ class _BillCompleteIncentiveScreenState
                 final finalLine =
                     (it['final_amount'] as num?)?.toDouble() ??
                     (taxable + gstAmt);
-                final rOff = (gross + vaAmt - discAmt) - taxable;
+                final less1Pct = (it['less1_percent'] as num?)?.toDouble() ?? 0;
+                final less2Pct = (it['less2_percent'] as num?)?.toDouble() ?? 0;
+                final less1Amt = (it['less1_amount'] as num?)?.toDouble() ?? 0;
+                final afterLess1Tot =
+                    (it['after_less1_total'] as num?)?.toDouble() ?? 0;
+                final less2Amt = (it['less2_amount'] as num?)?.toDouble() ?? 0;
+                final va1Pct = (it['va1_percent'] as num?)?.toDouble() ?? 0;
+                final va2Pct = (it['va2_percent'] as num?)?.toDouble() ?? 0;
+                final va2Amt = (it['va2_amount'] as num?)?.toDouble() ?? 0;
+                final isDiscountMode =
+                    (it['is_discount_mode'] as bool?) ??
+                    (less1Pct > 0 || less2Pct > 0 || discPct > 0);
+                final rowGrossTotal =
+                    (it['row_gross_total'] as num?)?.toDouble() ??
+                    (isDiscountMode ? gross : (gross + vaAmt));
+                final rowUnitPrice = effQty > 0
+                    ? (rowGrossTotal / effQty)
+                    : rowGrossTotal;
+                final netDelta =
+                    (it['net_delta'] as num?)?.toDouble() ??
+                    (taxable - rowGrossTotal);
+                final rOff =
+                    (it['round_off_total'] as num?)?.toDouble() ??
+                    ((gross + vaAmt - discAmt) - taxable);
                 final salesman = _pdfSafe(
                   (it['salesman_name'] as String? ?? '').trim(),
                 );
@@ -482,11 +695,6 @@ class _BillCompleteIncentiveScreenState
                     ? v.round().toString()
                     : v.toStringAsFixed(1);
 
-                final less1Pct = (it['less1_percent'] as num?)?.toDouble() ?? 0;
-                final less2Pct = (it['less2_percent'] as num?)?.toDouble() ?? 0;
-                final va1Pct = (it['va1_percent'] as num?)?.toDouble() ?? 0;
-                final va2Pct = (it['va2_percent'] as num?)?.toDouble() ?? 0;
-                final netDelta = vaAmt - discAmt;
                 final deltaSign = netDelta < 0 ? '-' : '+';
                 final breakdownSpans = <pw.InlineSpan>[];
                 final ulStyle = pw.TextStyle(
@@ -494,36 +702,83 @@ class _BillCompleteIncentiveScreenState
                   fontWeight: pw.FontWeight.bold,
                   decoration: pw.TextDecoration.underline,
                 );
-                if (va1Pct > 0.005) {
-                  breakdownSpans.add(
-                    pw.TextSpan(text: '+va${fShort(va1Pct)}% ', style: ulStyle),
-                  );
-                }
-                if (less1Pct > 0.005 || less2Pct > 0.005) {
-                  final parts = <String>[
-                    if (less1Pct > 0.005) '-${fShort(less1Pct)}%',
-                    if (less2Pct > 0.005) '-${fShort(less2Pct)}%',
-                  ];
-                  breakdownSpans.add(
-                    pw.TextSpan(text: '${parts.join('')} ', style: ulStyle),
-                  );
-                } else if (discPct > 0.005) {
-                  breakdownSpans.add(
-                    pw.TextSpan(text: '-${fShort(discPct)}% ', style: ulStyle),
-                  );
-                } else if (discAmt > 0.005) {
-                  breakdownSpans.add(
-                    pw.TextSpan(text: '-${fShort(discAmt)} ', style: ulStyle),
-                  );
-                }
-                if (va2Pct > 0.005) {
-                  breakdownSpans.add(
-                    pw.TextSpan(text: '+va${fShort(va2Pct)}% ', style: ulStyle),
-                  );
-                } else if (va1Pct <= 0.005 && vaAmt > 0.005) {
-                  breakdownSpans.add(
-                    pw.TextSpan(text: '+va${fShort(vaAmt)} ', style: ulStyle),
-                  );
+                final eqStyle = const pw.TextStyle(
+                  fontSize: 6.2,
+                  color: PdfColors.grey800,
+                );
+                if (isDiscountMode) {
+                  if (less1Pct > 0.005) {
+                    breakdownSpans.add(
+                      pw.TextSpan(
+                        text: less1Amt > 0.005
+                            ? '-${fShort(less1Pct)}%(${fShort(less1Amt)})'
+                            : '-${fShort(less1Pct)}%',
+                        style: ulStyle,
+                      ),
+                    );
+                    if (afterLess1Tot > 0.005) {
+                      breakdownSpans.add(
+                        pw.TextSpan(
+                          text: ' =${fShort(afterLess1Tot)} ',
+                          style: eqStyle,
+                        ),
+                      );
+                    } else {
+                      breakdownSpans.add(pw.TextSpan(text: ' ', style: eqStyle));
+                    }
+                  }
+                  if (less2Pct > 0.005) {
+                    breakdownSpans.add(
+                      pw.TextSpan(
+                        text: less2Amt > 0.005
+                            ? '-${fShort(less2Pct)}%(${fShort(less2Amt)}) '
+                            : '-${fShort(less2Pct)}% ',
+                        style: ulStyle,
+                      ),
+                    );
+                  }
+                  if (less1Pct <= 0.005 &&
+                      less2Pct <= 0.005 &&
+                      discPct > 0.005) {
+                    breakdownSpans.add(
+                      pw.TextSpan(
+                        text: '-${fShort(discPct)}% ',
+                        style: ulStyle,
+                      ),
+                    );
+                  } else if (less1Pct <= 0.005 &&
+                      less2Pct <= 0.005 &&
+                      discAmt > 0.005) {
+                    breakdownSpans.add(
+                      pw.TextSpan(text: '-${fShort(discAmt)} ', style: ulStyle),
+                    );
+                  }
+                  if (va2Amt > 0.005) {
+                    breakdownSpans.add(
+                      pw.TextSpan(text: '+VA${fShort(va2Amt)} ', style: ulStyle),
+                    );
+                  }
+                } else {
+                  if (va1Pct > 0.005) {
+                    breakdownSpans.add(
+                      pw.TextSpan(
+                        text: '+va${fShort(va1Pct)}% ',
+                        style: ulStyle,
+                      ),
+                    );
+                  }
+                  if (va2Pct > 0.005) {
+                    breakdownSpans.add(
+                      pw.TextSpan(
+                        text: '+va${fShort(va2Pct)}% ',
+                        style: ulStyle,
+                      ),
+                    );
+                  } else if (va1Pct <= 0.005 && vaAmt > 0.005) {
+                    breakdownSpans.add(
+                      pw.TextSpan(text: '+va${fShort(vaAmt)} ', style: ulStyle),
+                    );
+                  }
                 }
                 if (rOff.abs() > 0.05) {
                   breakdownSpans.add(
@@ -611,8 +866,7 @@ class _BillCompleteIncentiveScreenState
                                 ),
                               ),
                               pw.TextSpan(
-                                text:
-                                    ' @ ${fShort(rate)}x${fShort(isGm && wt > 0 ? wt : effQty)}$unitShort=${fShort(gross)}',
+                                text: _cartFormulaLine(it, fShort),
                                 style: const pw.TextStyle(fontSize: 6.2),
                               ),
                             ],
@@ -642,26 +896,37 @@ class _BillCompleteIncentiveScreenState
                           ),
                         ),
                       ],
+                      if (itemNote.isNotEmpty) ...[
+                        pw.SizedBox(height: 1),
+                        pw.Text(
+                          'Notes: $itemNote',
+                          style: pw.TextStyle(
+                            fontSize: 5.8,
+                            fontStyle: pw.FontStyle.italic,
+                            color: PdfColors.grey700,
+                          ),
+                        ),
+                      ],
                       pw.SizedBox(height: 1.5),
-                      // Line 4: 6250.00 X 10.00 PC = 62500.00 - 37500.00 = 25000.00 + 750.00 = 25750.00
+                      // Line 4: exact same 7-column calculation as Cart
                       pw.FittedBox(
                         fit: pw.BoxFit.scaleDown,
                         alignment: pw.Alignment.centerLeft,
                         child: pw.Row(
                           children: [
                             pw.Text(
-                              '${rate.toStringAsFixed(2)} X ${effQty.toStringAsFixed(2)} $unitUpper = ${gross.toStringAsFixed(2)} $deltaSign ',
+                              '${rowUnitPrice.toStringAsFixed(2)} X ${fShort(effQty)} PC = ${rowGrossTotal.toStringAsFixed(0)} $deltaSign ',
                               style: const pw.TextStyle(fontSize: 6.0),
                             ),
                             pw.Text(
-                              netDelta.abs().toStringAsFixed(2),
+                              netDelta.abs().toStringAsFixed(0),
                               style: pw.TextStyle(
                                 fontSize: 6.0,
                                 fontWeight: pw.FontWeight.bold,
                               ),
                             ),
                             pw.Text(
-                              ' = ${taxable.toStringAsFixed(2)} + ${gstAmt.toStringAsFixed(2)} = ${finalLine.toStringAsFixed(2)}',
+                              ' = ${fShort(taxable)} + ${fShort(gstAmt)} = ${finalLine.round()}',
                               style: const pw.TextStyle(fontSize: 6.0),
                             ),
                           ],
@@ -706,8 +971,6 @@ class _BillCompleteIncentiveScreenState
               double gmPcs = 0;
               double gmWt = 0;
               double sumGross = 0;
-              double sumDisc = 0;
-              double sumVa = 0;
               double sumTaxable = 0;
               double sumGst = 0;
               double sumFinal = 0;
@@ -727,9 +990,18 @@ class _BillCompleteIncentiveScreenState
                   pcOnly += effPc;
                 }
                 final r = (i['unit_price'] as num?)?.toDouble() ?? 0;
-                sumGross += (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
-                sumDisc += (i['discount_amount'] as num?)?.toDouble() ?? 0;
-                sumVa += (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
+                final g = (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
+                final dPct = (i['discount_percent'] as num?)?.toDouble() ?? 0;
+                final l1Pct = (i['less1_percent'] as num?)?.toDouble() ?? 0;
+                final l2Pct = (i['less2_percent'] as num?)?.toDouble() ?? 0;
+                final va = (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
+                final isDisc =
+                    (i['is_discount_mode'] as bool?) ??
+                    (l1Pct > 0 || l2Pct > 0 || dPct > 0);
+                final rowG =
+                    (i['row_gross_total'] as num?)?.toDouble() ??
+                    (isDisc ? g : (g + va));
+                sumGross += rowG;
                 sumTaxable += (i['taxable_amount'] as num?)?.toDouble() ?? 0;
                 sumGst += (i['gst_amount'] as num?)?.toDouble() ?? 0;
                 sumFinal += (i['final_amount'] as num?)?.toDouble() ?? 0;
@@ -743,7 +1015,7 @@ class _BillCompleteIncentiveScreenState
                   : (gmPcs > 0
                         ? '${f(gmPcs)} pc (${f(gmWt)}gr)'
                         : '${f(totPc)} pc');
-              final delta = sumVa - sumDisc;
+              final delta = sumTaxable - sumGross;
               final dText = delta < 0
                   ? delta.toStringAsFixed(0)
                   : '+${delta.toStringAsFixed(0)}';
@@ -854,7 +1126,7 @@ class _BillCompleteIncentiveScreenState
                         pw.Expanded(
                           flex: 11,
                           child: pw.Text(
-                            '${(sumGross + sumVa).toStringAsFixed(2)} -',
+                            '${sumGross.toStringAsFixed(2)} -',
                             textAlign: pw.TextAlign.right,
                             style: pw.TextStyle(
                               fontSize: 5.3,
@@ -926,14 +1198,12 @@ class _BillCompleteIncentiveScreenState
                   'balance',
                   balanceDue.toStringAsFixed(0),
                   bold: true,
-                  topBorder: true,
                 )
               else
                 rightStat(
                   'total',
                   _finalAmt.toStringAsFixed(0),
                   bold: true,
-                  topBorder: true,
                 ),
               if (balanceDue > 0.01 && promiseDate.isNotEmpty)
                 rightStat('promise date', promiseDate),
@@ -968,15 +1238,26 @@ class _BillCompleteIncentiveScreenState
           pw.SizedBox(height: 7),
           if (savedAmt.round() > 0) ...[
             pw.Center(
-              child: pw.Text(
-                'you saved Rs. ${savedAmt.toStringAsFixed(0)}',
-                style: pw.TextStyle(
-                  fontSize: 8.5,
-                  fontWeight: pw.FontWeight.bold,
+              child: pw.Container(
+                padding: const pw.EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.grey200,
+                  border: pw.Border.all(color: PdfColors.black, width: 0.9),
+                  borderRadius: pw.BorderRadius.circular(4),
+                ),
+                child: pw.Text(
+                  'you saved Rs. ${savedAmt.toStringAsFixed(0)}',
+                  style: pw.TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
                 ),
               ),
             ),
-            pw.SizedBox(height: 1.5),
+            pw.SizedBox(height: 3),
           ],
           pw.Center(
             child: pw.Text(
@@ -1029,6 +1310,7 @@ class _BillCompleteIncentiveScreenState
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(employeesListProvider);
     return Scaffold(
       drawer: const AdminDrawer(),
       appBar: AppBar(
@@ -1114,7 +1396,50 @@ class _BillCompleteIncentiveScreenState
           ),
           const SizedBox(height: 12),
           _buildReceiptPreviewCard(),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Card(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => setState(
+                () => _includeIncentiveInPdf = !_includeIncentiveInPdf,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: Checkbox(
+                        value: _includeIncentiveInPdf,
+                        activeColor: AdminColors.goldDark,
+                        materialTapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
+                        onChanged: (v) => setState(
+                          () => _includeIncentiveInPdf = v ?? false,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Include Incentive Table in PDF',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           Card(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
@@ -1184,43 +1509,6 @@ class _BillCompleteIncentiveScreenState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => setState(
-                  () => _includeIncentiveInPdf = !_includeIncentiveInPdf,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: Checkbox(
-                          value: _includeIncentiveInPdf,
-                          activeColor: AdminColors.goldDark,
-                          materialTapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                          onChanged: (v) => setState(
-                            () => _includeIncentiveInPdf = v ?? false,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Include Incentive Table in PDF',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: AdminColors.charcoal,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
               Row(
                 children: [
                   Expanded(
@@ -1448,7 +1736,7 @@ class _BillCompleteIncentiveScreenState
             'team' => (_bill['team_name'] as String? ?? '').trim(),
             'incharge' => (_bill['incharge_name'] as String? ?? '').trim(),
             'consultant' => (_bill['consultant_name'] as String? ?? '').trim(),
-            'biller' => (_bill['biller_name'] as String? ?? '').trim(),
+            'biller' => _resolvedBillerName,
             'cashier' => (_bill['cashier_name'] as String? ?? '').trim(),
             _ => '',
           };
@@ -1613,9 +1901,7 @@ class _BillCompleteIncentiveScreenState
   }
 
   Widget _buildReceiptPreviewCard() {
-    final items = List<Map<String, dynamic>>.from(
-      _bill['bill_items'] as List? ?? const [],
-    );
+    final items = _enrichedItems();
     final custPhone = (_bill['customer_phone'] as String? ?? '').trim();
     final notes = (_bill['notes'] as String? ?? '').trim();
     String extractTag(String prefix) {
@@ -1671,7 +1957,7 @@ class _BillCompleteIncentiveScreenState
           0,
           (s, it) => s + ((it['discount_amount'] as num?)?.toDouble() ?? 0),
         );
-    final billerName = (_bill['biller_name'] as String? ?? '').trim();
+    final billerName = _resolvedBillerName;
     final cashierName = (_bill['cashier_name'] as String? ?? '').trim();
     final billDt =
         (DateTime.tryParse(_bill['bill_date'] as String? ?? '') ??
@@ -1764,8 +2050,6 @@ class _BillCompleteIncentiveScreenState
 
     double pcOnly = 0, gmPcs = 0, gmWt = 0;
     double sumGross = 0,
-        sumDisc = 0,
-        sumVa = 0,
         sumTaxable = 0,
         sumGst = 0,
         sumFinal = 0;
@@ -1785,9 +2069,17 @@ class _BillCompleteIncentiveScreenState
         pcOnly += effPc;
       }
       final r = (i['unit_price'] as num?)?.toDouble() ?? 0;
-      sumGross += (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
-      sumDisc += (i['discount_amount'] as num?)?.toDouble() ?? 0;
-      sumVa += (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
+      final g = (i['gross_amount'] as num?)?.toDouble() ?? (r * q);
+      final dPct = (i['discount_percent'] as num?)?.toDouble() ?? 0;
+      final l1Pct = (i['less1_percent'] as num?)?.toDouble() ?? 0;
+      final l2Pct = (i['less2_percent'] as num?)?.toDouble() ?? 0;
+      final va = (i['value_addition_amount'] as num?)?.toDouble() ?? 0;
+      final isDisc =
+          (i['is_discount_mode'] as bool?) ??
+          (l1Pct > 0 || l2Pct > 0 || dPct > 0);
+      final rowG =
+          (i['row_gross_total'] as num?)?.toDouble() ?? (isDisc ? g : (g + va));
+      sumGross += rowG;
       sumTaxable += (i['taxable_amount'] as num?)?.toDouble() ?? 0;
       sumGst += (i['gst_amount'] as num?)?.toDouble() ?? 0;
       sumFinal += (i['final_amount'] as num?)?.toDouble() ?? 0;
@@ -1798,7 +2090,7 @@ class _BillCompleteIncentiveScreenState
         : (gmPcs > 0
               ? '${fShort(gmPcs)} pc (${fShort(gmWt)}gr)'
               : '${fShort(totPc)} pc');
-    final totalDelta = sumVa - sumDisc;
+    final totalDelta = sumTaxable - sumGross;
     final totalDeltaText = totalDelta < 0
         ? totalDelta.toStringAsFixed(0)
         : '+${totalDelta.toStringAsFixed(0)}';
@@ -1856,9 +2148,13 @@ class _BillCompleteIncentiveScreenState
               ),
             ),
           const Divider(height: 14),
-          if (_customerName.trim().isNotEmpty &&
-              _customerName.trim().toLowerCase() != 'walk-in')
-            kvLine('buyer', _customerName.trim()),
+          kvLine(
+            'Buyer',
+            (_customerName.trim().isEmpty ||
+                    _customerName.trim().toLowerCase() == 'walk-in')
+                ? 'Walk-in'
+                : _customerName.trim(),
+          ),
           if (custPhone.isNotEmpty) kvLine('mobile', custPhone),
           if (address.isNotEmpty) kvLine('address', address),
           if (state.isNotEmpty && state != '0') kvLine('state', state),
@@ -1993,7 +2289,6 @@ class _BillCompleteIncentiveScreenState
               () {
                 final it = items[idx];
                 final itemName = (it['item_name'] as String? ?? 'Item').trim();
-                final varName = (it['variant_name'] as String? ?? '').trim();
                 final qty = (it['quantity'] as num?)?.toDouble() ?? 1;
                 final wt = (it['weight_grams'] as num?)?.toDouble() ?? 0;
                 final pc = (it['piece_count'] as num?)?.toDouble();
@@ -2004,8 +2299,13 @@ class _BillCompleteIncentiveScreenState
                 final effQty = isGm
                     ? (pc != null && pc > 0 ? pc : 1.0)
                     : (pc != null && pc > 0 ? pc : qty);
-                final unitShort = isGm ? 'gr' : 'pc';
                 final rate = (it['unit_price'] as num?)?.toDouble() ?? 0;
+                final savedBillNotes = BillItemNoteStore.notesForBill(
+                  (_bill['id'] as String? ?? '').trim(),
+                );
+                final itemNote = (it['note'] as String? ?? '').trim().isNotEmpty
+                    ? (it['note'] as String).trim()
+                    : (idx < savedBillNotes.length ? savedBillNotes[idx] : '');
                 final gross =
                     (it['gross_amount'] as num?)?.toDouble() ?? (rate * qty);
                 final discPct =
@@ -2021,18 +2321,36 @@ class _BillCompleteIncentiveScreenState
                 final finalLine =
                     (it['final_amount'] as num?)?.toDouble() ??
                     (taxable + gstAmt);
-                final rOff = (gross + vaAmt - discAmt) - taxable;
-                final netDelta = vaAmt - discAmt;
+                final less1Pct = (it['less1_percent'] as num?)?.toDouble() ?? 0;
+                final less2Pct = (it['less2_percent'] as num?)?.toDouble() ?? 0;
+                final less1Amt = (it['less1_amount'] as num?)?.toDouble() ?? 0;
+                final afterLess1Tot =
+                    (it['after_less1_total'] as num?)?.toDouble() ?? 0;
+                final less2Amt = (it['less2_amount'] as num?)?.toDouble() ?? 0;
+                final va1Pct = (it['va1_percent'] as num?)?.toDouble() ?? 0;
+                final va2Pct = (it['va2_percent'] as num?)?.toDouble() ?? 0;
+                final va2Amt = (it['va2_amount'] as num?)?.toDouble() ?? 0;
+                final isDiscountMode =
+                    (it['is_discount_mode'] as bool?) ??
+                    (less1Pct > 0 || less2Pct > 0 || discPct > 0);
+                final rowGrossTotal =
+                    (it['row_gross_total'] as num?)?.toDouble() ??
+                    (isDiscountMode ? gross : (gross + vaAmt));
+                final rowUnitPrice = effQty > 0
+                    ? (rowGrossTotal / effQty)
+                    : rowGrossTotal;
+                final netDelta =
+                    (it['net_delta'] as num?)?.toDouble() ??
+                    (taxable - rowGrossTotal);
+                final rOff =
+                    (it['round_off_total'] as num?)?.toDouble() ??
+                    ((gross + vaAmt - discAmt) - taxable);
                 final deltaSign = netDelta < 0 ? '-' : '+';
                 final salesman = (it['salesman_name'] as String? ?? '').trim();
                 final helper = (it['helper_name'] as String? ?? '').trim();
                 final assembler = (it['assembler_name'] as String? ?? '')
                     .trim();
 
-                final less1Pct = (it['less1_percent'] as num?)?.toDouble() ?? 0;
-                final less2Pct = (it['less2_percent'] as num?)?.toDouble() ?? 0;
-                final va1Pct = (it['va1_percent'] as num?)?.toDouble() ?? 0;
-                final va2Pct = (it['va2_percent'] as num?)?.toDouble() ?? 0;
                 final breakdownSpans = <InlineSpan>[];
                 const ulStyle = TextStyle(
                   fontSize: 10,
@@ -2040,36 +2358,80 @@ class _BillCompleteIncentiveScreenState
                   decoration: TextDecoration.underline,
                   color: AdminColors.charcoal,
                 );
-                if (va1Pct > 0.005) {
-                  breakdownSpans.add(
-                    TextSpan(text: '+va${fShort(va1Pct)}% ', style: ulStyle),
-                  );
-                }
-                if (less1Pct > 0.005 || less2Pct > 0.005) {
-                  final parts = <String>[
-                    if (less1Pct > 0.005) '-${fShort(less1Pct)}%',
-                    if (less2Pct > 0.005) '-${fShort(less2Pct)}%',
-                  ];
-                  breakdownSpans.add(
-                    TextSpan(text: '${parts.join('')} ', style: ulStyle),
-                  );
-                } else if (discPct > 0.005) {
-                  breakdownSpans.add(
-                    TextSpan(text: '-${fShort(discPct)}% ', style: ulStyle),
-                  );
-                } else if (discAmt > 0.005) {
-                  breakdownSpans.add(
-                    TextSpan(text: '-${fShort(discAmt)} ', style: ulStyle),
-                  );
-                }
-                if (va2Pct > 0.005) {
-                  breakdownSpans.add(
-                    TextSpan(text: '+va${fShort(va2Pct)}% ', style: ulStyle),
-                  );
-                } else if (va1Pct <= 0.005 && vaAmt > 0.005) {
-                  breakdownSpans.add(
-                    TextSpan(text: '+va${fShort(vaAmt)} ', style: ulStyle),
-                  );
+                const eqStyle = TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: AdminColors.charcoalSoft,
+                );
+                if (isDiscountMode) {
+                  if (less1Pct > 0.005) {
+                    breakdownSpans.add(
+                      TextSpan(
+                        text: less1Amt > 0.005
+                            ? '-${fShort(less1Pct)}%(${fShort(less1Amt)})'
+                            : '-${fShort(less1Pct)}%',
+                        style: ulStyle,
+                      ),
+                    );
+                    if (afterLess1Tot > 0.005) {
+                      breakdownSpans.add(
+                        TextSpan(
+                          text: ' =${fShort(afterLess1Tot)} ',
+                          style: eqStyle,
+                        ),
+                      );
+                    } else {
+                      breakdownSpans.add(
+                        const TextSpan(text: ' ', style: eqStyle),
+                      );
+                    }
+                  }
+                  if (less2Pct > 0.005) {
+                    breakdownSpans.add(
+                      TextSpan(
+                        text: less2Amt > 0.005
+                            ? '-${fShort(less2Pct)}%(${fShort(less2Amt)}) '
+                            : '-${fShort(less2Pct)}% ',
+                        style: ulStyle,
+                      ),
+                    );
+                  }
+                  if (less1Pct <= 0.005 &&
+                      less2Pct <= 0.005 &&
+                      discPct > 0.005) {
+                    breakdownSpans.add(
+                      TextSpan(
+                        text: '-${fShort(discPct)}% ',
+                        style: ulStyle,
+                      ),
+                    );
+                  } else if (less1Pct <= 0.005 &&
+                      less2Pct <= 0.005 &&
+                      discAmt > 0.005) {
+                    breakdownSpans.add(
+                      TextSpan(text: '-${fShort(discAmt)} ', style: ulStyle),
+                    );
+                  }
+                  if (va2Amt > 0.005) {
+                    breakdownSpans.add(
+                      TextSpan(text: '+VA${fShort(va2Amt)} ', style: ulStyle),
+                    );
+                  }
+                } else {
+                  if (va1Pct > 0.005) {
+                    breakdownSpans.add(
+                      TextSpan(text: '+va${fShort(va1Pct)}% ', style: ulStyle),
+                    );
+                  }
+                  if (va2Pct > 0.005) {
+                    breakdownSpans.add(
+                      TextSpan(text: '+va${fShort(va2Pct)}% ', style: ulStyle),
+                    );
+                  } else if (va1Pct <= 0.005 && vaAmt > 0.005) {
+                    breakdownSpans.add(
+                      TextSpan(text: '+va${fShort(vaAmt)} ', style: ulStyle),
+                    );
+                  }
                 }
                 if (rOff.abs() > 0.05) {
                   breakdownSpans.add(
@@ -2141,8 +2503,7 @@ class _BillCompleteIncentiveScreenState
                                 ),
                               ),
                               TextSpan(
-                                text:
-                                    ' @ ${fShort(rate)}x${fShort(isGm && wt > 0 ? wt : effQty)}$unitShort=${fShort(gross)}',
+                                text: _cartFormulaLine(it, fShort),
                                 style: const TextStyle(fontSize: 10),
                               ),
                             ],
@@ -2162,12 +2523,13 @@ class _BillCompleteIncentiveScreenState
                         ),
                       ],
 
-                      if (varName.isNotEmpty) ...[
+                      if (itemNote.isNotEmpty) ...[
                         const SizedBox(height: 1.5),
                         Text(
-                          varName,
+                          'Notes: $itemNote',
                           style: const TextStyle(
                             fontSize: 9.5,
+                            fontStyle: FontStyle.italic,
                             color: AdminColors.muted,
                           ),
                         ),
@@ -2185,17 +2547,17 @@ class _BillCompleteIncentiveScreenState
                             children: [
                               TextSpan(
                                 text:
-                                    '${rate.toStringAsFixed(2)} X ${effQty.toStringAsFixed(2)} $unitUpper = ${gross.toStringAsFixed(2)} $deltaSign ',
+                                    '${rowUnitPrice.toStringAsFixed(2)} X ${fShort(effQty)} PC = ${rowGrossTotal.toStringAsFixed(0)} $deltaSign ',
                               ),
                               TextSpan(
-                                text: netDelta.abs().toStringAsFixed(2),
+                                text: netDelta.abs().toStringAsFixed(0),
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
                               TextSpan(
                                 text:
-                                    ' = ${taxable.toStringAsFixed(2)} + ${gstAmt.toStringAsFixed(2)} = ${finalLine.toStringAsFixed(2)}',
+                                    ' = ${fShort(taxable)} + ${fShort(gstAmt)} = ${finalLine.round()}',
                               ),
                             ],
                           ),
@@ -2347,7 +2709,7 @@ class _BillCompleteIncentiveScreenState
                       Expanded(
                         flex: 11,
                         child: Text(
-                          '${(sumGross + sumVa).toStringAsFixed(2)} -',
+                          '${sumGross.toStringAsFixed(2)} -',
                           textAlign: TextAlign.right,
                           style: const TextStyle(
                             fontSize: 9,
@@ -2415,14 +2777,12 @@ class _BillCompleteIncentiveScreenState
               'balance',
               balanceDue.toStringAsFixed(0),
               bold: true,
-              topBorder: true,
             )
           else
             rightStat(
               'total',
               _finalAmt.toStringAsFixed(0),
               bold: true,
-              topBorder: true,
             ),
           if (balanceDue > 0.01 && promiseDate.isNotEmpty)
             rightStat('promise date', promiseDate),
@@ -2462,16 +2822,30 @@ class _BillCompleteIncentiveScreenState
           const SizedBox(height: 10),
           if (savedAmt.round() > 0) ...[
             Center(
-              child: Text(
-                'you saved ₹ ${savedAmt.toStringAsFixed(0)}',
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: AdminColors.charcoal,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AdminColors.goldSoft,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AdminColors.goldDark,
+                    width: 1.5,
+                  ),
+                ),
+                child: Text(
+                  'you saved ₹ ${savedAmt.toStringAsFixed(0)}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    color: AdminColors.charcoal,
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 6),
           ],
           const Center(
             child: Text(
@@ -2627,7 +3001,7 @@ class _BillCompleteIncentiveScreenState
             'team' => (_bill['team_name'] as String? ?? '').trim(),
             'incharge' => (_bill['incharge_name'] as String? ?? '').trim(),
             'consultant' => (_bill['consultant_name'] as String? ?? '').trim(),
-            'biller' => (_bill['biller_name'] as String? ?? '').trim(),
+            'biller' => _resolvedBillerName,
             'cashier' => (_bill['cashier_name'] as String? ?? '').trim(),
             _ => '',
           };

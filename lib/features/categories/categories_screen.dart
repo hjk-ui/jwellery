@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/services/edit_history_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/validators.dart';
@@ -388,52 +389,43 @@ class _CategoriesAdminScreenState extends ConsumerState<CategoriesAdminScreen> {
                 ),
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
                 label: const Text('Delete'),
-                onPressed: () async {
-                  final ok = await showDialog<bool>(
-                    context: ctx,
-                    builder: (dCtx) => AlertDialog(
-                      title: const Text('Delete Category?'),
-                      content: Text(
-                        'Delete "${existing.name}" and its items/variants?',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dCtx).pop(false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AdminColors.danger,
-                          ),
-                          onPressed: () => Navigator.of(dCtx).pop(true),
-                          child: const Text('Delete'),
-                        ),
-                      ],
-                    ),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  confirmDeleteWithSnackBar(
+                    context,
+                    label: existing.name,
+                    onConfirm: () async {
+                      try {
+                        await ref
+                            .read(categoriesRepositoryProvider)
+                            .deleteCategory(existing.id);
+                        await EditHistoryStore.log(
+                          category: 'inventory',
+                          action: 'Deleted',
+                          title: 'Category: ${existing.name}',
+                          changes: 'Deleted category and its items/variants',
+                        );
+                        ref.invalidate(categoriesListProvider);
+                        ref.invalidate(itemsListProvider);
+                        ref.invalidate(variantsListProvider);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('${existing.name} deleted.'),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(SupabaseService.readableError(e)),
+                            ),
+                          );
+                        }
+                      }
+                    },
                   );
-                  if (ok != true) return;
-                  try {
-                    await ref
-                        .read(categoriesRepositoryProvider)
-                        .deleteCategory(existing.id);
-                    ref.invalidate(categoriesListProvider);
-                    ref.invalidate(itemsListProvider);
-                    ref.invalidate(variantsListProvider);
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('${existing.name} deleted.')),
-                      );
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(SupabaseService.readableError(e)),
-                        ),
-                      );
-                    }
-                  }
                 },
               ),
             TextButton(

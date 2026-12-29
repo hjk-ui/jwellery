@@ -694,29 +694,83 @@ void confirmDeleteWithSnackBar(
 }) {
   final messenger = ScaffoldMessenger.of(context);
   messenger.hideCurrentSnackBar();
+  // Step 1 of 2
   messenger.showSnackBar(
     SnackBar(
-      duration: const Duration(seconds: 5),
+      backgroundColor: AdminColors.charcoal,
+      duration: const Duration(seconds: 6),
       content: Row(
         children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            color: Color(0xFFFF8A80),
+            size: 18,
+          ),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Delete "$label"?',
-              maxLines: 1,
+              '1/2: Delete "$label"?',
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ),
           TextButton(
             onPressed: () => messenger.hideCurrentSnackBar(),
-            child: const Text('No', style: TextStyle(color: Colors.white70)),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: Colors.white70),
+            ),
           ),
           TextButton(
             onPressed: () {
               messenger.hideCurrentSnackBar();
-              onConfirm();
+              // Step 2 of 2
+              messenger.showSnackBar(
+                SnackBar(
+                  backgroundColor: AdminColors.danger,
+                  duration: const Duration(seconds: 6),
+                  content: Row(
+                    children: [
+                      const Icon(
+                        Icons.delete_forever_rounded,
+                        color: Colors.white,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '2/2: Final alert! Delete "$label"?',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => messenger.hideCurrentSnackBar(),
+                        child: const Text(
+                          'No',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          messenger.hideCurrentSnackBar();
+                          onConfirm();
+                        },
+                        child: const Text(
+                          'DELETE',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
             },
             child: const Text(
-              'Yes',
+              'Next',
               style: TextStyle(
                 color: Color(0xFFFF8A80),
                 fontWeight: FontWeight.w800,

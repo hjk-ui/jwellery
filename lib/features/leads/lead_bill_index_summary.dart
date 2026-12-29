@@ -11,6 +11,7 @@ class LeadBillIndexSummary extends StatelessWidget {
   final VoidCallback? onVersionsTap;
   final Widget? versionsTrailing;
   final bool timeOnly;
+  final bool isEstimate;
 
   const LeadBillIndexSummary({
     super.key,
@@ -19,6 +20,7 @@ class LeadBillIndexSummary extends StatelessWidget {
     this.onVersionsTap,
     this.versionsTrailing,
     this.timeOnly = false,
+    this.isEstimate = false,
   });
 
   @override
@@ -102,8 +104,9 @@ class LeadBillIndexSummary extends StatelessWidget {
                         ),
                       ),
                       TextSpan(
-                        text:
-                            ' · Bill no ${bill['bill_number'] ?? '-'}$dtStr',
+                        text: isEstimate
+                            ? ' · Estimate$dtStr'
+                            : ' · Bill no ${bill['bill_number'] ?? '-'}$dtStr',
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,

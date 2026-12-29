@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../shared/admin_shell.dart';
@@ -20,6 +21,7 @@ class BillLineEditorScreen extends StatefulWidget {
   final bool isCatalogueMode;
   final String? titleOverride;
   final Future<void> Function()? onDelete;
+  final Future<void> Function(DraftBillLine updated)? onSave;
   final List<({String roleCode, String roleName, double percentage})>
   incentiveRules;
   final List<VariantModel> availableVariants;
@@ -32,6 +34,7 @@ class BillLineEditorScreen extends StatefulWidget {
     this.isCatalogueMode = false,
     this.titleOverride,
     this.onDelete,
+    this.onSave,
     this.incentiveRules = const [],
     this.availableVariants = const [],
     this.availableItems = const [],
@@ -72,7 +75,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   bool _billLevelOff = true;
   bool _va2PerPiece = true;
   bool _incentiveByPercent = false;
+  bool _showVa1InDiscount = false;
   bool _syncing = false;
+  bool _saving = false;
+  String? _saveError;
   late String _unit;
   late String _calcMode;
   late String _rateSource;
@@ -104,25 +110,32 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _selectedVariant = l.variant;
     final rate = l.effectiveRate;
 
-    _rateCtrl = TextEditingController(text: _fmtClean(rate));
-    _less1PctCtrl = TextEditingController(text: _fmtClean(l.less1Percent));
+    _rateCtrl = TextEditingController(text: _fmtExact(rate));
+    _less1PctCtrl = TextEditingController(text: _fmtExact(l.less1Percent));
     _less1AmtCtrl = TextEditingController();
-    _less2PctCtrl = TextEditingController(text: _fmtClean(l.less2Percent));
+    _less2PctCtrl = TextEditingController(text: _fmtExact(l.less2Percent));
     _less2AmtCtrl = TextEditingController();
-    _va1PctCtrl = TextEditingController(text: _fmtClean(l.va1Percent));
+    _va1PctCtrl = TextEditingController(text: _fmtExact(l.va1Percent));
     _va1AmtCtrl = TextEditingController();
     _qtyCtrl = TextEditingController(
-      text: _fmtClean(l.quantity <= 0 ? 1.0 : l.quantity),
+      text: _fmtExact(l.quantity <= 0 ? 1.0 : l.quantity),
     );
-    _va2PctCtrl = TextEditingController(text: _fmtClean(l.va2Percent));
+    _va2PctCtrl = TextEditingController(text: _fmtExact(l.va2Percent));
     _va2PerPiece = l.va2PerPiece;
     _va2AmtCtrl = TextEditingController(
-      text: l.va2PerPiece ? _fmt2(l.va2FlatAmount) : '',
+      text: l.va2PerPiece ? _fmtAmtExact(l.va2FlatAmount) : '',
     );
-    _roundPctCtrl = TextEditingController(text: _fmtClean(l.roundOffPercent));
-    _roundAmtCtrl = TextEditingController();
+    _roundPctCtrl = TextEditingController(text: _fmtExact(l.roundOffPercent));
+    final hasSavedRoundAmt = l.roundOffRupees.abs() >= 0.0001;
+    _roundAmtCtrl = TextEditingController(
+      text: hasSavedRoundAmt
+          ? (l.roundOffRupees > 0
+                ? '- ${_fmtAmtExact(l.roundOffRupees)}'
+                : '+ ${_fmtAmtExact(l.roundOffRupees.abs())}')
+          : '',
+    );
     _billOffPctCtrl = TextEditingController(
-      text: _fmtClean(l.billLevelOffPercent),
+      text: _fmtExact(l.billLevelOffPercent),
     );
     _totalCtrl = TextEditingController();
 
@@ -135,44 +148,54 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     _unit = (rawUnit == 'gr' || rawUnit == 'gm') ? 'gr' : 'pc';
     if (l.less1Percent > 0 || l.less2Percent > 0) {
       _calcMode = 'discount';
+      _showVa1InDiscount = l.va1Percent > 0;
     } else if (_unit == 'gr') {
       _calcMode = 'weight';
     } else {
       _calcMode = 'pc';
     }
     final pm = l.variant.pricingMode;
-    _rateSource =
-        (pm == 'dynamic_gold' ||
-            pm == 'dynamic_silver' ||
-            pm.startsWith('dynamic:'))
-        ? pm
-        : (l.rateSource ?? 'static');
+    _rateSource = (l.rateSource != null && l.rateSource!.isNotEmpty)
+        ? l.rateSource!
+        : ((pm == 'dynamic_gold' ||
+                  pm == 'dynamic_silver' ||
+                  pm.startsWith('dynamic:'))
+              ? pm
+              : 'static');
     _pcCountCtrl = TextEditingController(
-      text: l.pieceCount > 0 ? _fmtClean(l.pieceCount) : '1',
+      text: l.pieceCount > 0 ? _fmtExact(l.pieceCount) : '1',
     );
+    _incentiveByPercent = l.incentiveByPercent;
     _incentivePerPcCtrl = TextEditingController(
-      text: _fmtClean(
-        l.incentivePerPieceOverride ?? l.variant.incentivePerPiece,
+      text: _fmtExact(
+        l.incentiveByPercent
+            ? l.incentivePercent
+            : (l.incentivePerPieceOverride ?? l.variant.incentivePerPiece),
       ),
     );
     _variantNameCtrl = TextEditingController(
       text: l.variantNameOverride ?? l.variant.variantName,
     );
     _noteCtrl = TextEditingController(text: l.note);
-    final initialPool = _d(_incentivePerPcCtrl);
+    final initialPool = l.incentiveByPercent
+        ? ((l.quantity > 0 ? l.lineFinalAmount / l.quantity : l.lineFinalAmount) *
+              l.incentivePercent /
+              100.0)
+        : _d(_incentivePerPcCtrl);
     for (final r in _defaultIncentiveRoles) {
       final found = widget.incentiveRules
           .where((rule) => rule.roleCode.toLowerCase() == r.code)
           .firstOrNull;
       final pct = found?.percentage ?? 0;
       final amt = initialPool * pct / 100;
-      _rolePctCtrls[r.code] = TextEditingController(text: _fmtClean(pct));
+      _rolePctCtrls[r.code] = TextEditingController(text: _fmtExact(pct));
       _roleAmtCtrls[r.code] = TextEditingController(text: _fmtClean(amt));
     }
 
     _cascadeFromTop(
       fromStage: 1,
       preserveOverride: _manualTotalOverride != null,
+      preserveRoundAmt: hasSavedRoundAmt,
     );
     _loadDailyRates();
   }
@@ -186,27 +209,6 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   Future<void> _loadDailyRates() async {
     await DynamicRateVariantStore.ensureLoaded();
     await VariantCalcMetaStore.ensureLoaded();
-    final storedMeta = VariantCalcMetaStore.get(_selectedVariant.id);
-    if (widget.isCatalogueMode && storedMeta != null && mounted) {
-      setState(() {
-        if (_noteCtrl.text.isEmpty && storedMeta.description.isNotEmpty) {
-          _noteCtrl.text = storedMeta.description;
-        }
-        if (storedMeta.incentiveByPercent) {
-          _incentiveByPercent = true;
-          _incentivePerPcCtrl.text = _fmtClean(storedMeta.incentivePercent);
-        }
-        _va2PerPiece = storedMeta.va2PerPiece;
-        if (storedMeta.va2PerPiece) {
-          _va2AmtCtrl.text = _fmt2(storedMeta.va2FlatAmount);
-        }
-        _cascadeFromTop(
-          fromStage: 1,
-          preserveOverride: _manualTotalOverride != null,
-        );
-      });
-      _syncRoleAmountsFromPool();
-    }
     // When editing a saved/existing cart line, never sync or overwrite its rate
     // with the catalogue's dynamic rate.
     final keepSavedCartRate = !widget.isCatalogueMode && _d(_rateCtrl) > 0;
@@ -244,7 +246,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         if (dyn != null &&
             dyn > 0 &&
             (widget.line.customRate == null || _d(_rateCtrl) <= 0)) {
-          _rateCtrl.text = _fmtClean(dyn);
+          _rateCtrl.text = _fmtExact(dyn);
           _cascadeFromTop(fromStage: 0);
         }
       });
@@ -310,7 +312,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     return double.tryParse(cleaned) ?? 0;
   }
 
-  /// Signed parser used for Round off (positive = deduction, negative = addition).
+  /// Signed parser used for Round off amount (leading '-' = deduction, '+' = addition).
   double _dSigned(TextEditingController c) {
     final raw = c.text.replaceAll(' ', '').trim();
     if (raw.isEmpty) return 0;
@@ -323,6 +325,13 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     return double.tryParse(raw) ?? 0;
   }
 
+  /// Standard signed parser used for Round off % (positive = deduction, negative = addition).
+  double _dRoundPct(TextEditingController c) {
+    final raw = c.text.replaceAll(' ', '').trim();
+    if (raw.isEmpty) return 0;
+    return double.tryParse(raw) ?? 0;
+  }
+
   String _fmtClean(double v) {
     if ((v - v.roundToDouble()).abs() < 0.005) {
       return v.round().toString();
@@ -330,44 +339,55 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     return v.toStringAsFixed(2);
   }
 
+  /// Preserves exact entered decimals (up to 6 decimal places) without rounding drift.
+  String _fmtExact(double v) {
+    if (v.abs() < 1e-9) return '0';
+    final s = v.toStringAsFixed(6);
+    return s.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+
+  /// Formats rupee amount with at least 2 decimals, keeping extra precision when present.
+  String _fmtAmtExact(double v) {
+    if (v.abs() < 1e-9) return '0.00';
+    final fixed2 = v.toStringAsFixed(2);
+    final parsed2 = double.tryParse(fixed2) ?? 0;
+    if ((v - parsed2).abs() < 1e-5) return fixed2;
+    return v.toStringAsFixed(6).replaceFirst(RegExp(r'0+$'), '');
+  }
+
   String _fmt2(double v) => v.toStringAsFixed(2);
 
   /// Recalculates every downstream amount box from percentages in real order:
   /// RATE -> VA 1 -> SUB TOTAL (afterVa1) -> Less 1 -> SUB TOTAL (sub1) -> Less 2 -> SUB TOTAL (unitRate).
-  void _cascadeFromTop({int fromStage = 0, bool preserveOverride = false}) {
+  void _cascadeFromTop({
+    int fromStage = 0,
+    bool preserveOverride = false,
+    bool preserveRoundAmt = false,
+  }) {
     if (_syncing) return;
     _syncing = true;
 
     final rate = _d(_rateCtrl);
 
-    // Stage 1: VA 1 (on rate; skipped in discount mode)
-    double va1Amt = _calcMode == 'discount' ? 0.0 : _d(_va1AmtCtrl);
-    if (_calcMode == 'discount') {
-      _va1PctCtrl.text = '0';
-      _va1AmtCtrl.text = '0';
-    } else if (fromStage <= 1) {
+    // Stage 1: VA 1 (on rate; never silently wiped on open)
+    double va1Amt = _d(_va1AmtCtrl);
+    if (fromStage <= 1) {
       va1Amt = rate * _d(_va1PctCtrl) / 100;
       _va1AmtCtrl.text = _fmtClean(va1Amt);
     }
     final afterVa1 = rate + va1Amt;
 
-    // Stage 2: Less 1 (on afterVa1; active only in discount mode)
-    double less1Amt = _calcMode != 'discount' ? 0.0 : _d(_less1AmtCtrl);
-    if (_calcMode != 'discount') {
-      _less1PctCtrl.text = '0';
-      _less1AmtCtrl.text = '0';
-    } else if (fromStage <= 2) {
+    // Stage 2: Less 1 (on afterVa1; never silently wiped on open)
+    double less1Amt = _d(_less1AmtCtrl);
+    if (fromStage <= 2) {
       less1Amt = afterVa1 * _d(_less1PctCtrl) / 100;
       _less1AmtCtrl.text = _fmtClean(less1Amt);
     }
     final sub1 = (afterVa1 - less1Amt).clamp(0, double.infinity).toDouble();
 
-    // Stage 3: Less 2 (on sub1; active only in discount mode)
-    double less2Amt = _calcMode != 'discount' ? 0.0 : _d(_less2AmtCtrl);
-    if (_calcMode != 'discount') {
-      _less2PctCtrl.text = '0';
-      _less2AmtCtrl.text = '0';
-    } else if (fromStage <= 3) {
+    // Stage 3: Less 2 (on sub1; never silently wiped on open)
+    double less2Amt = _d(_less2AmtCtrl);
+    if (fromStage <= 3) {
       less2Amt = sub1 * _d(_less2PctCtrl) / 100;
       _less2AmtCtrl.text = _fmtClean(less2Amt);
     }
@@ -388,8 +408,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
 
     // Stage 6: Round off (on sub3; positive = discount, negative = add-on)
     double roundAmt = _dSigned(_roundAmtCtrl);
-    if (fromStage <= 6) {
-      roundAmt = sub3 * _dSigned(_roundPctCtrl) / 100;
+    if (fromStage <= 6 && !preserveRoundAmt) {
+      roundAmt = sub3 * _dRoundPct(_roundPctCtrl) / 100;
       if (roundAmt.abs() < 0.005) {
         _roundAmtCtrl.text = '0.00';
       } else if (roundAmt > 0) {
@@ -414,7 +434,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       _manualTotalOverride = null;
     }
     final finalTotal = _manualTotalOverride ?? computedTotal;
-    _totalCtrl.text = finalTotal.round().toString();
+    _totalCtrl.text = (finalTotal - finalTotal.roundToDouble()).abs() < 0.001
+        ? finalTotal.round().toString()
+        : _fmt2(finalTotal);
 
     _syncRoleAmountsQuiet(
       _incentiveByPercent
@@ -493,8 +515,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       return;
     }
     _syncing = true;
-    final amt = _d(amtCtrl);
-    pctCtrl.text = base > 0 ? _fmtClean(amt * 100 / base) : '0';
+    final amt = stage == 6 ? _dSigned(amtCtrl) : _d(amtCtrl);
+    pctCtrl.text = base > 0 ? _fmtExact(amt * 100 / base) : '0';
     _syncing = false;
     _cascadeFromTop(fromStage: stage + 1);
     setState(() {});
@@ -540,10 +562,10 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       _roundPctCtrl.text = '0';
     } else if (roundAmt > 0) {
       _roundAmtCtrl.text = '- ${_fmt2(roundAmt)}';
-      _roundPctCtrl.text = _fmtClean(roundPct);
+      _roundPctCtrl.text = _fmtExact(roundPct);
     } else {
       _roundAmtCtrl.text = '+ ${_fmt2(roundAmt.abs())}';
-      _roundPctCtrl.text = '-${_fmtClean(roundPct.abs())}';
+      _roundPctCtrl.text = '-${_fmtExact(roundPct.abs())}';
     }
 
     _manualTotalOverride = targetTotal;
@@ -558,7 +580,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     setState(() {});
   }
 
-  void _onUpdate() {
+  Future<void> _onUpdate() async {
+    if (_saving) return;
     final c = _compute();
     final editedVariantName = _variantNameCtrl.text.trim();
     final updated = widget.line.copyWith(
@@ -568,9 +591,9 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           ? editedVariantName
           : null,
       customRate: c.rate,
-      less1Percent: _calcMode == 'discount' ? _d(_less1PctCtrl) : 0.0,
-      less2Percent: _calcMode == 'discount' ? _d(_less2PctCtrl) : 0.0,
-      va1Percent: _calcMode == 'discount' ? 0.0 : _d(_va1PctCtrl),
+      less1Percent: _d(_less1PctCtrl),
+      less2Percent: _d(_less2PctCtrl),
+      va1Percent: _d(_va1PctCtrl),
       quantity: c.qty,
       unit: _unit,
       rateSource: _rateSource,
@@ -588,7 +611,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
           : _d(_va2PctCtrl),
       va2PerPiece: _va2PerPiece,
       va2FlatAmount: _va2PerPiece ? c.va2Amt : 0.0,
-      roundOffPercent: _dSigned(_roundPctCtrl),
+      roundOffPercent: _dRoundPct(_roundPctCtrl),
       roundOffRupees: c.roundAmt,
       billLevelOffPercent: _d(_billOffPctCtrl),
       applyBillLevelOff: _billLevelOff,
@@ -602,6 +625,27 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       clearAssembler: _assemblerId == null,
       clearManualTotal: _manualTotalOverride == null,
     );
+    if (widget.onSave != null) {
+      setState(() {
+        _saving = true;
+        _saveError = null;
+      });
+      try {
+        await widget.onSave!(updated);
+        if (mounted) Navigator.of(context).pop(updated);
+      } catch (e) {
+        final msg = SupabaseService.readableError(e);
+        if (!mounted) return;
+        setState(() {
+          _saving = false;
+          _saveError = msg;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save item: $msg')),
+        );
+      }
+      return;
+    }
     Navigator.of(context).pop(updated);
   }
 
@@ -783,6 +827,16 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                                   setState(() {
                                     _calcMode = val;
                                     _unit = val == 'weight' ? 'gr' : 'pc';
+                                    if (val == 'discount') {
+                                      _showVa1InDiscount = false;
+                                      _va1PctCtrl.text = '0';
+                                      _va1AmtCtrl.text = '0';
+                                    } else {
+                                      _less1PctCtrl.text = '0';
+                                      _less1AmtCtrl.text = '0';
+                                      _less2PctCtrl.text = '0';
+                                      _less2AmtCtrl.text = '0';
+                                    }
                                   });
                                   _cascadeFromTop(fromStage: 1);
                                 },
@@ -889,50 +943,92 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
             color: AdminColors.surface,
             border: Border(top: BorderSide(color: AdminColors.border)),
           ),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: SizedBox(
-                  height: 46,
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: AdminColors.charcoal),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+              if (_saveError != null && _saveError!.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AdminColors.danger.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: AdminColors.danger.withValues(alpha: 0.45),
                     ),
-                    child: const Text(
-                      'CANCEL',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: AdminColors.charcoal,
-                      ),
+                  ),
+                  child: Text(
+                    'Save failed: $_saveError',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AdminColors.danger,
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: SizedBox(
-                  height: 46,
-                  child: FilledButton(
-                    onPressed: _onUpdate,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _accentGreen,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    child: const Text(
-                      'UPDATE',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 46,
+                      child: OutlinedButton(
+                        onPressed: _saving
+                            ? null
+                            : () => Navigator.of(context).pop(),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: AdminColors.charcoal),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: const Text(
+                          'CANCEL',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: AdminColors.charcoal,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SizedBox(
+                      height: 46,
+                      child: FilledButton(
+                        onPressed: _saving ? null : _onUpdate,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _saveError != null
+                              ? AdminColors.danger
+                              : _accentGreen,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: _saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text(
+                                _saveError != null ? 'RETRY UPDATE' : 'UPDATE',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -1708,10 +1804,50 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
   }
 
   List<Widget> _buildByDiscountCalcSection(_CartItemCalc c, VariantModel v) {
+    final hasVa1 =
+        _showVa1InDiscount || _d(_va1PctCtrl) > 0 || _d(_va1AmtCtrl) > 0;
     return [
       // rate static = [ 6250 ]
       ..._buildRightAlignedRateRow(rateLabelFirst: true),
       const SizedBox(height: 8),
+
+      if (hasVa1) ...[
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            const Text('VA ', style: _rowLabelStyle),
+            _smallPctBox(
+              _va1PctCtrl,
+              width: 48,
+              yellow: widget.isCatalogueMode,
+              onChanged: (_) => _onPercentEdited(1),
+            ),
+            const SizedBox(
+              width: 46,
+              child: Text(
+                '% =',
+                textAlign: TextAlign.center,
+                style: _rowLabelStyle,
+              ),
+            ),
+            const SizedBox(width: 8),
+            _compactBox(
+              _va1AmtCtrl,
+              width: 108,
+              yellow: widget.isCatalogueMode,
+              onChanged: (_) => _onAmountEdited(
+                stage: 1,
+                base: c.rate,
+                pctCtrl: _va1PctCtrl,
+                amtCtrl: _va1AmtCtrl,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _summaryRightRow('SUM =', _fmtClean(c.rate + c.va1Amt)),
+        const SizedBox(height: 8),
+      ],
 
       // less [ 50 ] % = [ 3125 ]
       Row(
@@ -2010,7 +2146,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
                       _va2PerPiece = next;
                       if (!next) {
                         _va2PctCtrl.text = c.qtyTotal > 0
-                            ? _fmtClean(curAmt * 100 / c.qtyTotal)
+                            ? _fmtExact(curAmt * 100 / c.qtyTotal)
                             : '0';
                       }
                     });
@@ -2085,6 +2221,7 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
             _roundPctCtrl,
             width: 48,
             yellow: widget.isCatalogueMode,
+            allowMinus: true,
             onChanged: (_) => _onPercentEdited(6),
           ),
           const SizedBox(
@@ -2391,8 +2528,8 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
         inputFormatters: [
           FilteringTextInputFormatter.allow(
             allowMinus
-                ? RegExp(r'^-?\s?\d*\.?\d{0,2}')
-                : RegExp(r'^\d*\.?\d{0,2}'),
+                ? RegExp(r'^[+-]?\s?\d*\.?\d{0,6}')
+                : RegExp(r'^\d*\.?\d{0,6}'),
           ),
         ],
         textAlign: TextAlign.right,
@@ -2430,15 +2567,23 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
     required ValueChanged<String> onChanged,
     double width = 46,
     bool yellow = false,
+    bool allowMinus = false,
   }) {
     return SizedBox(
       width: width,
       height: 32,
       child: TextField(
         controller: ctrl,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        keyboardType: TextInputType.numberWithOptions(
+          decimal: true,
+          signed: allowMinus,
+        ),
         inputFormatters: [
-          FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+          FilteringTextInputFormatter.allow(
+            allowMinus
+                ? RegExp(r'^-?\d*\.?\d{0,6}')
+                : RegExp(r'^\d*\.?\d{0,6}'),
+          ),
         ],
         textAlign: TextAlign.center,
         onChanged: onChanged,

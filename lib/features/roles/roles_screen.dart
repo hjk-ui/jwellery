@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/services/edit_history_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/validators.dart';
@@ -109,45 +110,38 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                 Icons.delete_sweep_outlined,
                 color: AdminColors.danger,
               ),
-              onPressed: () async {
-                final confirmed = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Text('Delete All Roles?'),
-                    content: const Text(
-                      'This will remove all existing roles from Supabase so you can create fresh ones.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(ctx).pop(false),
-                        child: const Text('Cancel'),
-                      ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AdminColors.danger,
-                        ),
-                        onPressed: () => Navigator.of(ctx).pop(true),
-                        child: const Text('Delete All'),
-                      ),
-                    ],
-                  ),
+              onPressed: () {
+                confirmDeleteWithSnackBar(
+                  context,
+                  label: 'all roles',
+                  onConfirm: () async {
+                    try {
+                      await ref.read(rolesRepositoryProvider).deleteAllRoles();
+                      await EditHistoryStore.log(
+                        category: 'staff',
+                        action: 'Deleted',
+                        title: 'All Roles',
+                        changes: 'Deleted all roles',
+                        changedBy:
+                            ref.read(adminAuthProvider).admin?.fullName ?? '',
+                      );
+                      ref.invalidate(rolesListProvider);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('All roles deleted.')),
+                        );
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(SupabaseService.readableError(e)),
+                          ),
+                        );
+                      }
+                    }
+                  },
                 );
-                if (confirmed != true) return;
-                try {
-                  await ref.read(rolesRepositoryProvider).deleteAllRoles();
-                  ref.invalidate(rolesListProvider);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('All roles deleted.')),
-                    );
-                  }
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(SupabaseService.readableError(e))),
-                    );
-                  }
-                }
               },
             ),
           const BackButton(),
@@ -433,30 +427,51 @@ class _RolesScreenState extends ConsumerState<RolesScreen> {
                                                   );
                                               ref.invalidate(rolesListProvider);
                                             } else if (act == 'delete') {
-                                              try {
-                                                await ref
-                                                    .read(
-                                                      rolesRepositoryProvider,
-                                                    )
-                                                    .deleteRole(r.id);
-                                                ref.invalidate(
-                                                  rolesListProvider,
-                                                );
-                                              } catch (e) {
-                                                if (context.mounted) {
-                                                  ScaffoldMessenger.of(
-                                                    context,
-                                                  ).showSnackBar(
-                                                    SnackBar(
-                                                      content: Text(
-                                                        SupabaseService.readableError(
-                                                          e,
+                                              confirmDeleteWithSnackBar(
+                                                context,
+                                                label: r.name,
+                                                onConfirm: () async {
+                                                  try {
+                                                    await ref
+                                                        .read(
+                                                          rolesRepositoryProvider,
+                                                        )
+                                                        .deleteRole(r.id);
+                                                    await EditHistoryStore.log(
+                                                      category: 'staff',
+                                                      action: 'Deleted',
+                                                      title: 'Role: ${r.name}',
+                                                      changes:
+                                                          'Removed role from staff',
+                                                      changedBy:
+                                                          ref
+                                                              .read(
+                                                                adminAuthProvider,
+                                                              )
+                                                              .admin
+                                                              ?.fullName ??
+                                                          '',
+                                                    );
+                                                    ref.invalidate(
+                                                      rolesListProvider,
+                                                    );
+                                                  } catch (e) {
+                                                    if (context.mounted) {
+                                                      ScaffoldMessenger.of(
+                                                        context,
+                                                      ).showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(
+                                                            SupabaseService.readableError(
+                                                              e,
+                                                            ),
+                                                          ),
                                                         ),
-                                                      ),
-                                                    ),
-                                                  );
-                                                }
-                                              }
+                                                      );
+                                                    }
+                                                  }
+                                                },
+                                              );
                                             }
                                           },
                                           itemBuilder: (_) => [

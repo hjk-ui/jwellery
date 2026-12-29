@@ -7,10 +7,12 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/services/app_sync_store.dart';
+import '../../core/services/edit_history_store.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
+import '../../core/widgets/admin_widgets.dart';
 import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import '../items/items_repository.dart';
@@ -821,39 +823,31 @@ class _RatesScreenState extends ConsumerState<RatesScreen> {
                   );
                   return;
                 }
-                final ok = await showDialog<bool>(
-                  context: ctx,
-                  builder: (dCtx) => AlertDialog(
-                    title: const Text('Delete Commodity?'),
-                    content: Text(
-                      'Are you sure you want to delete "${item.commodity}"?',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(dCtx).pop(false),
-                        child: const Text('No'),
-                      ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AdminColors.danger,
-                        ),
-                        onPressed: () => Navigator.of(dCtx).pop(true),
-                        child: const Text('Yes'),
-                      ),
-                    ],
-                  ),
-                );
-                if (ok != true) return;
-                await ref
-                    .read(ratesRepositoryProvider)
-                    .deleteRate(item.id, allRates);
-                ref.invalidate(ratesListProvider);
                 if (ctx.mounted) Navigator.of(ctx).pop();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('"${item.commodity}" deleted')),
-                  );
-                }
+                if (!mounted) return;
+                confirmDeleteWithSnackBar(
+                  context,
+                  label: item.commodity,
+                  onConfirm: () async {
+                    await ref
+                        .read(ratesRepositoryProvider)
+                        .deleteRate(item.id, allRates);
+                    await EditHistoryStore.log(
+                      category: 'account',
+                      action: 'Deleted',
+                      title: '${item.category} • ${item.commodity}',
+                      changes: 'Deleted rate ₹${item.todayRate} ${item.unit}',
+                      changedBy:
+                          ref.read(adminAuthProvider).admin?.fullName ?? '',
+                    );
+                    ref.invalidate(ratesListProvider);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('"${item.commodity}" deleted')),
+                      );
+                    }
+                  },
+                );
               },
             ),
             TextButton(

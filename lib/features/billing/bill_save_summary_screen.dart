@@ -89,6 +89,7 @@ class BillSaveSummaryScreen extends StatefulWidget {
   final List<EmployeeModel> employees;
   final String initialPhone;
   final String initialBuyer;
+  final String initialNotes;
   final String? initialBillerId;
   final String? initialCashierId;
   final String draftKey;
@@ -96,6 +97,7 @@ class BillSaveSummaryScreen extends StatefulWidget {
   final bool viewOnly;
   final VoidCallback? onViewNext;
   final VoidCallback? onRequestEdit;
+  final Future<void> Function(BillSaveSummaryResult result)? onCompleteSave;
 
   const BillSaveSummaryScreen({
     super.key,
@@ -103,6 +105,7 @@ class BillSaveSummaryScreen extends StatefulWidget {
     required this.employees,
     this.initialPhone = '',
     this.initialBuyer = '',
+    this.initialNotes = '',
     this.initialBillerId,
     this.initialCashierId,
     this.draftKey = 'quick_bill',
@@ -110,6 +113,7 @@ class BillSaveSummaryScreen extends StatefulWidget {
     this.viewOnly = false,
     this.onViewNext,
     this.onRequestEdit,
+    this.onCompleteSave,
   });
 
   @override
@@ -139,12 +143,18 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   String? _billerId;
   String? _paymentError;
   String? _promiseError;
+  String? _saveError;
+  bool _saving = false;
   bool _syncing = false;
   List<Map<String, dynamic>> _customers = const [];
   bool _showPhoneSuggestions = false;
   final _phoneLayerLink = LayerLink();
   final _phoneRowKey = GlobalKey();
   OverlayEntry? _phoneOverlayEntry;
+  bool _showBuyerSuggestions = false;
+  final _buyerLayerLink = LayerLink();
+  final _buyerRowKey = GlobalKey();
+  OverlayEntry? _buyerOverlayEntry;
 
   bool _completed = false;
 
@@ -153,6 +163,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     super.initState();
     _phoneCtrl = TextEditingController(text: widget.initialPhone);
     _buyerCtrl = TextEditingController(text: widget.initialBuyer);
+    _notesCtrl.text = widget.initialNotes;
     _billerId = widget.initialBillerId;
     final cached = _BillSummaryDraftStore.getCached(widget.draftKey);
     if (cached != null) {
@@ -255,6 +266,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
   void dispose() {
     if (!_completed) _persistLocalDraft();
     _removePhoneOverlay();
+    _removeBuyerOverlay();
     _phoneCtrl.dispose();
     _buyerCtrl.dispose();
     _addr1Ctrl.dispose();
@@ -400,18 +412,20 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
 
   static bool _isValidPromiseDate(String raw) {
     final parts = raw.trim().split('/');
-    if (parts.length != 3 || parts[2].length != 4) return false;
+    if (parts.length != 3 || parts[2].length != 2) return false;
     final d = int.tryParse(parts[0]);
     final m = int.tryParse(parts[1]);
-    final y = int.tryParse(parts[2]);
-    if (d == null || m == null || y == null || m < 1 || m > 12 || d < 1) {
+    final yy = int.tryParse(parts[2]);
+    if (d == null || m == null || yy == null || m < 1 || m > 12 || d < 1) {
       return false;
     }
+    final y = 2000 + yy;
     final parsed = DateTime(y, m, d);
     return parsed.year == y && parsed.month == m && parsed.day == d;
   }
 
-  void _submitUpdate({bool isComplete = false, double grandTotal = 0}) {
+  Future<void> _submitUpdate({bool isComplete = false, double grandTotal = 0}) async {
+    if (_saving) return;
     final gstin = _gstinCtrl.text.trim().toUpperCase();
     if (!_isValidGstin(gstin)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -437,7 +451,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       final promErr = balance > 0.01
           ? (promText.isEmpty
                 ? 'Enter promise date for balance'
-                : (!hasValidPromiseDate ? 'Enter valid DD/MM/YYYY date' : null))
+                : (!hasValidPromiseDate ? 'Enter valid DD/MM/YY date' : null))
           : null;
       if (payErr != null || promErr != null) {
         setState(() {
@@ -449,34 +463,58 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     }
 
     final addr = _addr1Ctrl.text.trim();
+    final result = BillSaveSummaryResult(
+      phone: _phoneCtrl.text.trim(),
+      buyer: _buyerCtrl.text.trim(),
+      address: addr,
+      state: _stateCtrl.text.trim(),
+      gstin: gstin,
+      billLessPercent: _d(_lessPctCtrl),
+      billLessAmount: _d(_lessAmtCtrl),
+      cashAmount: _d(_cashCtrl),
+      upiAmount: _d(_upiCtrl),
+      bankAmount: _d(_bankCtrl),
+      promiseDate:
+          ((grandTotal - (_d(_cashCtrl) + _d(_upiCtrl) + _d(_bankCtrl))) <=
+              0.01)
+          ? ''
+          : _promiseCtrl.text.trim(),
+      billerId: _billerId,
+      cashierId: widget.initialCashierId,
+      notes: _notesCtrl.text.trim(),
+      isComplete: isComplete,
+    );
+
+    if (isComplete && widget.onCompleteSave != null) {
+      setState(() {
+        _saving = true;
+        _saveError = null;
+      });
+      try {
+        await widget.onCompleteSave!(result);
+        _completed = true;
+        await _BillSummaryDraftStore.clear(widget.draftKey);
+        if (mounted) Navigator.of(context).pop(result);
+      } catch (e) {
+        final msg = SupabaseService.readableError(e);
+        if (!mounted) return;
+        setState(() {
+          _saving = false;
+          _saveError = msg;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bill save failed: $msg')),
+        );
+      }
+      return;
+    }
+
     if (isComplete) {
       _completed = true;
       _BillSummaryDraftStore.clear(widget.draftKey);
     }
 
-    Navigator.of(context).pop(
-      BillSaveSummaryResult(
-        phone: _phoneCtrl.text.trim(),
-        buyer: _buyerCtrl.text.trim(),
-        address: addr,
-        state: _stateCtrl.text.trim(),
-        gstin: gstin,
-        billLessPercent: _d(_lessPctCtrl),
-        billLessAmount: _d(_lessAmtCtrl),
-        cashAmount: _d(_cashCtrl),
-        upiAmount: _d(_upiCtrl),
-        bankAmount: _d(_bankCtrl),
-        promiseDate:
-            ((grandTotal - (_d(_cashCtrl) + _d(_upiCtrl) + _d(_bankCtrl))) <=
-                0.01)
-            ? ''
-            : _promiseCtrl.text.trim(),
-        billerId: _billerId,
-        cashierId: widget.initialCashierId,
-        notes: _notesCtrl.text.trim(),
-        isComplete: isComplete,
-      ),
-    );
+    Navigator.of(context).pop(result);
   }
 
   @override
@@ -593,7 +631,29 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                 ),
               ),
             ),
-            _sheetInputRow('CUSTOMER NAME', _buyerCtrl),
+            TapRegion(
+              groupId: 'buyer_suggestions',
+              onTapOutside: (_) {
+                if (_showBuyerSuggestions) {
+                  _showBuyerSuggestions = false;
+                  _removeBuyerOverlay();
+                }
+              },
+              child: CompositedTransformTarget(
+                link: _buyerLayerLink,
+                child: KeyedSubtree(
+                  key: _buyerRowKey,
+                  child: _sheetInputRow(
+                    'CUSTOMER NAME',
+                    _buyerCtrl,
+                    onChanged: (val) {
+                      _showBuyerSuggestions = val.trim().isNotEmpty;
+                      _updateBuyerOverlay();
+                    },
+                  ),
+                ),
+              ),
+            ),
             _sheetInputRow('ADDRESS', _addr1Ctrl),
             _sheetInputRow(
               'STATE',
@@ -940,7 +1000,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
                 _promiseCtrl,
                 keyboardType: TextInputType.number,
                 inputFormatters: [_DateSlashInputFormatter()],
-                hintText: 'DD/MM/YYYY',
+                hintText: 'DD/MM/YY',
                 errorText: _promiseError,
               )
             else
@@ -1039,67 +1099,129 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
             color: AdminColors.surface,
             border: Border(top: BorderSide(color: AdminColors.border)),
           ),
-          child: SizedBox(
-            width: double.infinity,
-            height: 46,
-            child: widget.viewOnly
-                ? FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF3E6E58),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_saveError != null && _saveError!.isNotEmpty) ...[
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AdminColors.danger.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: AdminColors.danger.withValues(alpha: 0.45),
                     ),
-                    onPressed: widget.onViewNext,
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                    label: const Text(
-                      'Next',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  )
-                : Row(
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: SizedBox(
-                          height: 46,
-                          child: OutlinedButton.icon(
-                            onPressed: () => Navigator.of(context).pop(),
-                            icon: const Icon(Icons.arrow_back_rounded),
-                            label: const Text(
-                              'Back',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: AdminColors.danger,
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: SizedBox(
-                          height: 46,
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF3E6E58),
-                            ),
-                            onPressed: () => _submitUpdate(
-                              isComplete: true,
-                              grandTotal: grandTotal,
-                            ),
-                            icon: const Icon(Icons.arrow_forward_rounded),
-                            label: const Text(
-                              'Save',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
+                        child: Text(
+                          'Save failed (nothing lost): $_saveError',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AdminColors.danger,
                           ),
                         ),
                       ),
                     ],
                   ),
+                ),
+              ],
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: widget.viewOnly
+                    ? FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF3E6E58),
+                        ),
+                        onPressed: widget.onViewNext,
+                        icon: const Icon(Icons.arrow_forward_rounded),
+                        label: const Text(
+                          'Next',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      )
+                    : Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 46,
+                              child: OutlinedButton.icon(
+                                onPressed: _saving
+                                    ? null
+                                    : () => Navigator.of(context).pop(),
+                                icon: const Icon(Icons.arrow_back_rounded),
+                                label: const Text(
+                                  'Back',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: SizedBox(
+                              height: 46,
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: _saveError != null
+                                      ? AdminColors.danger
+                                      : const Color(0xFF3E6E58),
+                                ),
+                                onPressed: _saving
+                                    ? null
+                                    : () => _submitUpdate(
+                                        isComplete: true,
+                                        grandTotal: grandTotal,
+                                      ),
+                                icon: _saving
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.arrow_forward_rounded),
+                                label: Text(
+                                  _saving
+                                      ? 'Saving...'
+                                      : (_saveError != null
+                                            ? 'Retry Save'
+                                            : 'Save'),
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1490,6 +1612,135 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
     Overlay.of(context).insert(_phoneOverlayEntry!);
   }
 
+  void _removeBuyerOverlay() {
+    _buyerOverlayEntry?.remove();
+    _buyerOverlayEntry = null;
+  }
+
+  List<Map<String, dynamic>> _matchingBuyerCustomers() {
+    final nameQ = _buyerCtrl.text.trim().toLowerCase();
+    if (!_showBuyerSuggestions || nameQ.isEmpty) return const [];
+    return _customers.where((c) {
+      final n = (c['name'] as String? ?? '').toLowerCase();
+      final p = (c['phone'] as String? ?? '').toLowerCase();
+      return n.contains(nameQ) || p.contains(nameQ);
+    }).toList();
+  }
+
+  void _updateBuyerOverlay() {
+    final matches = _matchingBuyerCustomers();
+    if (matches.isEmpty || !mounted) {
+      _removeBuyerOverlay();
+      return;
+    }
+    if (_buyerOverlayEntry != null) {
+      _buyerOverlayEntry!.markNeedsBuild();
+      return;
+    }
+    final box = _buyerRowKey.currentContext?.findRenderObject() as RenderBox?;
+    final width = box?.size.width ?? (MediaQuery.sizeOf(context).width - 24);
+    _buyerOverlayEntry = OverlayEntry(
+      builder: (_) {
+        final currentMatches = _matchingBuyerCustomers();
+        if (currentMatches.isEmpty) return const SizedBox.shrink();
+        return Positioned(
+          width: width,
+          child: CompositedTransformFollower(
+            link: _buyerLayerLink,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomLeft,
+            followerAnchor: Alignment.topLeft,
+            offset: const Offset(0, 2),
+            child: TapRegion(
+              groupId: 'buyer_suggestions',
+              child: Material(
+                elevation: 8,
+                borderRadius: BorderRadius.circular(10),
+                color: AdminColors.surface,
+                child: Container(
+                  constraints: const BoxConstraints(maxHeight: 200),
+                  decoration: BoxDecoration(
+                    color: AdminColors.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AdminColors.border),
+                  ),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: EdgeInsets.zero,
+                    itemCount: currentMatches.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, thickness: 0.6),
+                    itemBuilder: (_, idx) {
+                      final c = currentMatches[idx];
+                      final name = (c['name'] as String? ?? '').trim();
+                      final phone = (c['phone'] as String? ?? '').trim();
+                      final addr = (c['address'] as String? ?? '').trim();
+                      final meta = _parseCustomerMeta(c['notes'] as String?);
+                      final subParts = <String>[
+                        if (phone.isNotEmpty) phone,
+                        if (addr.isNotEmpty) addr,
+                        if (meta.state.isNotEmpty) meta.state,
+                      ];
+                      return InkWell(
+                        onTap: () {
+                          FocusScope.of(context).unfocus();
+                          _removeBuyerOverlay();
+                          _applySelectedCustomer(c);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.person_outline_rounded,
+                                size: 18,
+                                color: AdminColors.muted,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name.isEmpty ? 'Unnamed Customer' : name,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AdminColors.charcoal,
+                                      ),
+                                    ),
+                                    if (subParts.isNotEmpty)
+                                      Text(
+                                        subParts.join(' • '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: AdminColors.muted,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    Overlay.of(context).insert(_buyerOverlayEntry!);
+  }
+
   void _applySelectedCustomer(Map<String, dynamic> c) {
     final meta = _parseCustomerMeta(c['notes'] as String?);
     setState(() {
@@ -1500,6 +1751,7 @@ class _BillSaveSummaryScreenState extends State<BillSaveSummaryScreen> {
       _stateCtrl.text = meta.state;
       _gstinCtrl.text = meta.gstin;
       _showPhoneSuggestions = false;
+      _showBuyerSuggestions = false;
     });
   }
 
@@ -2137,7 +2389,7 @@ class _DateSlashInputFormatter extends TextInputFormatter {
     TextEditingValue newValue,
   ) {
     final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
-    final clamped = digits.length > 8 ? digits.substring(0, 8) : digits;
+    final clamped = digits.length > 6 ? digits.substring(0, 6) : digits;
     final buf = StringBuffer();
     for (int i = 0; i < clamped.length; i++) {
       if (i == 2 || i == 4) buf.write('/');

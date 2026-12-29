@@ -3,8 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
+import '../../core/services/app_sync_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
 import '../../core/utils/responsive.dart';
@@ -15,6 +14,8 @@ import '../../shared/admin_shell.dart';
 import '../auth/auth_provider.dart';
 import '../billing/billing_admin_screen.dart';
 import '../items/items_repository.dart';
+import '../roles/role_model.dart';
+import '../roles/roles_screen.dart';
 import '../teams/teams_screen.dart';
 import '../users/employees_repository.dart';
 import 'lead_audit_screen.dart';
@@ -49,10 +50,14 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     'Bridal Set',
   ];
 
+  static const double _roleRowHeight = 32.0;
+  static const Color _sheetYellow = Color(0xFFFFFF00);
+
   final _formKey = GlobalKey<FormState>();
   final _reqKey = GlobalKey();
-  final _reqFocus = FocusNode();
-  bool _showReqSuggestions = false;
+  final _listSearchCtrl = TextEditingController();
+  final _listScrollCtrl = ScrollController();
+  int _activeRow = 0;
   late final TextEditingController _nameCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _reqCtrl;
@@ -106,14 +111,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     _asmId = e?.assemblerId;
     _billerId = e?.billerId;
     _cashierId = e?.cashierId;
-    _reqFocus.addListener(_onReqFocusChanged);
     _loadRecentAssignments();
   }
 
   Future<void> _loadRecentAssignments() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_recentPrefsKey);
+      final raw = await AppSyncStore.getString(_recentPrefsKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
@@ -140,24 +143,14 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     }
     _recentByRole[roleKey] = current;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_recentPrefsKey, jsonEncode(_recentByRole));
+      await AppSyncStore.setString(_recentPrefsKey, jsonEncode(_recentByRole));
     } catch (_) {}
-  }
-
-  void _onReqFocusChanged() {
-    if (!mounted) return;
-    if (_reqFocus.hasFocus && !_showReqSuggestions) {
-      setState(() => _showReqSuggestions = true);
-    } else if (!_reqFocus.hasFocus && _showReqSuggestions) {
-      setState(() => _showReqSuggestions = false);
-    }
   }
 
   @override
   void dispose() {
-    _reqFocus.removeListener(_onReqFocusChanged);
-    _reqFocus.dispose();
+    _listSearchCtrl.dispose();
+    _listScrollCtrl.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _reqCtrl.dispose();
@@ -227,7 +220,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
       return;
     }
     if (_finalRequirementString().isEmpty) {
-      _formKey.currentState!.validate();
+      setState(() => _activeRow = 0);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please select or enter Customer Requirement.'),
@@ -242,7 +235,6 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
           curve: Curves.easeOut,
         );
       }
-      _reqFocus.requestFocus();
       return;
     }
     if (!_formKey.currentState!.validate()) return;
@@ -390,227 +382,29 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
         : null;
     final showBillBtn = existingLeadBill == null && canCreateBill;
     final employees = ref.watch(employeesListProvider).value ?? [];
+    final roles = ref.watch(rolesListProvider).value ?? const <RoleModel>[];
     final teams = ref.watch(teamsListProvider).value ?? [];
     final suggestions = _allSuggestions();
     final selectedReqs = _selectedReqs.map((s) => s.toLowerCase()).toSet();
 
-    final searchQuery = _reqCtrl.text.trim();
-    final lastToken = searchQuery.toLowerCase();
-
-    Widget stepContainer({
-      required int step,
-      required String label,
-      required IconData icon,
-      required Widget child,
-      List<({String id, String label})> recentItems = const [],
-      String? selectedId,
-      ValueChanged<String>? onRecentTap,
-    }) {
-      return Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-        decoration: BoxDecoration(
-          color: AdminColors.surfaceAlt.withValues(alpha: 0.45),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AdminColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                SizedBox(
-                  width: 118,
-                  child: Row(
-                    children: [
-                      Text(
-                        '$step.',
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: AdminColors.goldDark,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Icon(icon, size: 16, color: AdminColors.goldDark),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: AdminColors.charcoal,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: child),
-              ],
-            ),
-            if (recentItems.isNotEmpty && onRecentTap != null) ...[
-              const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    const Text(
-                      'Recent: ',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AdminColors.muted,
-                      ),
-                    ),
-                    ...recentItems.map((item) {
-                      final isSelected = item.id == selectedId;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () => onRecentTap(item.id),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? AdminColors.goldSoft
-                                  : AdminColors.surface,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: isSelected
-                                    ? AdminColors.goldDark
-                                    : AdminColors.border,
-                              ),
-                            ),
-                            child: Text(
-                              item.label,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: isSelected
-                                    ? FontWeight.w800
-                                    : FontWeight.w600,
-                                color: isSelected
-                                    ? AdminColors.goldDark
-                                    : AdminColors.charcoal,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    Widget compactSelect({
-      required String? selectedLabel,
-      required List<({String? value, String label})> options,
-      required ValueChanged<String?> onSelected,
-    }) {
-      return Builder(
-        builder: (btnCtx) => InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: () async {
-            FocusManager.instance.primaryFocus?.unfocus();
-            final box = btnCtx.findRenderObject() as RenderBox?;
-            final overlay =
-                Overlay.of(btnCtx).context.findRenderObject() as RenderBox?;
-            if (box == null || overlay == null) return;
-            final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
-            final bottomRight = box.localToGlobal(
-              box.size.bottomRight(Offset.zero),
-              ancestor: overlay,
-            );
-            final picked = await showDialog<({String? value})>(
-              context: btnCtx,
-              barrierColor: Colors.transparent,
-              useSafeArea: false,
-              builder: (_) => _SearchableDropdownDialog(
-                topLeft: topLeft,
-                bottomRight: bottomRight,
-                overlaySize: overlay.size,
-                boxWidth: box.size.width,
-                selectedLabel: selectedLabel,
-                options: options,
-              ),
-            );
-            if (picked != null) {
-              onSelected(picked.value);
-            }
-          },
-          child: InputDecorator(
-            isEmpty: selectedLabel == null,
-            decoration: const InputDecoration(
-              hintText: 'Select',
-              hintStyle: TextStyle(fontSize: 13),
-              isDense: true,
-              filled: true,
-              fillColor: AdminColors.surface,
-              contentPadding: EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 12,
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    selectedLabel ?? 'Select',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: selectedLabel == null
-                          ? FontWeight.w400
-                          : FontWeight.w700,
-                      color: selectedLabel == null
-                          ? AdminColors.muted
-                          : Colors.black,
-                    ),
-                  ),
-                ),
-                const Icon(
-                  Icons.arrow_drop_down,
-                  size: 22,
-                  color: AdminColors.muted,
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    List<({String id, String label})> recentEmployeesFor(String roleKey) {
-      final ids = _recentByRole[roleKey] ?? const [];
-      final out = <({String id, String label})>[];
-      for (final id in ids) {
-        final emp = employees.where((e) => e.id == id).firstOrNull;
-        if (emp != null) {
-          out.add((id: emp.id, label: emp.fullName));
-        }
+    void selectActiveRow(int idx) {
+      setState(() {
+        _activeRow = idx.clamp(0, 10);
+        _listSearchCtrl.clear();
+      });
+      if (_listScrollCtrl.hasClients) {
+        _listScrollCtrl.jumpTo(0);
       }
-      return out;
     }
 
-    final recentTeams = <({String id, String label})>[];
-    for (final id in _recentByRole['team'] ?? const []) {
-      final t = teams.where((x) => x.id == id).firstOrNull;
-      if (t != null) {
-        recentTeams.add((id: t.id, label: t.name));
+    void advanceFromRow(int currentIdx) {
+      final next = currentIdx < 10 ? currentIdx + 1 : currentIdx;
+      setState(() {
+        _activeRow = next;
+        _listSearchCtrl.clear();
+      });
+      if (_listScrollCtrl.hasClients) {
+        _listScrollCtrl.jumpTo(0);
       }
     }
 
@@ -624,37 +418,718 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
       if (t?.leaderId != null) {
         _recordRecent('incharge', t!.leaderId);
       }
+      advanceFromRow(3);
     }
 
-    Widget empSelect(
-      int step,
-      String roleKey,
-      String label,
-      IconData icon,
-      String? val,
-      ValueChanged<String?> onCh,
-    ) {
-      final matched = employees.where((e) => e.id == val).firstOrNull;
-      return stepContainer(
-        step: step,
-        label: label,
-        icon: icon,
-        recentItems: recentEmployeesFor(roleKey),
-        selectedId: val,
-        onRecentTap: (id) {
-          onCh(id);
-          _recordRecent(roleKey, id);
-        },
-        child: compactSelect(
-          selectedLabel: matched?.fullName,
-          options: [
-            (value: null, label: 'None'),
-            ...employees.map((e) => (value: e.id, label: e.fullName)),
+    String empNameById(String? id) {
+      if (id == null || id.isEmpty) return '';
+      return employees.where((e) => e.id == id).firstOrNull?.fullName ?? '';
+    }
+
+    void setRoleEmp(int rowIdx, String roleKey, String? id) {
+      setState(() {
+        switch (roleKey) {
+          case 'rm':
+            _rmId = id;
+          case 'receptionist':
+            _recId = id;
+          case 'incharge':
+            _leaderId = id;
+          case 'consultant':
+            _consId = id;
+          case 'salesman':
+            _salesId = id;
+          case 'helper':
+            _helpId = id;
+          case 'assembler':
+            _asmId = id;
+          case 'biller':
+            _billerId = id;
+          case 'cashier':
+            _cashierId = id;
+        }
+      });
+      _recordRecent(roleKey, id);
+      advanceFromRow(rowIdx);
+    }
+
+    String? roleValueFor(String roleKey) => switch (roleKey) {
+      'rm' => _rmId,
+      'receptionist' => _recId,
+      'incharge' => _leaderId,
+      'consultant' => _consId,
+      'salesman' => _salesId,
+      'helper' => _helpId,
+      'assembler' => _asmId,
+      'biller' => _billerId,
+      'cashier' => _cashierId,
+      _ => null,
+    };
+
+    final sheetRows = <({String key, String label, String value})>[
+      (
+        key: 'requirement',
+        label: 'Requirement',
+        value: _finalRequirementString().toUpperCase(),
+      ),
+      (key: 'rm', label: 'Rm', value: empNameById(_rmId).toUpperCase()),
+      (
+        key: 'receptionist',
+        label: 'Receptionist',
+        value: empNameById(_recId).toUpperCase(),
+      ),
+      (
+        key: 'team',
+        label: 'Team',
+        value: (teams.where((t) => t.id == _teamId).firstOrNull?.name ?? '')
+            .toUpperCase(),
+      ),
+      (
+        key: 'incharge',
+        label: 'Incharge',
+        value: empNameById(_leaderId).toUpperCase(),
+      ),
+      (
+        key: 'consultant',
+        label: 'Consultant',
+        value: empNameById(_consId).toUpperCase(),
+      ),
+      (
+        key: 'salesman',
+        label: 'Salesman',
+        value: empNameById(_salesId).toUpperCase(),
+      ),
+      (
+        key: 'helper',
+        label: 'Helper',
+        value: empNameById(_helpId).toUpperCase(),
+      ),
+      (
+        key: 'assembler',
+        label: 'Assembler',
+        value: empNameById(_asmId).toUpperCase(),
+      ),
+      (
+        key: 'biller',
+        label: 'Biller',
+        value: empNameById(_billerId).toUpperCase(),
+      ),
+      (
+        key: 'cashier',
+        label: 'Cashier',
+        value: empNameById(_cashierId).toUpperCase(),
+      ),
+    ];
+
+    Widget buildSheetListPanel() {
+      final activeSpec = sheetRows[_activeRow.clamp(0, 10)];
+      final listQ = _listSearchCtrl.text.trim();
+      final listQLower = listQ.toLowerCase();
+      final entries = <Widget>[];
+
+      Widget listItemTile({
+        required String text,
+        required VoidCallback onTap,
+        bool bold = false,
+        bool selected = false,
+        bool indented = false,
+        bool muted = false,
+        IconData? leadingIcon,
+      }) {
+        return InkWell(
+          onTap: onTap,
+          child: Container(
+            width: double.infinity,
+            padding: EdgeInsets.fromLTRB(indented ? 16 : 8, 5, 6, 5),
+            color: selected
+                ? AdminColors.charcoal.withValues(alpha: 0.12)
+                : Colors.transparent,
+            child: Row(
+              children: [
+                if (leadingIcon != null) ...[
+                  Icon(leadingIcon, size: 13, color: AdminColors.charcoal),
+                  const SizedBox(width: 4),
+                ],
+                Expanded(
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: bold || selected
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      color: muted ? Colors.black54 : AdminColors.charcoal,
+                    ),
+                  ),
+                ),
+                if (selected)
+                  const Icon(
+                    Icons.check_rounded,
+                    size: 13,
+                    color: AdminColors.charcoal,
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+
+      if (activeSpec.key == 'requirement') {
+        final reqQ = listQ.isNotEmpty ? listQ : _reqCtrl.text.trim();
+        final reqQLower = reqQ.toLowerCase();
+        final filteredReqs = suggestions
+            .where(
+              (s) => reqQLower.isEmpty || s.toLowerCase().contains(reqQLower),
+            )
+            .toList();
+        final exactMatch = suggestions.any(
+          (s) => s.toLowerCase() == reqQLower,
+        );
+        if (reqQ.isNotEmpty && !exactMatch) {
+          entries.add(
+            listItemTile(
+              text: 'Add "$reqQ"',
+              bold: true,
+              leadingIcon: Icons.add_circle_outline_rounded,
+              onTap: () {
+                _toggleRequirement(reqQ, clearSearch: true);
+                advanceFromRow(0);
+              },
+            ),
+          );
+        }
+        for (final req in filteredReqs) {
+          final isSel = selectedReqs.contains(req.toLowerCase());
+          entries.add(
+            listItemTile(
+              text: req.toLowerCase(),
+              selected: isSel,
+              onTap: () {
+                _toggleRequirement(req, clearSearch: true);
+                if (!isSel) {
+                  advanceFromRow(0);
+                }
+              },
+            ),
+          );
+        }
+      } else if (activeSpec.key == 'team') {
+        entries.add(
+          listItemTile(
+            text: 'None',
+            muted: true,
+            selected: _teamId == null || _teamId!.isEmpty,
+            onTap: () => selectTeam(null),
+          ),
+        );
+        for (final t in teams) {
+          if (listQLower.isNotEmpty &&
+              !t.name.toLowerCase().contains(listQLower)) {
+            continue;
+          }
+          entries.add(
+            listItemTile(
+              text: t.name.toUpperCase(),
+              bold: true,
+              selected: _teamId == t.id,
+              onTap: () => selectTeam(t.id),
+            ),
+          );
+        }
+      } else {
+        final roleKey = activeSpec.key;
+        final currentVal = roleValueFor(roleKey);
+        final recentIds = _recentByRole[roleKey] ?? const [];
+        final roleIds = matchingEmployeeIdsForRole(
+          roleKey: roleKey,
+          employees: employees,
+          roles: roles,
+        );
+
+        entries.add(
+          listItemTile(
+            text: 'None',
+            muted: true,
+            selected: currentVal == null || currentVal.isEmpty,
+            onTap: () => setRoleEmp(_activeRow, roleKey, null),
+          ),
+        );
+
+        bool isRoleNamedTeam(TeamModel t) {
+          final tn = t.name.trim().toLowerCase();
+          if (tn.isEmpty) return false;
+          if (roleKey == 'rm') {
+            return tn == 'rm' ||
+                tn.startsWith('rm ') ||
+                tn.endsWith(' rm') ||
+                tn.contains(' rm ') ||
+                tn.contains('relationship');
+          }
+          if (roleKey == 'incharge') {
+            return tn.contains('incharge') || tn.contains('leader');
+          }
+          return tn.contains(roleKey);
+        }
+
+        List<({String id, String name})> membersOfTeam(TeamModel t) {
+          final out = <({String id, String name})>[...t.members];
+          final lid = t.leaderId?.trim() ?? '';
+          if (lid.isNotEmpty && !out.any((m) => m.id == lid)) {
+            final lName = (t.leaderName?.trim().isNotEmpty == true)
+                ? t.leaderName!.trim()
+                : empNameById(lid);
+            if (lName.isNotEmpty) {
+              out.insert(0, (id: lid, name: lName));
+            }
+          }
+          return out;
+        }
+
+        final priorityTeams = teams.where(isRoleNamedTeam).toList();
+        final otherTeams = teams.where((t) => !isRoleNamedTeam(t)).toList();
+        final inAnyTeam = <String>{};
+        final shownInPriorityTeam = <String>{};
+
+        void addTeamBlock(TeamModel team, {required bool isPriority}) {
+          final teamNameLower = team.name.trim().toLowerCase();
+          final teamMatchesQuery =
+              listQLower.isNotEmpty && teamNameLower.contains(listQLower);
+          final allMembers = membersOfTeam(team);
+          for (final m in allMembers) {
+            inAnyTeam.add(m.id);
+          }
+          final members = allMembers
+              .where(
+                (m) =>
+                    listQLower.isEmpty ||
+                    teamMatchesQuery ||
+                    m.name.toLowerCase().contains(listQLower),
+              )
+              .toList();
+          if (members.isEmpty) return;
+          entries.add(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 7, 6, 2),
+              child: Text(
+                team.name.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w900,
+                  color: AdminColors.charcoal,
+                ),
+              ),
+            ),
+          );
+          for (final m in members) {
+            if (isPriority) shownInPriorityTeam.add(m.id);
+            entries.add(
+              listItemTile(
+                text: m.name.toLowerCase(),
+                indented: true,
+                selected: currentVal == m.id,
+                onTap: () => setRoleEmp(_activeRow, roleKey, m.id),
+              ),
+            );
+          }
+        }
+
+        // 1. Role-named team first (e.g. RM team at the very top when tapping RM).
+        for (final team in priorityTeams) {
+          addTeamBlock(team, isPriority: true);
+        }
+
+        // 2. Top picks: recent selections + users matching this role.
+        final topSeen = <String>{...shownInPriorityTeam};
+        final topEmployees = <dynamic>[];
+        for (final id in recentIds) {
+          final emp = employees.where((e) => e.id == id).firstOrNull;
+          if (emp != null &&
+              (listQLower.isEmpty ||
+                  emp.fullName.toLowerCase().contains(listQLower)) &&
+              topSeen.add(emp.id)) {
+            topEmployees.add(emp);
+          }
+        }
+        for (final emp in employees) {
+          if (roleIds.contains(emp.id) &&
+              (listQLower.isEmpty ||
+                  emp.fullName.toLowerCase().contains(listQLower)) &&
+              topSeen.add(emp.id)) {
+            topEmployees.add(emp);
+          }
+        }
+        for (final emp in topEmployees) {
+          entries.add(
+            listItemTile(
+              text: emp.fullName.toLowerCase(),
+              selected: currentVal == emp.id,
+              onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+            ),
+          );
+        }
+
+        // 3. Remaining teams grouped by team name.
+        for (final team in otherTeams) {
+          addTeamBlock(team, isPriority: false);
+        }
+
+        // 4. Any remaining employees not in any team.
+        final ungrouped = employees
+            .where(
+              (e) =>
+                  !inAnyTeam.contains(e.id) &&
+                  (listQLower.isEmpty ||
+                      e.fullName.toLowerCase().contains(listQLower)),
+            )
+            .toList();
+        if (ungrouped.isNotEmpty) {
+          if (teams.isNotEmpty) {
+            entries.add(
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8, 7, 6, 2),
+                child: Text(
+                  'OTHER',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                    color: AdminColors.charcoal,
+                  ),
+                ),
+              ),
+            );
+          }
+          for (final emp in ungrouped) {
+            entries.add(
+              listItemTile(
+                text: emp.fullName.toLowerCase(),
+                indented: teams.isNotEmpty,
+                selected: currentVal == emp.id,
+                onTap: () => setRoleEmp(_activeRow, roleKey, emp.id),
+              ),
+            );
+          }
+        }
+      }
+
+      if (entries.isEmpty) {
+        entries.add(
+          const Padding(
+            padding: EdgeInsets.all(10),
+            child: Text(
+              'No match',
+              style: TextStyle(fontSize: 11.5, color: Colors.black54),
+            ),
+          ),
+        );
+      }
+
+      return Container(
+        color: _sheetYellow,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
+              child: SizedBox(
+                height: 28,
+                child: TextField(
+                  controller: _listSearchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AdminColors.charcoal,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'Search ${activeSpec.label}...',
+                    hintStyle: const TextStyle(
+                      fontSize: 11,
+                      color: AdminColors.muted,
+                    ),
+                    filled: true,
+                    fillColor: Colors.white,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 14),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
+                    suffixIcon: listQ.isNotEmpty
+                        ? InkWell(
+                            onTap: () =>
+                                setState(() => _listSearchCtrl.clear()),
+                            child: const Icon(Icons.close_rounded, size: 14),
+                          )
+                        : null,
+                    suffixIconConstraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: const BorderSide(
+                        color: Colors.black54,
+                        width: 0.8,
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: const BorderSide(
+                        color: Colors.black54,
+                        width: 0.8,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: const BorderSide(
+                        color: Colors.black,
+                        width: 1.1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Scrollbar(
+                controller: _listScrollCtrl,
+                thumbVisibility: true,
+                child: ListView(
+                  controller: _listScrollCtrl,
+                  padding: const EdgeInsets.only(bottom: 6),
+                  children: entries,
+                ),
+              ),
+            ),
           ],
-          onSelected: (v) {
-            onCh(v);
-            _recordRecent(roleKey, v);
-          },
+        ),
+      );
+    }
+
+    Widget buildRoleMatrixTable() {
+      const borderSide = BorderSide(color: Color(0xFFB8B8B8), width: 0.8);
+      return Container(
+        key: _reqKey,
+        decoration: BoxDecoration(
+          color: AdminColors.surface,
+          border: Border.all(color: const Color(0xFF424242), width: 1.1),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Header row: # | ROLE | USER | LIST
+            Container(
+              height: 28,
+              decoration: const BoxDecoration(
+                color: Color(0xFFEDEDED),
+                border: Border(
+                  bottom: BorderSide(color: Color(0xFF424242), width: 1.1),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  SizedBox(width: 24),
+                  Expanded(
+                    flex: 3,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(left: borderSide),
+                      ),
+                      child: Center(
+                        child: Text(
+                          'ROLE',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 4,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(left: borderSide),
+                      ),
+                      child: Center(
+                        child: Text(
+                          'USER',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 4,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(color: Color(0xFF424242), width: 1.1),
+                        ),
+                      ),
+                      child: Center(
+                        child: Text(
+                          'LIST',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Exactly 11 lines tall â€” right yellow LIST scrolls strictly inside this height.
+            SizedBox(
+              height: _roleRowHeight * sheetRows.length,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    flex: 7,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < sheetRows.length; i++)
+                          Expanded(
+                            child: InkWell(
+                              onTap: () => selectActiveRow(i),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    bottom: i < sheetRows.length - 1
+                                        ? borderSide
+                                        : BorderSide.none,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 24,
+                                      child: Center(
+                                        child: Text(
+                                          '${i + 1}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 3,
+                                      child: Container(
+                                        alignment: Alignment.centerRight,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                        ),
+                                        decoration: const BoxDecoration(
+                                          border: Border(left: borderSide),
+                                        ),
+                                        child: Text(
+                                          sheetRows[i].label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.black,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 4,
+                                      child: Container(
+                                        alignment: Alignment.centerLeft,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                        ),
+                                        color: _activeRow == i
+                                            ? _sheetYellow
+                                            : Colors.transparent,
+                                        child: Row(
+                                          children: [
+                                            const Text(
+                                              '= ',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.black87,
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: Text(
+                                                sheetRows[i].value.isNotEmpty
+                                                    ? sheetRows[i].value
+                                                    : (i == 0 ? 'SELECT *' : ''),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight:
+                                                      sheetRows[i]
+                                                          .value
+                                                          .isNotEmpty
+                                                      ? FontWeight.w800
+                                                      : FontWeight.w500,
+                                                  color:
+                                                      sheetRows[i]
+                                                          .value
+                                                          .isNotEmpty
+                                                      ? Colors.black
+                                                      : AdminColors.muted,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    flex: 4,
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        border: Border(
+                          left: BorderSide(
+                            color: Color(0xFF424242),
+                            width: 1.1,
+                          ),
+                        ),
+                      ),
+                      child: buildSheetListPanel(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       );
     }
@@ -718,7 +1193,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'View only — you do not have Edit permission for Leads.',
+                          'View only â€” you do not have Edit permission for Leads.',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -766,440 +1241,106 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 ),
               ],
 
-              // 1. Customer Requirement (AT TOP) with Searchable Dropdown & Payal Suggestions
+              // 11-row ROLE | USER | LIST matrix (fixed height, scrollable yellow LIST)
               AbsorbPointer(
                 absorbing: !canSave,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    TapRegion(
-                      onTapOutside: (_) {
-                        if (_showReqSuggestions || _reqFocus.hasFocus) {
-                          _reqFocus.unfocus();
-                          setState(() => _showReqSuggestions = false);
+                    TextField(
+                      controller: _reqCtrl,
+                      textInputAction: TextInputAction.done,
+                      onTap: () {
+                        if (_activeRow != 0) {
+                          selectActiveRow(0);
                         }
                       },
-                      child: Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.diamond_outlined,
-                                    size: 16,
+                      onChanged: (_) {
+                        setState(() {
+                          _activeRow = 0;
+                          _listSearchCtrl.clear();
+                        });
+                        if (_listScrollCtrl.hasClients) {
+                          _listScrollCtrl.jumpTo(0);
+                        }
+                      },
+                      onSubmitted: (val) {
+                        final clean = val.trim();
+                        if (clean.isNotEmpty) {
+                          _toggleRequirement(clean, clearSearch: true);
+                          advanceFromRow(0);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Search Customer Requirement *',
+                        hintText: 'Type e.g. Payal, Ring, Earrings...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
+                        suffixIcon: _reqCtrl.text.isNotEmpty
+                            ? IconButton(
+                                tooltip: 'Clear',
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () =>
+                                    setState(() => _reqCtrl.clear()),
+                              )
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    buildRoleMatrixTable(),
+                    if (_selectedReqs.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 5,
+                        children: [
+                          for (final sel in _selectedReqs)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => _toggleRequirement(sel),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AdminColors.goldSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
                                     color: AdminColors.goldDark,
                                   ),
-                                  const SizedBox(width: 5),
-                                  const Text(
-                                    'Customer Requirement',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 13.5,
-                                      color: AdminColors.charcoal,
-                                    ),
-                                  ),
-                                  if (_selectedReqs.isNotEmpty) ...[
-                                    const Spacer(),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 7,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: AdminColors.goldSoft,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Text(
-                                        '${_selectedReqs.length} selected',
-                                        style: const TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: AdminColors.goldDark,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              TextFormField(
-                                key: _reqKey,
-                                controller: _reqCtrl,
-                                focusNode: _reqFocus,
-                                textInputAction: TextInputAction.done,
-                                onTap: () {
-                                  if (!_showReqSuggestions) {
-                                    setState(() => _showReqSuggestions = true);
-                                  }
-                                },
-                                onChanged: (_) => setState(() {
-                                  _showReqSuggestions = true;
-                                }),
-                                onFieldSubmitted: (value) {
-                                  if (value.trim().isNotEmpty) {
-                                    _toggleRequirement(
-                                      value,
-                                      clearSearch: true,
-                                    );
-                                  }
-                                },
-                                decoration: InputDecoration(
-                                  labelText: 'Search or Select Requirement *',
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 9,
-                                  ),
-                                  floatingLabelBehavior:
-                                      _selectedReqs.isNotEmpty
-                                      ? FloatingLabelBehavior.always
-                                      : FloatingLabelBehavior.auto,
-                                  hintText: _selectedReqs.isNotEmpty
-                                      ? _selectedReqs.join(', ')
-                                      : 'Type e.g. Payal, Ring, Earrings...',
-                                  hintStyle: _selectedReqs.isNotEmpty
-                                      ? const TextStyle(
-                                          color: AdminColors.charcoal,
-                                          fontWeight: FontWeight.w600,
-                                        )
-                                      : null,
-                                  prefixIcon: const Icon(Icons.search_rounded),
-                                  suffixIcon:
-                                      (_reqCtrl.text.isNotEmpty ||
-                                          _selectedReqs.isNotEmpty)
-                                      ? IconButton(
-                                          tooltip: _reqCtrl.text.isNotEmpty
-                                              ? 'Clear search'
-                                              : 'Clear all selected',
-                                          icon: const Icon(
-                                            Icons.clear,
-                                            size: 18,
-                                          ),
-                                          onPressed: () => setState(() {
-                                            if (_reqCtrl.text.isNotEmpty) {
-                                              _reqCtrl.clear();
-                                            } else {
-                                              _selectedReqs.clear();
-                                            }
-                                          }),
-                                        )
-                                      : null,
                                 ),
-                                validator: (_) {
-                                  if (_selectedReqs.isEmpty &&
-                                      _reqCtrl.text.trim().isEmpty) {
-                                    return 'Requirement is required';
-                                  }
-                                  return null;
-                                },
-                              ),
-                              if (_selectedReqs.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 5,
-                                  runSpacing: 5,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    for (final sel in _selectedReqs)
-                                      InkWell(
-                                        borderRadius: BorderRadius.circular(8),
-                                        onTap: () => _toggleRequirement(sel),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 4,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: AdminColors.goldSoft,
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                            border: Border.all(
-                                              color: AdminColors.goldDark,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                sel,
-                                                style: const TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: AdminColors.goldDark,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              const Icon(
-                                                Icons.close_rounded,
-                                                size: 13,
-                                                color: AdminColors.goldDark,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
+                                    Text(
+                                      sel,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: AdminColors.goldDark,
                                       ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    const Icon(
+                                      Icons.close_rounded,
+                                      size: 12,
+                                      color: AdminColors.goldDark,
+                                    ),
                                   ],
                                 ),
-                              ],
-
-                              // Filtered requirement chips container (only shown when field is tapped/focused)
-                              if (_showReqSuggestions) ...[
-                                const SizedBox(height: 6),
-                                Builder(
-                                  builder: (_) {
-                                    final available = suggestions
-                                        .where(
-                                          (s) => !selectedReqs.contains(
-                                            s.toLowerCase(),
-                                          ),
-                                        )
-                                        .toList();
-                                    final isExactExisting = suggestions.any(
-                                      (s) => s.toLowerCase() == lastToken,
-                                    );
-                                    final quickItems = lastToken.isEmpty
-                                        ? available.take(10).toList()
-                                        : available
-                                              .where(
-                                                (s) => s.toLowerCase().contains(
-                                                  lastToken,
-                                                ),
-                                              )
-                                              .toList();
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Wrap(
-                                          spacing: 5,
-                                          runSpacing: 5,
-                                          children: [
-                                            for (final item in quickItems)
-                                              InkWell(
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                                onTap: () => _toggleRequirement(
-                                                  item,
-                                                  clearSearch:
-                                                      lastToken.isNotEmpty,
-                                                ),
-                                                child: Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 5,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    color: AdminColors.surface,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          8,
-                                                        ),
-                                                    border: Border.all(
-                                                      color: AdminColors.border,
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    item,
-                                                    style: const TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      color:
-                                                          AdminColors.charcoal,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                        if (lastToken.isNotEmpty &&
-                                            !isExactExisting)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              top: 4,
-                                            ),
-                                            child: InkWell(
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                              onTap: () => _toggleRequirement(
-                                                searchQuery,
-                                                clearSearch: true,
-                                              ),
-                                              child: Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 10,
-                                                      vertical: 6,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  color: AdminColors.goldSoft,
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
-                                                  border: Border.all(
-                                                    color: AdminColors.goldDark,
-                                                  ),
-                                                ),
-                                                child: Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    const Icon(
-                                                      Icons
-                                                          .add_circle_outline_rounded,
-                                                      size: 15,
-                                                      color:
-                                                          AdminColors.goldDark,
-                                                    ),
-                                                    const SizedBox(width: 6),
-                                                    Text(
-                                                      'Add "$searchQuery"',
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: AdminColors
-                                                            .goldDark,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    );
-                                  },
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-
-                    // 2. Customer Information
-
-                    // 3. Lead Status & Team Assignment
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Lead Status & Team Assignment',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13.5,
-                                color: AdminColors.charcoal,
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            empSelect(
-                              1,
-                              'rm',
-                              'RM',
-                              Icons.badge_outlined,
-                              _rmId,
-                              (v) => setState(() => _rmId = v),
-                            ),
-                            empSelect(
-                              2,
-                              'receptionist',
-                              'Receptionist',
-                              Icons.support_agent_outlined,
-                              _recId,
-                              (v) => setState(() => _recId = v),
-                            ),
-                            stepContainer(
-                              step: 3,
-                              label: 'Team',
-                              icon: Icons.groups_outlined,
-                              recentItems: recentTeams,
-                              selectedId: _teamId,
-                              onRecentTap: selectTeam,
-                              child: compactSelect(
-                                selectedLabel: teams
-                                    .where((t) => t.id == _teamId)
-                                    .firstOrNull
-                                    ?.name,
-                                options: [
-                                  (value: null, label: 'None'),
-                                  ...teams.map(
-                                    (t) => (value: t.id, label: t.name),
-                                  ),
-                                ],
-                                onSelected: selectTeam,
-                              ),
-                            ),
-                            empSelect(
-                              4,
-                              'incharge',
-                              'Incharge',
-                              Icons.star_outline_rounded,
-                              _leaderId,
-                              (v) => setState(() => _leaderId = v),
-                            ),
-                            empSelect(
-                              5,
-                              'consultant',
-                              'Consultant',
-                              Icons.record_voice_over_outlined,
-                              _consId,
-                              (v) => setState(() => _consId = v),
-                            ),
-                            empSelect(
-                              6,
-                              'salesman',
-                              'Salesman',
-                              Icons.person_outline_rounded,
-                              _salesId,
-                              (v) => setState(() => _salesId = v),
-                            ),
-                            empSelect(
-                              7,
-                              'helper',
-                              'Helper',
-                              Icons.handshake_outlined,
-                              _helpId,
-                              (v) => setState(() => _helpId = v),
-                            ),
-                            empSelect(
-                              8,
-                              'assembler',
-                              'Assembler',
-                              Icons.build_outlined,
-                              _asmId,
-                              (v) => setState(() => _asmId = v),
-                            ),
-                            empSelect(
-                              9,
-                              'biller',
-                              'Biller',
-                              Icons.receipt_long_outlined,
-                              _billerId,
-                              (v) => setState(() => _billerId = v),
-                            ),
-                            empSelect(
-                              10,
-                              'cashier',
-                              'Cashier',
-                              Icons.point_of_sale_outlined,
-                              _cashierId,
-                              (v) => setState(() => _cashierId = v),
-                            ),
-                          ],
-                        ),
+                        ],
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 8),
 
-                    // 4. Notes
+                    // Notes
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(10),
@@ -1361,15 +1502,26 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                         0,
                                         (s, item) => s + _billItemPieces(item),
                                       );
+                                      final bId = (b['id'] as String? ?? '')
+                                          .trim();
+                                      final staffMeta = BillStaffMetaStore.get(
+                                        bId,
+                                      );
                                       final billerId =
-                                          (b['biller_id'] as String? ?? '')
-                                              .trim();
+                                          (staffMeta?.billerId?.isNotEmpty ==
+                                              true)
+                                          ? staffMeta!.billerId!
+                                          : (b['biller_id'] as String? ?? '')
+                                                .trim();
                                       final cashierId =
                                           (b['cashier_id'] as String? ?? '')
                                               .trim();
                                       final rawBillerName =
-                                          (b['biller_name'] as String? ?? '')
-                                              .trim();
+                                          (staffMeta?.billerName.isNotEmpty ==
+                                              true)
+                                          ? staffMeta!.billerName
+                                          : (b['biller_name'] as String? ?? '')
+                                                .trim();
                                       final rawCashierName =
                                           (b['cashier_name'] as String? ?? '')
                                               .trim();
@@ -2016,7 +2168,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                                       const SizedBox(width: 5),
                                                       Expanded(
                                                         child: Text(
-                                                          '$method${refNo.isNotEmpty ? " · $refNo" : ""}',
+                                                          '$method${refNo.isNotEmpty ? " Â· $refNo" : ""}',
                                                           style: const TextStyle(
                                                             fontSize: 11.5,
                                                             fontWeight:
@@ -2568,6 +2720,7 @@ class BillVersionsScreenState extends State<BillVersionsScreen> {
 
           final versionBill = <String, dynamic>{
             ...widget.bill,
+            '_is_historical_version': true,
             'bill_date': AppFormat.istIso(v.timestamp),
             'final_amount': v.amount,
             if (v.billerName.isNotEmpty) 'biller_name': v.billerName,
@@ -2660,13 +2813,13 @@ class BillVersionsScreenState extends State<BillVersionsScreen> {
                       children: [
                         if (amtChanged)
                           diffBadge(
-                            'Amt: ${prev.amount.toStringAsFixed(0)} → ${v.amount.toStringAsFixed(0)} (${amtDiff > 0 ? '+' : ''}${amtDiff.toStringAsFixed(0)})',
+                            'Amt: ${prev.amount.toStringAsFixed(0)} â†’ ${v.amount.toStringAsFixed(0)} (${amtDiff > 0 ? '+' : ''}${amtDiff.toStringAsFixed(0)})',
                             const Color(0xFFFFF8D6),
                             const Color(0xFF9A6700),
                           ),
                         if (qtyChanged)
                           diffBadge(
-                            'Qty: ${prevQStr}pc → ${qStr}pc',
+                            'Qty: ${prevQStr}pc â†’ ${qStr}pc',
                             const Color(0xFFE3F2FD),
                             const Color(0xFF1565C0),
                           ),
@@ -2830,7 +2983,7 @@ class BillVersionsScreenState extends State<BillVersionsScreen> {
                                   flex: 2,
                                   child: Text(
                                     priceChanged
-                                        ? '${prevPrice.toStringAsFixed(0)}→${price.toStringAsFixed(0)}'
+                                        ? '${prevPrice.toStringAsFixed(0)}â†’${price.toStringAsFixed(0)}'
                                         : AppFormat.inrExact(price),
                                     textAlign: TextAlign.right,
                                     style: TextStyle(
@@ -2848,7 +3001,7 @@ class BillVersionsScreenState extends State<BillVersionsScreen> {
                                   flex: 2,
                                   child: Text(
                                     itemQtyChanged
-                                        ? '${fQ(prevEffQ)}→${fQ(effQ)}$unit'
+                                        ? '${fQ(prevEffQ)}â†’${fQ(effQ)}$unit'
                                         : '${fQ(effQ)} $unit',
                                     textAlign: TextAlign.right,
                                     style: TextStyle(
@@ -2866,7 +3019,7 @@ class BillVersionsScreenState extends State<BillVersionsScreen> {
                                   flex: 3,
                                   child: Text(
                                     itemAmtChanged
-                                        ? '${prevAmt.toStringAsFixed(0)}→${amt.toStringAsFixed(0)}'
+                                        ? '${prevAmt.toStringAsFixed(0)}â†’${amt.toStringAsFixed(0)}'
                                         : AppFormat.inrExact(amt),
                                     textAlign: TextAlign.right,
                                     style: TextStyle(
@@ -3560,7 +3713,7 @@ class _BillReceiptViewScreen extends StatelessWidget {
                               final subLabel = [
                                 if (varName.isNotEmpty) varName,
                                 if (note.isNotEmpty) note,
-                              ].join(' · ');
+                              ].join(' Â· ');
 
                               return Container(
                                 width: double.infinity,
@@ -4328,192 +4481,6 @@ class _BillReceiptViewScreen extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SearchableDropdownDialog extends StatefulWidget {
-  final Offset topLeft;
-  final Offset bottomRight;
-  final Size overlaySize;
-  final double boxWidth;
-  final String? selectedLabel;
-  final List<({String? value, String label})> options;
-
-  const _SearchableDropdownDialog({
-    required this.topLeft,
-    required this.bottomRight,
-    required this.overlaySize,
-    required this.boxWidth,
-    required this.selectedLabel,
-    required this.options,
-  });
-
-  @override
-  State<_SearchableDropdownDialog> createState() =>
-      _SearchableDropdownDialogState();
-}
-
-class _SearchableDropdownDialogState extends State<_SearchableDropdownDialog> {
-  final _searchCtrl = TextEditingController();
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final viewInsets = MediaQuery.of(context).viewInsets.bottom;
-    final usableBottom = widget.overlaySize.height - viewInsets - 12;
-    final q = _searchCtrl.text.trim().toLowerCase();
-    final filtered = q.isEmpty
-        ? widget.options
-        : widget.options
-              .where((o) => o.label.toLowerCase().contains(q))
-              .toList();
-    const double searchHeaderH = 40;
-    const double rowH = 34;
-    final listH = (filtered.isEmpty ? 1 : filtered.length) * rowH;
-    final desiredH = (searchHeaderH + listH + 4).clamp(80.0, 260.0);
-    final availBelow = usableBottom - (widget.bottomRight.dy + 2);
-    final showBelow =
-        availBelow >= 130 || availBelow >= (widget.topLeft.dy - 16);
-    final maxH = showBelow
-        ? availBelow.clamp(110.0, 260.0)
-        : (widget.topLeft.dy - 16).clamp(110.0, 260.0);
-    final popupH = desiredH.clamp(80.0, maxH);
-    final topPos = showBelow
-        ? (widget.bottomRight.dy + 2).clamp(
-            12.0,
-            (usableBottom - popupH).clamp(12.0, usableBottom),
-          )
-        : (widget.topLeft.dy - popupH - 2).clamp(12.0, usableBottom);
-
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: () => Navigator.of(context).pop(),
-          ),
-        ),
-        Positioned(
-          left: widget.topLeft.dx,
-          top: topPos,
-          width: widget.boxWidth,
-          height: popupH,
-          child: Material(
-            color: AdminColors.surface,
-            elevation: 6,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-              side: const BorderSide(color: AdminColors.border),
-            ),
-            child: Column(
-              children: [
-                SizedBox(
-                  height: searchHeaderH,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (_) => setState(() {}),
-                    style: const TextStyle(fontSize: 12.5),
-                    decoration: InputDecoration(
-                      hintText: 'Search...',
-                      hintStyle: const TextStyle(
-                        fontSize: 12,
-                        color: AdminColors.muted,
-                      ),
-                      isDense: true,
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 10,
-                      ),
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        size: 16,
-                        color: AdminColors.muted,
-                      ),
-                      prefixIconConstraints: const BoxConstraints(
-                        minWidth: 30,
-                        minHeight: 30,
-                      ),
-                      suffixIcon: _searchCtrl.text.isEmpty
-                          ? null
-                          : IconButton(
-                              padding: EdgeInsets.zero,
-                              iconSize: 15,
-                              icon: const Icon(
-                                Icons.close_rounded,
-                                color: AdminColors.muted,
-                              ),
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() {});
-                              },
-                            ),
-                    ),
-                  ),
-                ),
-                const Divider(height: 1, color: AdminColors.border),
-                Expanded(
-                  child: filtered.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'No match',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AdminColors.muted,
-                            ),
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: EdgeInsets.zero,
-                          itemCount: filtered.length,
-                          itemBuilder: (_, idx) {
-                            final opt = filtered[idx];
-                            final isSelected =
-                                opt.label == widget.selectedLabel;
-                            return InkWell(
-                              onTap: () =>
-                                  Navigator.of(context).pop((value: opt.value)),
-                              child: Container(
-                                height: rowH,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                color: isSelected ? AdminColors.goldSoft : null,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  opt.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: isSelected
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: isSelected
-                                        ? AdminColors.goldDark
-                                        : AdminColors.charcoal,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

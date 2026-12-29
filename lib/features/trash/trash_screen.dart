@@ -120,15 +120,41 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
   }
 
   IconData _iconForType(String type) {
-    return switch (type) {
+    return switch (type.toLowerCase()) {
+      'party' || 'customer' => Icons.people_outline_rounded,
       'bill' => Icons.receipt_long_rounded,
       'estimate' => Icons.description_outlined,
       'lead' => Icons.person_outline_rounded,
       'category' => Icons.category_outlined,
       'item' => Icons.diamond_outlined,
       'variant' => Icons.style_outlined,
+      'role' => Icons.badge_outlined,
+      'employee' => Icons.manage_accounts_outlined,
       _ => Icons.delete_outline_rounded,
     };
+  }
+
+  String _labelForType(String type) {
+    return switch (type.toLowerCase()) {
+      'party' || 'customer' => 'Customers',
+      'lead' => 'Leads',
+      'bill' => 'Bills',
+      'estimate' => 'Estimates',
+      'category' => 'Categories',
+      'item' => 'Items',
+      'variant' => 'Variants',
+      'role' => 'Roles',
+      'employee' => 'Staff',
+      _ => type.isEmpty
+          ? 'Other'
+          : '${type[0].toUpperCase()}${type.substring(1)}',
+    };
+  }
+
+  String _filterBucket(String type) {
+    final t = type.toLowerCase();
+    if (t == 'customer') return 'party';
+    return t;
   }
 
   @override
@@ -136,13 +162,30 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
     final all = TrashStore.items;
     final q = _searchCtrl.text.trim().toLowerCase();
     final filtered = all.where((e) {
-      if (_typeFilter != 'all' && e.entityType != _typeFilter) return false;
+      if (_typeFilter != 'all' && _filterBucket(e.entityType) != _typeFilter) {
+        return false;
+      }
       if (q.isEmpty) return true;
       return e.label.toLowerCase().contains(q) ||
           e.subtitle.toLowerCase().contains(q) ||
           e.entityType.toLowerCase().contains(q) ||
           e.deletedBy.toLowerCase().contains(q);
     }).toList();
+
+    final baseOrder = <String>[
+      'party',
+      'lead',
+      'bill',
+      'estimate',
+      'category',
+      'item',
+      'variant',
+    ];
+    final presentKeys = all.map((e) => _filterBucket(e.entityType)).toSet();
+    final filterKeys = <String>[
+      ...baseOrder,
+      ...presentKeys.where((k) => !baseOrder.contains(k)).toList()..sort(),
+    ];
 
     Widget chip(String key, String label, int count) {
       final sel = _typeFilter == key;
@@ -228,36 +271,16 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     children: [
                       chip('all', 'All', all.length),
-                      const SizedBox(width: 6),
-                      chip(
-                        'bill',
-                        'Bills',
-                        all.where((e) => e.entityType == 'bill').length,
-                      ),
-                      const SizedBox(width: 6),
-                      chip(
-                        'estimate',
-                        'Estimates',
-                        all.where((e) => e.entityType == 'estimate').length,
-                      ),
-                      const SizedBox(width: 6),
-                      chip(
-                        'category',
-                        'Categories',
-                        all.where((e) => e.entityType == 'category').length,
-                      ),
-                      const SizedBox(width: 6),
-                      chip(
-                        'item',
-                        'Items',
-                        all.where((e) => e.entityType == 'item').length,
-                      ),
-                      const SizedBox(width: 6),
-                      chip(
-                        'variant',
-                        'Variants',
-                        all.where((e) => e.entityType == 'variant').length,
-                      ),
+                      for (final k in filterKeys) ...[
+                        const SizedBox(width: 6),
+                        chip(
+                          k,
+                          _labelForType(k),
+                          all
+                              .where((e) => _filterBucket(e.entityType) == k)
+                              .length,
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -279,85 +302,115 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                               final item = filtered[idx];
                               final dtStr = DateFormat('dd MMM yy, hh:mm a')
                                   .format(item.deletedAt.toLocal());
-                              return Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AdminColors.dangerSoft.withValues(alpha: 0.45),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: AdminColors.danger.withValues(alpha: 0.3),
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () async {
+                                  final deleted = await Navigator.of(context)
+                                      .push<bool>(
+                                        MaterialPageRoute(
+                                          builder: (_) => _TrashItemDetailScreen(
+                                            item: item,
+                                            typeLabel: _labelForType(
+                                              item.entityType,
+                                            ),
+                                            icon: _iconForType(item.entityType),
+                                          ),
+                                        ),
+                                      );
+                                  if (deleted == true && mounted) {
+                                    setState(() {});
+                                  }
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
                                   ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 18,
-                                      backgroundColor: AdminColors.dangerSoft,
-                                      child: Icon(
-                                        _iconForType(item.entityType),
-                                        size: 18,
-                                        color: AdminColors.danger,
+                                  decoration: BoxDecoration(
+                                    color: AdminColors.dangerSoft.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: AdminColors.danger.withValues(
+                                        alpha: 0.3,
                                       ),
                                     ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            item.label,
-                                            style: const TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w800,
-                                              color: AdminColors.charcoal,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            [
-                                              item.entityType.toUpperCase(),
-                                              if (item.subtitle.isNotEmpty) item.subtitle,
-                                              dtStr,
-                                              if (item.deletedBy.isNotEmpty) 'by ${item.deletedBy}',
-                                            ].join(' • '),
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              color: AdminColors.muted,
-                                            ),
-                                          ),
-                                        ],
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 18,
+                                        backgroundColor: AdminColors.dangerSoft,
+                                        child: Icon(
+                                          _iconForType(item.entityType),
+                                          size: 18,
+                                          color: AdminColors.danger,
+                                        ),
                                       ),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Delete Permanently',
-                                      icon: const Icon(
-                                        Icons.delete_forever_rounded,
-                                        color: AdminColors.danger,
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              item.label,
+                                              style: const TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w800,
+                                                color: AdminColors.charcoal,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              [
+                                                _labelForType(item.entityType)
+                                                    .toUpperCase(),
+                                                if (item.subtitle.isNotEmpty)
+                                                  item.subtitle,
+                                                dtStr,
+                                                if (item.deletedBy.isNotEmpty)
+                                                  'by ${item.deletedBy}',
+                                              ].join(' • '),
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: AdminColors.muted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                      onPressed: () {
-                                        final messenger = ScaffoldMessenger.of(context);
-                                        _confirmPermanentDeleteTwoStep(
-                                          label: item.label,
-                                          onConfirmed: () async {
-                                            await TrashStore.removePermanently(item.id);
-                                            if (mounted) {
-                                              setState(() {});
-                                              messenger.showSnackBar(
-                                                SnackBar(
-                                                  content: Text(
-                                                    '"${item.label}" deleted permanently.',
+                                      IconButton(
+                                        tooltip: 'Delete Permanently',
+                                        icon: const Icon(
+                                          Icons.delete_forever_rounded,
+                                          color: AdminColors.danger,
+                                        ),
+                                        onPressed: () {
+                                          final messenger =
+                                              ScaffoldMessenger.of(context);
+                                          _confirmPermanentDeleteTwoStep(
+                                            label: item.label,
+                                            onConfirmed: () async {
+                                              await TrashStore
+                                                  .removePermanently(item.id);
+                                              if (mounted) {
+                                                setState(() {});
+                                                messenger.showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      '"${item.label}" deleted permanently.',
+                                                    ),
                                                   ),
-                                                ),
-                                              );
-                                            }
-                                          },
-                                        );
-                                      },
-                                    ),
-                                  ],
+                                                );
+                                              }
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               );
                             },
@@ -366,6 +419,274 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                 ),
               ],
             ),
+    );
+  }
+}
+
+class _TrashItemDetailScreen extends StatelessWidget {
+  final TrashItem item;
+  final String typeLabel;
+  final IconData icon;
+
+  const _TrashItemDetailScreen({
+    required this.item,
+    required this.typeLabel,
+    required this.icon,
+  });
+
+  String _formatKey(String raw) {
+    final cleaned = raw.replaceAll('_', ' ').trim();
+    if (cleaned.isEmpty) return raw;
+    return cleaned
+        .split(' ')
+        .map(
+          (w) => w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1)}',
+        )
+        .join(' ');
+  }
+
+  String _formatVal(dynamic v) {
+    if (v == null) return '-';
+    if (v is bool) return v ? 'Yes' : 'No';
+    if (v is Map) {
+      final parts = v.entries
+          .where((e) => e.value != null && e.value.toString().trim().isNotEmpty)
+          .map((e) => '${_formatKey(e.key.toString())}: ${e.value}')
+          .toList();
+      return parts.isEmpty ? '-' : parts.join(', ');
+    }
+    return v.toString().trim().isEmpty ? '-' : v.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dtStr = DateFormat('dd MMM yyyy, hh:mm a')
+        .format(item.deletedAt.toLocal());
+    final payload = item.payload;
+    final listEntries = <MapEntry<String, List<dynamic>>>[];
+    final scalarEntries = <MapEntry<String, dynamic>>[];
+
+    for (final e in payload.entries) {
+      if (e.value == null) continue;
+      if (e.value is String && (e.value as String).trim().isEmpty) continue;
+      if (e.value is List) {
+        if ((e.value as List).isNotEmpty) {
+          listEntries.add(MapEntry(e.key, e.value as List<dynamic>));
+        }
+      } else {
+        scalarEntries.add(e);
+      }
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('$typeLabel Detail'),
+        actions: [
+          IconButton(
+            tooltip: 'Delete Permanently',
+            icon: const Icon(
+              Icons.delete_forever_rounded,
+              color: AdminColors.danger,
+            ),
+            onPressed: () {
+              confirmDeleteWithSnackBar(
+                context,
+                label: '${item.label} permanently',
+                onConfirm: () async {
+                  await TrashStore.removePermanently(item.id);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('"${item.label}" deleted permanently.'),
+                      ),
+                    );
+                    Navigator.of(context).pop(true);
+                  }
+                },
+              );
+            },
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AdminColors.dangerSoft.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: AdminColors.danger.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: AdminColors.dangerSoft,
+                  child: Icon(icon, color: AdminColors.danger),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AdminColors.danger,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          typeLabel.toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        item.label,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: AdminColors.charcoal,
+                        ),
+                      ),
+                      if (item.subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          item.subtitle,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AdminColors.charcoalSoft,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      Text(
+                        'Deleted $dtStr${item.deletedBy.isNotEmpty ? ' • by ${item.deletedBy}' : ''}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AdminColors.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (scalarEntries.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Saved Details',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AdminColors.charcoal,
+                      ),
+                    ),
+                    const Divider(height: 16),
+                    for (final e in scalarEntries)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 128,
+                              child: Text(
+                                _formatKey(e.key),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AdminColors.muted,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: SelectableText(
+                                _formatVal(e.value),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AdminColors.charcoal,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          for (final le in listEntries) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_formatKey(le.key)} (${le.value.length})',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AdminColors.charcoal,
+                      ),
+                    ),
+                    const Divider(height: 14),
+                    for (var i = 0; i < le.value.length; i++)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AdminColors.surfaceAlt,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AdminColors.border),
+                        ),
+                        child: Text(
+                          '${i + 1}. ${_formatVal(le.value[i])}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AdminColors.charcoal,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (scalarEntries.isEmpty && listEntries.isEmpty) ...[
+            const SizedBox(height: 16),
+            const Center(
+              child: Text(
+                'No extra snapshot details saved for this item.',
+                style: TextStyle(fontSize: 12.5, color: AdminColors.muted),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

@@ -12,6 +12,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/services/admin_calculators.dart';
 import '../../core/services/app_sync_store.dart';
 import '../../core/services/connectivity_service.dart';
+import '../../core/services/edit_history_store.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/trash_store.dart';
 import '../../core/theme/admin_theme.dart';
@@ -37,7 +38,14 @@ import 'bill_complete_incentive_screen.dart';
 import 'bill_line_editor_screen.dart';
 import 'bill_save_summary_screen.dart';
 
+int _estimateIdSeq = 0;
+String _newScopedId(String prefix) {
+  _estimateIdSeq = (_estimateIdSeq + 1) % 1000000;
+  return '${prefix}_${DateTime.now().microsecondsSinceEpoch}_$_estimateIdSeq';
+}
+
 class DraftBillLine {
+  final String cartItemId;
   final VariantModel variant;
   final double quantity;
   final double weightGrams;
@@ -71,6 +79,7 @@ class DraftBillLine {
   final String note;
 
   const DraftBillLine({
+    this.cartItemId = '',
     required this.variant,
     required this.quantity,
     required this.weightGrams,
@@ -155,6 +164,7 @@ class DraftBillLine {
   }
 
   DraftBillLine copyWith({
+    String? cartItemId,
     VariantModel? variant,
     double? quantity,
     double? weightGrams,
@@ -190,6 +200,7 @@ class DraftBillLine {
     bool clearManualTotal = false,
   }) {
     return DraftBillLine(
+      cartItemId: cartItemId ?? this.cartItemId,
       variant: variant ?? this.variant,
       quantity: quantity ?? this.quantity,
       weightGrams: weightGrams ?? this.weightGrams,
@@ -226,6 +237,7 @@ class DraftBillLine {
   }
 
   Map<String, dynamic> toJson() => {
+    if (cartItemId.isNotEmpty) 'cart_item_id': cartItemId,
     'variant': variant.toDraftJson(),
     'quantity': quantity,
     'weight_grams': weightGrams,
@@ -258,6 +270,7 @@ class DraftBillLine {
   };
 
   factory DraftBillLine.fromJson(Map<String, dynamic> j) => DraftBillLine(
+    cartItemId: (j['cart_item_id'] as String? ?? '').trim(),
     variant: VariantModel.fromDraftJson(
       Map<String, dynamic>.from(j['variant'] as Map? ?? const {}),
     ),
@@ -313,7 +326,12 @@ class BillingRepository {
   const BillingRepository();
 
   Future<List<Map<String, dynamic>>> fetchBills() async {
-    await BillVersionStore.ensureLoaded();
+    await Future.wait([
+      BillVersionStore.ensureLoaded(),
+      BillStaffMetaStore.ensureLoaded(force: true),
+      BillLinesSnapshotStore.ensureLoaded(force: true),
+      BillItemNoteStore.ensureLoaded(force: true),
+    ]);
     final rows = await SupabaseService.client
         .from('bills')
         .select('*, bill_items(*), payments(*)')
@@ -329,6 +347,8 @@ class BillingRepository {
     String? rmId,
     String? receptionistId,
     String? consultantId,
+    String? billerId,
+    String billerName = '',
     String? cashierId,
     required List<DraftBillLine> lines,
     required bool roundToNearestRupee,
@@ -378,16 +398,26 @@ class BillingRepository {
         ? 'partial'
         : 'unpaid';
 
+    final uuidRe = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    );
+    String? cleanUuid(String? v) {
+      final t = v?.trim() ?? '';
+      return uuidRe.hasMatch(t) ? t : null;
+    }
+
+    final cleanLeadId = cleanUuid(leadId);
+    final cleanExistingBillId = cleanUuid(existingBillId);
     final nowIst = AppFormat.istIso(DateTime.now());
     final billPayload = {
-      'lead_id': leadId,
+      'lead_id': cleanLeadId,
       'customer_id': ?custId,
       'customer_name': customerName.trim(),
       'customer_phone': phone,
-      'rm_id': rmId,
-      'receptionist_id': receptionistId,
-      'consultant_id': consultantId,
-      'cashier_id': cashierId,
+      'rm_id': cleanUuid(rmId),
+      'receptionist_id': cleanUuid(receptionistId),
+      'consultant_id': cleanUuid(consultantId),
+      'cashier_id': cleanUuid(cashierId),
       'subtotal': subtotal,
       'total_discount': totalDiscount,
       'total_value_addition': totalVa,
@@ -400,21 +430,21 @@ class BillingRepository {
       'status': 'confirmed',
       'notes': notes.trim(),
       'updated_at': nowIst,
-      if (existingBillId == null) 'bill_date': nowIst,
+      if (cleanExistingBillId == null) 'bill_date': nowIst,
     };
 
     final Map<String, dynamic> billRow;
-    if (existingBillId != null) {
+    if (cleanExistingBillId != null) {
       await c
           .from('incentive_transactions')
           .delete()
-          .eq('bill_id', existingBillId);
-      await c.from('bill_items').delete().eq('bill_id', existingBillId);
-      await c.from('payments').delete().eq('bill_id', existingBillId);
+          .eq('bill_id', cleanExistingBillId);
+      await c.from('bill_items').delete().eq('bill_id', cleanExistingBillId);
+      await c.from('payments').delete().eq('bill_id', cleanExistingBillId);
       billRow = await c
           .from('bills')
           .update(billPayload)
-          .eq('id', existingBillId)
+          .eq('id', cleanExistingBillId)
           .select()
           .single();
     } else {
@@ -424,214 +454,280 @@ class BillingRepository {
     final billId = billRow['id'] as String;
     final billNo = billRow['bill_number'] as String;
 
-    // Fetch live incentive rules, employees, and teams in parallel
-    final lookupResults = await Future.wait<dynamic>([
-      c.from('incentive_settings').select().eq('is_active', true),
-      c.from('employees').select('id, full_name'),
-      c.from('teams').select('id, name, leader_id'),
-    ]);
-    final rulesRows = lookupResults[0] as List;
-    final empRows = lookupResults[1] as List;
-    final teamRows = lookupResults[2] as List;
+    try {
+      // Fetch live incentive rules, employees, and teams in parallel
+      final lookupResults = await Future.wait<dynamic>([
+        c.from('incentive_settings').select().eq('is_active', true),
+        c.from('employees').select('id, full_name'),
+        c.from('teams').select('id, name, leader_id'),
+      ]);
+      final rulesRows = lookupResults[0] as List;
+      final empRows = lookupResults[1] as List;
+      final teamRows = lookupResults[2] as List;
 
-    final rules = rulesRows
-        .map(
-          (r) => IncentiveRuleInput(
-            roleCode: r['role_code'] as String,
-            roleName: r['role_name'] as String,
-            itemId: r['item_id'] as String?,
-            percentage: (r['percentage'] as num?)?.toDouble() ?? 0,
-            perPieceAmount: (r['per_piece_amount'] as num?)?.toDouble() ?? 0,
-            incentiveBase: r['incentive_base'] as String? ?? 'variant_pool',
-            isActive: r['is_active'] as bool? ?? true,
-          ),
-        )
-        .toList();
+      final rules = rulesRows
+          .map(
+            (r) => IncentiveRuleInput(
+              roleCode: r['role_code'] as String,
+              roleName: r['role_name'] as String,
+              itemId: r['item_id'] as String?,
+              percentage: (r['percentage'] as num?)?.toDouble() ?? 0,
+              perPieceAmount: (r['per_piece_amount'] as num?)?.toDouble() ?? 0,
+              incentiveBase: r['incentive_base'] as String? ?? 'variant_pool',
+              isActive: r['is_active'] as bool? ?? true,
+            ),
+          )
+          .toList();
 
-    final empNames = {
-      for (final e in empRows) e['id'] as String: e['full_name'] as String,
-    };
-    final teamNames = {
-      for (final t in teamRows) t['id'] as String: t['name'] as String,
-    };
-    final teamLeaders = {
-      for (final t in teamRows)
-        if (t['leader_id'] != null) t['id'] as String: t['leader_id'] as String,
-    };
-
-    // Batch-insert all bill_items in a single request
-    final itemPayloads = lines.map((line) {
-      final incentivePool = line.effectiveIncentivePool;
-      return {
-        'bill_id': billId,
-        'category_id': line.variant.categoryId,
-        'item_id': line.variant.itemId,
-        'variant_id': line.variant.id,
-        'category_name': line.variant.categoryName,
-        'item_name': line.variant.itemName,
-        'variant_name': line.variant.variantName,
-        'hsn_code': line.variant.hsnCode,
-        'unit': line.unit.toUpperCase(),
-        'pricing_mode': line.variant.pricingMode,
-        'quantity': line.effectiveQty,
-        'weight_grams': line.weightGrams,
-        'unit_price': line.effectiveRate,
-        'gross_amount': line.totalBeforeLess,
-        'discount_percent': line.less1Percent + line.less2Percent,
-        'discount_amount': line.lessTotal,
-        'value_addition_percent': line.va1Percent + line.va2Percent,
-        'value_addition_amount':
-            (line.va1Amt * line.effectiveQty) + line.va2Amt,
-        'taxable_amount': line.taxableValue,
-        'gst_percent': line.variant.gstPercent,
-        'gst_amount': line.gstAmount,
-        'final_amount': line.lineFinalAmount,
-        'incentive_pool': incentivePool,
-        'salesman_id': line.salesmanId,
-        'helper_id': line.helperId,
-        'assembler_id': line.assemblerId,
-        'team_id': line.teamId,
+      final empNames = {
+        for (final e in empRows) e['id'] as String: e['full_name'] as String,
       };
-    }).toList();
+      final teamNames = {
+        for (final t in teamRows) t['id'] as String: t['name'] as String,
+      };
+      final teamLeaders = {
+        for (final t in teamRows)
+          if (t['leader_id'] != null)
+            t['id'] as String: t['leader_id'] as String,
+      };
 
-    final insertedItems = List<Map<String, dynamic>>.from(
-      await c.from('bill_items').insert(itemPayloads).select() as List,
-    );
+      // Batch-insert all bill_items in a single request
+      final itemPayloads = lines.map((line) {
+        final incentivePool = line.effectiveIncentivePool;
+        return {
+          'bill_id': billId,
+          'category_id': cleanUuid(line.variant.categoryId),
+          'item_id': cleanUuid(line.variant.itemId),
+          'variant_id': cleanUuid(line.variant.id),
+          'category_name': line.variant.categoryName,
+          'item_name': line.variant.itemName,
+          'variant_name': line.variant.variantName,
+          'hsn_code': line.variant.hsnCode,
+          'unit': line.unit.toUpperCase(),
+          'pricing_mode': line.variant.pricingMode,
+          'quantity': line.effectiveQty,
+          'weight_grams': line.weightGrams,
+          'unit_price': line.effectiveRate,
+          'gross_amount': line.totalBeforeLess,
+          'discount_percent': line.less1Percent + line.less2Percent,
+          'discount_amount': line.lessTotal,
+          'value_addition_percent': line.va1Percent + line.va2Percent,
+          'value_addition_amount':
+              (line.va1Amt * line.effectiveQty) + line.va2Amt,
+          'taxable_amount': line.taxableValue,
+          'gst_percent': line.variant.gstPercent,
+          'gst_amount': line.gstAmount,
+          'final_amount': line.lineFinalAmount,
+          'incentive_pool': incentivePool,
+          'salesman_id': cleanUuid(line.salesmanId),
+          'helper_id': cleanUuid(line.helperId),
+          'assembler_id': cleanUuid(line.assemblerId),
+          'team_id': cleanUuid(line.teamId),
+        };
+      }).toList();
 
-    // Prepare batched inventory, incentive, and payment writes
-    final allInsertedShares = <Map<String, dynamic>>[];
-    final invTxRows = <Map<String, dynamic>>[];
-    final stockFutures = <Future<dynamic>>[];
-
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      final itemRow = insertedItems[i];
-      final incentivePool = line.effectiveIncentivePool;
-
-      final nextQty = (line.variant.availableQty - line.effectiveQty).clamp(
-        0.0,
-        9999999.0,
-      );
-      stockFutures.add(
-        c
-            .from('item_variants')
-            .update({'available_qty': nextQty})
-            .eq('id', line.variant.id),
-      );
-      stockFutures.add(
-        c.from('inventory').upsert({
-          'variant_id': line.variant.id,
-          'quantity': nextQty,
-        }, onConflict: 'variant_id'),
-      );
-      invTxRows.add({
-        'variant_id': line.variant.id,
-        'tx_type': 'sale',
-        'quantity_change': -line.effectiveQty,
-        'balance_after': nextQty,
-        'reference_type': 'bill',
-        'reference_id': billId,
-        'notes': 'Sold on $billNo',
-      });
-
-      final assigned = <String, ({String id, String name})>{};
-      void addRole(String code, String? id) {
-        if (id != null && empNames.containsKey(id)) {
-          assigned[code] = (id: id, name: empNames[id]!);
-        }
-      }
-
-      addRole('rm', rmId);
-      addRole('receptionist', receptionistId);
-      addRole('consultant', consultantId);
-      addRole('cashier', cashierId);
-      addRole('salesman', line.salesmanId);
-      addRole('helper', line.helperId);
-      addRole('assembler', line.assemblerId);
-      final tId = line.teamId;
-      if (tId != null && teamNames.containsKey(tId)) {
-        final tLeader = teamLeaders[tId];
-        if (tLeader != null && empNames.containsKey(tLeader)) {
-          assigned['team'] = (id: tLeader, name: teamNames[tId]!);
-        }
-      }
-
-      final shares = AdminIncentiveCalculator.distributeForBillItem(
-        rules: rules,
-        assignedByRole: assigned,
-        itemId: line.variant.itemId,
-        quantity: line.effectivePieces,
-        incentivePool: incentivePool,
-        taxableAmount: line.taxableValue,
-        finalAmount: line.lineFinalAmount,
+      final insertedItems = List<Map<String, dynamic>>.from(
+        await c.from('bill_items').insert(itemPayloads).select() as List,
       );
 
-      if (shares.isNotEmpty) {
-        allInsertedShares.addAll(
-          shares.map(
-            (s) => {
-              'bill_id': billId,
-              'bill_item_id': itemRow['id'],
-              'bill_number': billNo,
-              'employee_id': s.employeeId,
-              'employee_name': s.employeeName,
-              'role_code': s.roleCode,
-              'role_name': s.roleName,
-              'team_id': line.teamId,
-              'team_name': teamNames[line.teamId] ?? '',
-              'item_id': line.variant.itemId,
-              'item_name': line.variant.itemName,
-              'category_id': line.variant.categoryId,
-              'category_name': line.variant.categoryName,
-              'base_amount': s.baseAmount,
-              'percentage_applied': s.percentageApplied,
-              'amount': s.amount,
-              'status': 'pending',
-            },
-          ),
+      // Prepare batched inventory, incentive, and payment writes
+      final allInsertedShares = <Map<String, dynamic>>[];
+      final invTxRows = <Map<String, dynamic>>[];
+      final stockFutures = <Future<dynamic>>[];
+
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        final itemRow = insertedItems[i];
+        final incentivePool = line.effectiveIncentivePool;
+
+        final nextQty = (line.variant.availableQty - line.effectiveQty).clamp(
+          0.0,
+          9999999.0,
         );
+        final cleanVariantId = cleanUuid(line.variant.id);
+        if (cleanVariantId != null) {
+          stockFutures.add(
+            c
+                .from('item_variants')
+                .update({'available_qty': nextQty})
+                .eq('id', cleanVariantId),
+          );
+          stockFutures.add(
+            c.from('inventory').upsert({
+              'variant_id': cleanVariantId,
+              'quantity': nextQty,
+            }, onConflict: 'variant_id'),
+          );
+          invTxRows.add({
+            'variant_id': cleanVariantId,
+            'tx_type': 'sale',
+            'quantity_change': -line.effectiveQty,
+            'balance_after': nextQty,
+            'reference_type': 'bill',
+            'reference_id': billId,
+            'notes': 'Sold on $billNo',
+          });
+        }
+
+        final assigned = <String, ({String id, String name})>{};
+        void addRole(String code, String? id) {
+          final cleanId = cleanUuid(id);
+          if (cleanId != null && empNames.containsKey(cleanId)) {
+            assigned[code] = (id: cleanId, name: empNames[cleanId]!);
+          }
+        }
+
+        addRole('rm', rmId);
+        addRole('receptionist', receptionistId);
+        addRole('consultant', consultantId);
+        addRole('biller', billerId);
+        addRole('cashier', cashierId);
+        addRole('salesman', line.salesmanId);
+        addRole('helper', line.helperId);
+        addRole('assembler', line.assemblerId);
+        final tId = cleanUuid(line.teamId);
+        if (tId != null && teamNames.containsKey(tId)) {
+          final tLeader = teamLeaders[tId];
+          if (tLeader != null && empNames.containsKey(tLeader)) {
+            assigned['team'] = (id: tLeader, name: teamNames[tId]!);
+          }
+        }
+
+        final shares = AdminIncentiveCalculator.distributeForBillItem(
+          rules: rules,
+          assignedByRole: assigned,
+          itemId: line.variant.itemId,
+          quantity: line.effectivePieces,
+          incentivePool: incentivePool,
+          taxableAmount: line.taxableValue,
+          finalAmount: line.lineFinalAmount,
+        );
+
+        if (shares.isNotEmpty) {
+          allInsertedShares.addAll(
+            shares
+                .where((s) => cleanUuid(s.employeeId) != null)
+                .map(
+                  (s) => {
+                    'bill_id': billId,
+                    'bill_item_id': itemRow['id'],
+                    'bill_number': billNo,
+                    'employee_id': cleanUuid(s.employeeId),
+                    'employee_name': s.employeeName,
+                    'role_code': s.roleCode,
+                    'role_name': s.roleName,
+                    'team_id': tId,
+                    'team_name': teamNames[tId ?? ''] ?? '',
+                    'item_id': cleanUuid(line.variant.itemId),
+                    'item_name': line.variant.itemName,
+                    'category_id': cleanUuid(line.variant.categoryId),
+                    'category_name': line.variant.categoryName,
+                    'base_amount': s.baseAmount,
+                    'percentage_applied': s.percentageApplied,
+                    'amount': s.amount,
+                    'status': 'pending',
+                  },
+                ),
+          );
+        }
       }
-    }
 
-    final paymentRows = payments
-        .where((p) => p.amount > 0)
-        .map(
-          (p) => {
-            'bill_id': billId,
-            'method': p.method,
-            'amount': p.amount,
-            'reference_no': p.ref,
-          },
-        )
-        .toList();
+      final paymentRows = payments
+          .where((p) => p.amount > 0)
+          .map(
+            (p) => {
+              'bill_id': billId,
+              'method': p.method,
+              'amount': p.amount,
+              'reference_no': p.ref,
+            },
+          )
+          .toList();
 
-    await Future.wait<dynamic>([
-      ...stockFutures,
-      if (invTxRows.isNotEmpty)
-        c.from('inventory_transactions').insert(invTxRows),
-      if (allInsertedShares.isNotEmpty)
-        c.from('incentive_transactions').insert(allInsertedShares),
-      if (paymentRows.isNotEmpty) c.from('payments').insert(paymentRows),
-      if (leadId != null && leadId.isNotEmpty)
-        c.from('leads').update({'status': 'won'}).eq('id', leadId),
-    ]);
+      await Future.wait<dynamic>([
+        ...stockFutures,
+        if (invTxRows.isNotEmpty)
+          c.from('inventory_transactions').insert(invTxRows),
+        if (allInsertedShares.isNotEmpty)
+          c.from('incentive_transactions').insert(allInsertedShares),
+        if (paymentRows.isNotEmpty) c.from('payments').insert(paymentRows),
+        if (cleanLeadId != null)
+          c.from('leads').update({'status': 'won'}).eq('id', cleanLeadId),
+      ]);
 
-    for (var i = 0; i < insertedItems.length && i < lines.length; i++) {
-      final line = lines[i];
-      insertedItems[i] = {
-        ...insertedItems[i],
-        'piece_count': line.effectivePieces,
-        'salesman_name': empNames[line.salesmanId ?? ''] ?? '',
-        'helper_name': empNames[line.helperId ?? ''] ?? '',
-        'assembler_name': empNames[line.assemblerId ?? ''] ?? '',
+      final cleanBillerId = cleanUuid(billerId);
+      final resolvedBillerName = cleanBillerId != null
+          ? (empNames[cleanBillerId] ?? billerName.trim())
+          : billerName.trim();
+      final cleanCashierId = cleanUuid(cashierId);
+      final resolvedCashierName = cleanCashierId != null
+          ? (empNames[cleanCashierId] ?? '')
+          : '';
+
+      await Future.wait([
+        BillItemNoteStore.saveForBill(billId, lines),
+        BillLinesSnapshotStore.saveForBill(billId, lines),
+        BillStaffMetaStore.saveForBill(
+          billId,
+          billerId: cleanBillerId,
+          billerName: resolvedBillerName,
+          cashierId: cleanCashierId,
+          cashierName: resolvedCashierName,
+        ),
+      ]);
+
+      for (var i = 0; i < insertedItems.length && i < lines.length; i++) {
+        final line = lines[i];
+        final isDisc = line.less1Percent > 0 || line.less2Percent > 0;
+        final rowGross = isDisc
+            ? line.totalBeforeLess
+            : (line.totalBeforeLess +
+                  (line.va1Amt * line.effectiveQty) +
+                  line.va2Amt);
+        final netDelta = line.taxableValue - rowGross;
+        insertedItems[i] = {
+          ...insertedItems[i],
+          'piece_count': line.effectivePieces,
+          'salesman_name': empNames[line.salesmanId ?? ''] ?? '',
+          'helper_name': empNames[line.helperId ?? ''] ?? '',
+          'assembler_name': empNames[line.assemblerId ?? ''] ?? '',
+          'less1_percent': line.less1Percent,
+          'less1_amount': line.less1Amt * line.effectiveQty,
+          'after_less1_total': line.afterLess1 * line.effectiveQty,
+          'less2_percent': line.less2Percent,
+          'less2_amount': line.less2Amt * line.effectiveQty,
+          'va1_percent': line.va1Percent,
+          'va1_amount': line.va1Amt * line.effectiveQty,
+          'after_va1': line.afterVa1,
+          'va2_percent': line.va2Percent,
+          'va2_amount': line.va2Amt,
+          'round_off_total':
+              line.roundOffRupees +
+              (line.applyBillLevelOff ? line.billLevelOffAmt : 0.0),
+          'is_discount_mode': isDisc,
+          'row_gross_total': rowGross,
+          'net_delta': netDelta,
+          if (line.note.trim().isNotEmpty) 'note': line.note.trim(),
+        };
+      }
+
+      return {
+        ...billRow,
+        'biller_id': ?cleanBillerId,
+        if (resolvedBillerName.isNotEmpty) 'biller_name': resolvedBillerName,
+        if (resolvedCashierName.isNotEmpty) 'cashier_name': resolvedCashierName,
+        'bill_items': insertedItems,
+        'incentive_shares': allInsertedShares,
       };
+    } catch (_) {
+      // Never leave an orphaned partial bill row when a new bill save fails.
+      if (cleanExistingBillId == null) {
+        try {
+          await c.from('bills').delete().eq('id', billId);
+        } catch (_) {}
+      }
+      rethrow;
     }
-
-    return {
-      ...billRow,
-      'bill_items': insertedItems,
-      'incentive_shares': allInsertedShares,
-    };
   }
 
   Future<void> printBillPdf(Map<String, dynamic> bill) async {
@@ -980,6 +1076,8 @@ class BillingAdminScreen extends ConsumerStatefulWidget {
   final int initialTabIndex;
   final bool viewOnly;
   final bool openCartDirectly;
+  final bool startNewEstimate;
+  final String? draftEstimateId;
   const BillingAdminScreen({
     super.key,
     this.initialLead,
@@ -987,6 +1085,8 @@ class BillingAdminScreen extends ConsumerStatefulWidget {
     this.initialTabIndex = 0,
     this.viewOnly = false,
     this.openCartDirectly = false,
+    this.startNewEstimate = false,
+    this.draftEstimateId,
   });
 
   @override
@@ -1003,6 +1103,8 @@ class _BillingAdminScreenState extends ConsumerState<BillingAdminScreen> {
     final initialTabIndex = widget.initialTabIndex;
     final viewOnly = widget.viewOnly;
     final openCartDirectly = widget.openCartDirectly;
+    final startNewEstimate = widget.startNewEstimate;
+    final draftEstimateId = widget.draftEstimateId;
     // When opened from a Lead's "Create Bill" / "Update Bill" button (or Version → View), go straight to the POS Bill editor.
     if (initialLead != null) {
       return PopScope(
@@ -1082,6 +1184,7 @@ class _BillingAdminScreenState extends ConsumerState<BillingAdminScreen> {
                           initialLead: initialLead,
                           existingBill: existingBill,
                           viewOnly: false,
+                          draftEstimateId: draftEstimateId,
                         ),
                       ),
                     );
@@ -1161,6 +1264,8 @@ class _BillingAdminScreenState extends ConsumerState<BillingAdminScreen> {
               existingBill: existingBill,
               viewOnly: viewOnly,
               showInlineHeaderIcons: !viewOnly,
+              startNewEstimate: startNewEstimate,
+              draftEstimateId: draftEstimateId,
               onDeleteBill:
                   (!viewOnly &&
                       existingBill != null &&
@@ -1244,11 +1349,15 @@ class _BillingAdminScreenState extends ConsumerState<BillingAdminScreen> {
     // Estimate screen: show list of created estimate bills (drafts);
     // tapping an estimate or "+ New Estimate" navigates to the cart screen.
     if (openCartDirectly) {
-      return const Scaffold(
-        drawer: AdminDrawer(),
+      return Scaffold(
+        drawer: const AdminDrawer(),
         body: SafeArea(
           bottom: false,
-          child: _QuickBillTab(showInlineHeaderIcons: true),
+          child: _QuickBillTab(
+            showInlineHeaderIcons: true,
+            startNewEstimate: startNewEstimate,
+            draftEstimateId: draftEstimateId,
+          ),
         ),
       );
     }
@@ -1272,7 +1381,7 @@ class _EstimateBillsListScreenState
   @override
   void initState() {
     super.initState();
-    _QuickBillDraftStore.ensureLoaded().then((_) {
+    _QuickBillDraftStore.ensureLoaded(force: true).then((_) {
       if (mounted) setState(() {});
     });
   }
@@ -1326,7 +1435,7 @@ class _EstimateBillsListScreenState
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () async {
-              await _QuickBillDraftStore.ensureLoaded();
+              await _QuickBillDraftStore.ensureLoaded(force: true);
               ref.invalidate(leadsListProvider);
               if (mounted) setState(() {});
             },
@@ -1348,7 +1457,10 @@ class _EstimateBillsListScreenState
         onPressed: () async {
           await Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) => const BillingAdminScreen(openCartDirectly: true),
+              builder: (_) => const BillingAdminScreen(
+                openCartDirectly: true,
+                startNewEstimate: true,
+              ),
             ),
           );
           if (mounted) setState(() {});
@@ -1380,8 +1492,10 @@ class _EstimateBillsListScreenState
                     onAction: () async {
                       await Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) =>
-                              const BillingAdminScreen(openCartDirectly: true),
+                          builder: (_) => const BillingAdminScreen(
+                            openCartDirectly: true,
+                            startNewEstimate: true,
+                          ),
                         ),
                       );
                       if (mounted) setState(() {});
@@ -1389,7 +1503,7 @@ class _EstimateBillsListScreenState
                   )
                 : RefreshIndicator(
                     onRefresh: () async {
-                      await _QuickBillDraftStore.ensureLoaded();
+                      await _QuickBillDraftStore.ensureLoaded(force: true);
                       ref.invalidate(leadsListProvider);
                       if (mounted) setState(() {});
                     },
@@ -1457,6 +1571,50 @@ class _EstimateBillsListScreenState
                                   'helper_id': l.helperId,
                                   'assembler_id': l.assemblerId,
                                   'team_id': l.teamId,
+                                  'gross_amount': l.totalBeforeLess,
+                                  'less1_percent': l.less1Percent,
+                                  'less1_amount': l.less1Amt * l.effectiveQty,
+                                  'after_less1_total':
+                                      l.afterLess1 * l.effectiveQty,
+                                  'less2_percent': l.less2Percent,
+                                  'less2_amount': l.less2Amt * l.effectiveQty,
+                                  'va1_percent': l.va1Percent,
+                                  'va1_amount': l.va1Amt * l.effectiveQty,
+                                  'after_va1': l.afterVa1,
+                                  'va2_percent': l.va2Percent,
+                                  'va2_per_piece': l.va2PerPiece,
+                                  'va2_flat_amount': l.va2FlatAmount,
+                                  'va2_amount': l.va2Amt,
+                                  'round_off_percent': l.roundOffPercent,
+                                  'round_off_rupees': l.roundOffRupees,
+                                  'round_off_total':
+                                      l.roundOffRupees +
+                                      (l.applyBillLevelOff
+                                          ? l.billLevelOffAmt
+                                          : 0.0),
+                                  'bill_level_off_percent':
+                                      l.billLevelOffPercent,
+                                  'apply_bill_level_off': l.applyBillLevelOff,
+                                  'manual_total_override':
+                                      l.manualTotalOverride,
+                                  'is_discount_mode':
+                                      l.less1Percent > 0 || l.less2Percent > 0,
+                                  'row_gross_total':
+                                      (l.less1Percent > 0 || l.less2Percent > 0)
+                                      ? l.totalBeforeLess
+                                      : (l.totalBeforeLess +
+                                            (l.va1Amt * l.effectiveQty) +
+                                            l.va2Amt),
+                                  'net_delta':
+                                      l.taxableValue -
+                                      ((l.less1Percent > 0 ||
+                                              l.less2Percent > 0)
+                                          ? l.totalBeforeLess
+                                          : (l.totalBeforeLess +
+                                                (l.va1Amt * l.effectiveQty) +
+                                                l.va2Amt)),
+                                  if (l.note.trim().isNotEmpty)
+                                    'note': l.note.trim(),
                                 },
                               )
                               .toList(),
@@ -1481,6 +1639,7 @@ class _EstimateBillsListScreenState
                                   initialLead: targetLead,
                                   existingBill: draftBill,
                                   viewOnly: true,
+                                  draftEstimateId: d.estimateId,
                                 ),
                               ),
                             );
@@ -1489,6 +1648,7 @@ class _EstimateBillsListScreenState
                           child: LeadBillIndexSummary(
                             bill: draftBill,
                             employeeNames: empById,
+                            isEstimate: true,
                             versionsTrailing: IconButton(
                               tooltip: 'Delete Estimate',
                               padding: EdgeInsets.zero,
@@ -1510,7 +1670,9 @@ class _EstimateBillsListScreenState
                                       payload: draftBill,
                                       deletedBy: adminName,
                                     );
-                                    _QuickBillDraftStore.clear(d.leadId);
+                                    _QuickBillDraftStore.clearByEstimateId(
+                                      d.estimateId,
+                                    );
                                     if (mounted) setState(() {});
                                   },
                                 );
@@ -1533,6 +1695,8 @@ class _QuickBillTab extends ConsumerStatefulWidget {
   final Map<String, dynamic>? existingBill;
   final bool viewOnly;
   final bool showInlineHeaderIcons;
+  final bool startNewEstimate;
+  final String? draftEstimateId;
   final VoidCallback? onDeleteBill;
   const _QuickBillTab({
     super.key,
@@ -1540,6 +1704,8 @@ class _QuickBillTab extends ConsumerStatefulWidget {
     this.existingBill,
     this.viewOnly = false,
     this.showInlineHeaderIcons = false,
+    this.startNewEstimate = false,
+    this.draftEstimateId,
     this.onDeleteBill,
   });
 
@@ -1548,6 +1714,8 @@ class _QuickBillTab extends ConsumerStatefulWidget {
 }
 
 class _QuickBillDraft {
+  final String estimateId;
+  final String cartId;
   final String? leadId;
   final String customerName;
   final String customerPhone;
@@ -1568,6 +1736,8 @@ class _QuickBillDraft {
   final List<DraftBillLine> lines;
 
   const _QuickBillDraft({
+    required this.estimateId,
+    required this.cartId,
     required this.leadId,
     required this.customerName,
     required this.customerPhone,
@@ -1588,103 +1758,259 @@ class _QuickBillDraft {
     required this.lines,
   });
 
-  Map<String, dynamic> toJson() => {
-    'lead_id': leadId,
-    'customer_name': customerName,
-    'customer_phone': customerPhone,
-    'notes': notes,
-    'pay_amt': payAmt,
-    'pay_ref': payRef,
-    'pay_method': payMethod,
-    'round_off': roundOff,
-    'rm_id': rmId,
-    'rec_id': recId,
-    'cons_id': consId,
-    'sales_id': salesId,
-    'help_id': helpId,
-    'asm_id': asmId,
-    'team_id': teamId,
-    'cashier_id': cashierId,
-    'saved_at': AppFormat.istIso(savedAt ?? DateTime.now()),
-    'lines': lines.map((l) => l.toJson()).toList(),
-  };
+  Map<String, dynamic> toJson() {
+    final nowIso = AppFormat.istIso(savedAt ?? DateTime.now());
+    final itemsMap = <String, dynamic>{};
+    final normalizedLines = <Map<String, dynamic>>[];
+    for (final l in lines) {
+      final cid = l.cartItemId.trim().isNotEmpty
+          ? l.cartItemId.trim()
+          : _newScopedId('ci');
+      final lineJson = {
+        ...l.toJson(),
+        'cart_item_id': cid,
+      };
+      normalizedLines.add(lineJson);
+      itemsMap[cid] = {
+        'cart_item_id': cid,
+        'cart_id': cartId,
+        'estimate_id': estimateId,
+        'updated_at': nowIso,
+        ...lineJson,
+      };
+    }
+    return {
+      'estimate_id': estimateId,
+      'cart_id': cartId,
+      'lead_id': leadId,
+      'customer_name': customerName,
+      'customer_phone': customerPhone,
+      'notes': notes,
+      'pay_amt': payAmt,
+      'pay_ref': payRef,
+      'pay_method': payMethod,
+      'round_off': roundOff,
+      'rm_id': rmId,
+      'rec_id': recId,
+      'cons_id': consId,
+      'sales_id': salesId,
+      'help_id': helpId,
+      'asm_id': asmId,
+      'team_id': teamId,
+      'cashier_id': cashierId,
+      'saved_at': nowIso,
+      'cart': {
+        'cart_id': cartId,
+        'estimate_id': estimateId,
+        'updated_at': nowIso,
+        'items': itemsMap,
+      },
+      'lines': normalizedLines,
+    };
+  }
 
-  factory _QuickBillDraft.fromJson(Map<String, dynamic> j) => _QuickBillDraft(
-    leadId: j['lead_id'] as String?,
-    customerName: j['customer_name'] as String? ?? '',
-    customerPhone: j['customer_phone'] as String? ?? '',
-    notes: j['notes'] as String? ?? '',
-    payAmt: j['pay_amt'] as String? ?? '',
-    payRef: j['pay_ref'] as String? ?? '',
-    payMethod: j['pay_method'] as String? ?? 'cash',
-    roundOff: j['round_off'] as bool? ?? true,
-    rmId: j['rm_id'] as String?,
-    recId: j['rec_id'] as String?,
-    consId: j['cons_id'] as String?,
-    salesId: j['sales_id'] as String?,
-    helpId: j['help_id'] as String?,
-    asmId: j['asm_id'] as String?,
-    teamId: j['team_id'] as String?,
-    cashierId: j['cashier_id'] as String?,
-    savedAt: DateTime.tryParse(j['saved_at'] as String? ?? ''),
-    lines: (j['lines'] as List? ?? const [])
-        .map((e) => DraftBillLine.fromJson(Map<String, dynamic>.from(e as Map)))
-        .toList(),
-  );
+  factory _QuickBillDraft.fromJson(Map<String, dynamic> j) {
+    final cart = j['cart'] is Map
+        ? Map<String, dynamic>.from(j['cart'] as Map)
+        : const <String, dynamic>{};
+    final estId = (j['estimate_id'] as String? ?? '').trim().isNotEmpty
+        ? (j['estimate_id'] as String).trim()
+        : ((j['lead_id'] as String? ?? '').trim().isNotEmpty
+              ? (j['lead_id'] as String).trim()
+              : _newScopedId('est'));
+    final cId = (j['cart_id'] as String? ?? '').trim().isNotEmpty
+        ? (j['cart_id'] as String).trim()
+        : ((cart['cart_id'] as String? ?? '').trim().isNotEmpty
+              ? (cart['cart_id'] as String).trim()
+              : _newScopedId('cart'));
+    final parsedLines = <DraftBillLine>[];
+    final cartItems = cart['items'];
+    if (cartItems is Map && cartItems.isNotEmpty) {
+      for (final entry in cartItems.entries) {
+        if (entry.value is Map) {
+          final m = Map<String, dynamic>.from(entry.value as Map);
+          if ((m['cart_item_id'] as String? ?? '').trim().isEmpty) {
+            m['cart_item_id'] = entry.key.toString();
+          }
+          parsedLines.add(DraftBillLine.fromJson(m));
+        }
+      }
+    } else {
+      for (final e in (j['lines'] as List? ?? const [])) {
+        if (e is Map) {
+          final m = Map<String, dynamic>.from(e);
+          if ((m['cart_item_id'] as String? ?? '').trim().isEmpty) {
+            m['cart_item_id'] = _newScopedId('ci');
+          }
+          parsedLines.add(DraftBillLine.fromJson(m));
+        }
+      }
+    }
+    return _QuickBillDraft(
+      estimateId: estId,
+      cartId: cId,
+      leadId: j['lead_id'] as String?,
+      customerName: j['customer_name'] as String? ?? '',
+      customerPhone: j['customer_phone'] as String? ?? '',
+      notes: j['notes'] as String? ?? '',
+      payAmt: j['pay_amt'] as String? ?? '',
+      payRef: j['pay_ref'] as String? ?? '',
+      payMethod: j['pay_method'] as String? ?? 'cash',
+      roundOff: j['round_off'] as bool? ?? true,
+      rmId: j['rm_id'] as String?,
+      recId: j['rec_id'] as String?,
+      consId: j['cons_id'] as String?,
+      salesId: j['sales_id'] as String?,
+      helpId: j['help_id'] as String?,
+      asmId: j['asm_id'] as String?,
+      teamId: j['team_id'] as String?,
+      cashierId: j['cashier_id'] as String?,
+      savedAt: DateTime.tryParse(j['saved_at'] as String? ?? ''),
+      lines: parsedLines,
+    );
+  }
 }
 
 class _QuickBillDraftStore {
   _QuickBillDraftStore._();
   static const String _prefsKey = 'quick_bill_drafts_v1';
+  static const String _docPrefix = 'estimate_doc:';
   static final Map<String, _QuickBillDraft> _drafts = {};
   static bool _loaded = false;
 
-  static String _key(String? leadId) => leadId ?? '__walkin__';
+  static String _docKey(String estimateId) => '$_docPrefix$estimateId';
 
-  static Future<void> ensureLoaded() async {
-    if (_loaded) return;
+  static Future<void> ensureLoaded({bool force = false}) async {
+    if (_loaded && !force) return;
     _loaded = true;
+    // Load per-estimate remote documents from app_settings_store first.
+    try {
+      final rows = await SupabaseService.client
+          .from('app_settings_store')
+          .select('key, value')
+          .like('key', '$_docPrefix%');
+      final remote = <String, _QuickBillDraft>{};
+      for (final rawRow in (rows as List)) {
+        final row = rawRow as Map;
+        final val = row['value'];
+        if (val is Map) {
+          final draft = _QuickBillDraft.fromJson(
+            Map<String, dynamic>.from(val),
+          );
+          remote[draft.estimateId] = draft;
+        }
+      }
+      if (remote.isNotEmpty || force) {
+        _drafts
+          ..clear()
+          ..addAll(remote);
+      }
+    } catch (_) {}
+    // Also merge any legacy drafts stored under quick_bill_drafts_v1.
     try {
       final raw = await AppSyncStore.getString(_prefsKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      for (final entry in decoded.entries) {
-        _drafts[entry.key] = _QuickBillDraft.fromJson(
-          Map<String, dynamic>.from(entry.value as Map),
-        );
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          if (entry.value is Map) {
+            final draft = _QuickBillDraft.fromJson(
+              Map<String, dynamic>.from(entry.value as Map),
+            );
+            _drafts.putIfAbsent(draft.estimateId, () => draft);
+          }
+        }
       }
     } catch (_) {}
   }
 
-  static void _persist() {
+  static void _persistLocalSnapshot() {
     final map = {
       for (final entry in _drafts.entries) entry.key: entry.value.toJson(),
     };
     AppSyncStore.setString(_prefsKey, jsonEncode(map));
   }
 
+  static bool _isDraftEmpty(_QuickBillDraft draft) =>
+      draft.lines.isEmpty &&
+      draft.payRef.trim().isEmpty &&
+      draft.customerName.trim().isEmpty &&
+      draft.customerPhone.trim().isEmpty;
+
   static void save(_QuickBillDraft draft) {
-    final k = _key(draft.leadId);
-    final isEmpty =
-        draft.lines.isEmpty &&
-        draft.payRef.trim().isEmpty &&
-        draft.customerName.trim().isEmpty &&
-        draft.customerPhone.trim().isEmpty;
-    if (isEmpty) {
-      _drafts.remove(k);
-    } else {
-      _drafts[k] = draft;
+    if (_isDraftEmpty(draft)) {
+      _drafts.remove(draft.estimateId);
+      _persistLocalSnapshot();
+      SupabaseService.client
+          .from('app_settings_store')
+          .delete()
+          .eq('key', _docKey(draft.estimateId))
+          .then((_) {}, onError: (_) {});
+      return;
     }
-    _persist();
+    _drafts[draft.estimateId] = draft;
+    _persistLocalSnapshot();
   }
 
-  static _QuickBillDraft? get(String? leadId) => _drafts[_key(leadId)];
+  /// Directly hits Supabase `app_settings_store` under `estimate_doc:<estimateId>`
+  /// with nested `estimate_id` -> `cart_id` -> `cart.items[cart_item_id]`.
+  static Future<void> saveAndSyncToApi(_QuickBillDraft draft) async {
+    if (_isDraftEmpty(draft)) {
+      await clearByEstimateId(draft.estimateId);
+      return;
+    }
+    final payload = draft.toJson();
+    _drafts[draft.estimateId] = _QuickBillDraft.fromJson(payload);
+    _persistLocalSnapshot();
+    await SupabaseService.client.from('app_settings_store').upsert({
+      'key': _docKey(draft.estimateId),
+      'value': payload,
+      'updated_at': AppFormat.istIso(DateTime.now()),
+    }, onConflict: 'key');
+  }
+
+  static _QuickBillDraft? getByEstimateId(String? estimateId) {
+    final id = estimateId?.trim() ?? '';
+    if (id.isEmpty) return null;
+    return _drafts[id];
+  }
+
+  static _QuickBillDraft? get(String? leadId) {
+    final id = leadId?.trim() ?? '';
+    if (id.isEmpty) return null;
+    final matches = _drafts.values.where((d) => d.leadId == id).toList()
+      ..sort(
+        (a, b) => (b.savedAt ?? DateTime(2000)).compareTo(
+          a.savedAt ?? DateTime(2000),
+        ),
+      );
+    return matches.isEmpty ? null : matches.first;
+  }
 
   static List<_QuickBillDraft> get allDrafts => _drafts.values.toList();
 
+  static Future<void> clearByEstimateId(String? estimateId) async {
+    final id = estimateId?.trim() ?? '';
+    if (id.isEmpty) return;
+    _drafts.remove(id);
+    _persistLocalSnapshot();
+    try {
+      await SupabaseService.client
+          .from('app_settings_store')
+          .delete()
+          .eq('key', _docKey(id));
+    } catch (_) {}
+  }
+
   static void clear(String? leadId) {
-    _drafts.remove(_key(leadId));
-    _persist();
+    final id = leadId?.trim() ?? '';
+    if (id.isEmpty) return;
+    final toRemove = _drafts.values
+        .where((d) => d.leadId == id)
+        .map((d) => d.estimateId)
+        .toList();
+    for (final estId in toRemove) {
+      clearByEstimateId(estId);
+    }
   }
 }
 
@@ -1700,6 +2026,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
   final _grandTotalFocus = FocusNode();
   final _cartScrollCtrl = ScrollController();
 
+  String _estimateId = _newScopedId('est');
+  String _cartId = _newScopedId('cart');
   String? _leadId;
   String? _rmId;
   String? _recId;
@@ -1708,6 +2036,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
   String? _helpId;
   String? _asmId;
   String? _teamId;
+  String? _billerId;
   String? _cashierId;
 
   bool _showRecent = false;
@@ -1820,13 +2149,41 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
   }
 
   Future<void> _initDraftOrLead() async {
-    await _QuickBillDraftStore.ensureLoaded();
+    await _QuickBillDraftStore.ensureLoaded(force: widget.draftEstimateId != null);
     await DynamicRateVariantStore.ensureLoaded();
+    await Future.wait([
+      BillItemNoteStore.ensureLoaded(),
+      BillLinesSnapshotStore.ensureLoaded(force: widget.existingBill != null),
+      BillStaffMetaStore.ensureLoaded(force: widget.existingBill != null),
+    ]);
     await _loadCategoryOrder();
     if (!mounted) return;
+    if (widget.startNewEstimate) {
+      _estimateId = _newScopedId('est');
+      _cartId = _newScopedId('cart');
+      _leadId = null;
+      _nameCtrl.clear();
+      _phoneCtrl.clear();
+      _notesCtrl.clear();
+      _payAmtCtrl.clear();
+      _payRefCtrl.clear();
+      _billerId = null;
+      _cashierId = null;
+      _lines.clear();
+      if (mounted) setState(() {});
+      return;
+    }
+    final estId = widget.draftEstimateId?.trim() ?? '';
+    if (estId.isNotEmpty) {
+      final restoredEst = _restoreDraftByEstimateId(estId);
+      if (restoredEst) {
+        if (mounted) setState(() {});
+        return;
+      }
+    }
     final l = widget.initialLead;
     if (l != null) {
-      if (widget.viewOnly) {
+      if (widget.viewOnly || widget.existingBill != null) {
         _applyLead(l);
         if (widget.existingBill != null) {
           _applyExistingBill(widget.existingBill!);
@@ -1851,8 +2208,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           });
         }
       }
-    } else {
-      _restoreDraftFor(null);
+    } else if (widget.existingBill != null) {
+      _applyExistingBill(widget.existingBill!);
     }
     if (mounted) setState(() {});
   }
@@ -1869,19 +2226,74 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     _rmId = bill['rm_id'] as String? ?? _rmId;
     _recId = bill['receptionist_id'] as String? ?? _recId;
     _consId = bill['consultant_id'] as String? ?? _consId;
-    _cashierId = bill['cashier_id'] as String? ?? _cashierId;
+    final billId = (bill['id'] as String? ?? '').trim();
+    final staffMeta = BillStaffMetaStore.get(billId);
+    final rawBillerId = (bill['biller_id'] as String? ?? '').trim();
+    _billerId = (staffMeta?.billerId?.isNotEmpty == true)
+        ? staffMeta!.billerId
+        : (rawBillerId.isNotEmpty ? rawBillerId : _billerId);
+    final rawCashierId = (bill['cashier_id'] as String? ?? '').trim();
+    _cashierId = rawCashierId.isNotEmpty
+        ? rawCashierId
+        : ((staffMeta?.cashierId?.isNotEmpty == true)
+              ? staffMeta!.cashierId
+              : _cashierId);
+    final isHistorical = bill['_is_historical_version'] == true;
+    final snapshotLines = isHistorical
+        ? const <DraftBillLine>[]
+        : BillLinesSnapshotStore.linesForBill(billId);
+    if (snapshotLines.isNotEmpty) {
+      _lines
+        ..clear()
+        ..addAll(snapshotLines);
+      return;
+    }
 
     final rawItems = List<Map<String, dynamic>>.from(
       bill['bill_items'] as List? ?? const [],
     );
+    final savedNotes = BillItemNoteStore.notesForBill(billId);
     _lines.clear();
-    for (final it in rawItems) {
+    for (var i = 0; i < rawItems.length; i++) {
+      final it = rawItems[i];
+      final itemNote = (it['note'] as String? ?? '').trim().isNotEmpty
+          ? (it['note'] as String).trim()
+          : (i < savedNotes.length ? savedNotes[i] : '');
       final qty = (it['quantity'] as num?)?.toDouble() ?? 1;
       final wt = (it['weight_grams'] as num?)?.toDouble() ?? 0;
       final unitPrice = (it['unit_price'] as num?)?.toDouble() ?? 0;
       final gstPct = (it['gst_percent'] as num?)?.toDouble() ?? 3;
       final discPct = (it['discount_percent'] as num?)?.toDouble() ?? 0;
       final vaPct = (it['value_addition_percent'] as num?)?.toDouble() ?? 0;
+      final hasBreakdown =
+          it.containsKey('va1_percent') ||
+          it.containsKey('less1_percent') ||
+          it.containsKey('less2_percent') ||
+          it.containsKey('va2_percent') ||
+          it.containsKey('round_off_total');
+      final less1Pct = hasBreakdown
+          ? ((it['less1_percent'] as num?)?.toDouble() ?? 0)
+          : discPct;
+      final less2Pct = hasBreakdown
+          ? ((it['less2_percent'] as num?)?.toDouble() ?? 0)
+          : 0.0;
+      final va1Pct = hasBreakdown
+          ? ((it['va1_percent'] as num?)?.toDouble() ?? 0)
+          : vaPct;
+      final va2Pct = (it['va2_percent'] as num?)?.toDouble() ?? 0;
+      final va2PerPc = it['va2_per_piece'] as bool? ?? (va2Pct == 0);
+      final va2Flat =
+          (it['va2_flat_amount'] as num?)?.toDouble() ??
+          (va2PerPc ? ((it['va2_amount'] as num?)?.toDouble() ?? 0) : 0.0);
+      final roundRs =
+          (it['round_off_rupees'] as num?)?.toDouble() ??
+          ((it['round_off_total'] as num?)?.toDouble() ?? 0);
+      final roundPct = (it['round_off_percent'] as num?)?.toDouble() ?? 0;
+      final billOffPct =
+          (it['bill_level_off_percent'] as num?)?.toDouble() ?? 0;
+      final applyBillOff = it['apply_bill_level_off'] as bool? ?? true;
+      final pieceCount = (it['piece_count'] as num?)?.toDouble() ?? 1.0;
+      final manualTotal = (it['manual_total_override'] as num?)?.toDouble();
       final rawIncPerPc = (it['incentive_per_piece'] as num?)?.toDouble();
       final incPool = (it['incentive_pool'] as num?)?.toDouble() ?? 0;
       final incPerPiece = rawIncPerPc ?? (qty > 0 ? incPool / qty : incPool);
@@ -1909,45 +2321,83 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           valueAdditionPercent: vaPct,
           customRate: unitPrice > 0 ? unitPrice : null,
           rateSource: 'static',
-          less1Percent: discPct,
-          va1Percent: vaPct,
+          less1Percent: less1Pct,
+          less2Percent: less2Pct,
+          va1Percent: va1Pct,
+          va2Percent: va2Pct,
+          va2PerPiece: va2PerPc,
+          va2FlatAmount: va2Flat,
+          roundOffPercent: roundPct,
+          roundOffRupees: roundRs,
+          billLevelOffPercent: billOffPct,
+          applyBillLevelOff: applyBillOff,
+          manualTotalOverride: manualTotal,
+          pieceCount: pieceCount,
           salesmanId: it['salesman_id'] as String?,
           helperId: it['helper_id'] as String?,
           assemblerId: it['assembler_id'] as String?,
           teamId: it['team_id'] as String?,
           unit: wt > 0 ? 'gr' : 'pc',
+          note: itemNote,
         ),
       );
     }
   }
 
-  void _saveDraft() {
-    _QuickBillDraftStore.save(
-      _QuickBillDraft(
-        leadId: _leadId,
-        customerName: _nameCtrl.text,
-        customerPhone: _phoneCtrl.text,
-        notes: _notesCtrl.text,
-        payAmt: _payAmtCtrl.text,
-        payRef: _payRefCtrl.text,
-        payMethod: _payMethod,
-        roundOff: _roundOff,
-        rmId: _rmId,
-        recId: _recId,
-        consId: _consId,
-        salesId: _salesId,
-        helpId: _helpId,
-        asmId: _asmId,
-        teamId: _teamId,
-        cashierId: _cashierId,
-        lines: List<DraftBillLine>.from(_lines),
-      ),
+  _QuickBillDraft _buildCurrentDraft({List<DraftBillLine>? overrideLines}) {
+    final sourceLines = overrideLines ?? _lines;
+    final ensuredLines = sourceLines
+        .map(
+          (l) => l.cartItemId.trim().isNotEmpty
+              ? l
+              : l.copyWith(cartItemId: _newScopedId('ci')),
+        )
+        .toList();
+    return _QuickBillDraft(
+      estimateId: _estimateId,
+      cartId: _cartId,
+      leadId: _leadId,
+      customerName: _nameCtrl.text,
+      customerPhone: _phoneCtrl.text,
+      notes: _notesCtrl.text,
+      payAmt: _payAmtCtrl.text,
+      payRef: _payRefCtrl.text,
+      payMethod: _payMethod,
+      roundOff: _roundOff,
+      rmId: _rmId,
+      recId: _recId,
+      consId: _consId,
+      salesId: _salesId,
+      helpId: _helpId,
+      asmId: _asmId,
+      teamId: _teamId,
+      cashierId: _cashierId,
+      savedAt: DateTime.now(),
+      lines: ensuredLines,
     );
   }
 
-  bool _restoreDraftFor(String? leadId) {
-    final draft = _QuickBillDraftStore.get(leadId);
-    if (draft == null) return false;
+  void _saveDraft() {
+    if (widget.viewOnly ||
+        (widget.existingBill != null && widget.draftEstimateId == null)) {
+      return;
+    }
+    final draft = _buildCurrentDraft();
+    _QuickBillDraftStore.save(draft);
+  }
+
+  Future<void> _saveDraftToApi({List<DraftBillLine>? overrideLines}) async {
+    if (widget.viewOnly ||
+        (widget.existingBill != null && widget.draftEstimateId == null)) {
+      return;
+    }
+    final draft = _buildCurrentDraft(overrideLines: overrideLines);
+    await _QuickBillDraftStore.saveAndSyncToApi(draft);
+  }
+
+  void _applyDraftObject(_QuickBillDraft draft) {
+    _estimateId = draft.estimateId;
+    _cartId = draft.cartId;
     _leadId = draft.leadId;
     _nameCtrl.text = draft.customerName;
     _phoneCtrl.text = draft.customerPhone;
@@ -1967,14 +2417,27 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     _lines
       ..clear()
       ..addAll(draft.lines);
+  }
+
+  bool _restoreDraftByEstimateId(String estimateId) {
+    final draft = _QuickBillDraftStore.getByEstimateId(estimateId);
+    if (draft == null) return false;
+    _applyDraftObject(draft);
+    return true;
+  }
+
+  bool _restoreDraftFor(String? leadId) {
+    final draft = _QuickBillDraftStore.get(leadId);
+    if (draft == null) return false;
+    _applyDraftObject(draft);
     return true;
   }
 
   void _applyLead(LeadModel l) {
-    _leadId = l.id;
+    _leadId = l.id.trim().isEmpty ? null : l.id.trim();
     _nameCtrl.text = l.customerName;
     _phoneCtrl.text = l.customerPhone;
-    _notesCtrl.text = l.requirement;
+    _notesCtrl.text = l.notes.trim();
     _payAmtCtrl.clear();
     _payRefCtrl.clear();
     _rmId = l.rmId;
@@ -1984,7 +2447,12 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     _helpId = l.helperId;
     _asmId = l.assemblerId;
     _teamId = l.teamId;
-    _cashierId = l.cashierId;
+    _billerId = (l.billerId?.trim().isNotEmpty == true)
+        ? l.billerId!.trim()
+        : null;
+    _cashierId = (l.cashierId?.trim().isNotEmpty == true)
+        ? l.cashierId!.trim()
+        : null;
     _lines.clear();
   }
 
@@ -2073,12 +2541,13 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                     _lines.insert(
                       idx + 1,
                       l.copyWith(
+                        cartItemId: _newScopedId('ci'),
                         billLevelOffPercent: 0,
                         clearManualTotal: true,
                       ),
                     );
                   });
-                  _saveDraft();
+                  _saveDraftToApi().catchError((_) {});
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text('${l.variant.itemName} copied & added'),
@@ -2101,19 +2570,47 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     final allVariants = ref.read(variantsListProvider).value ?? [];
     final activeVariants = allVariants.where((v) => v.isActive).toList()
       ..sort((a, b) => a.rate.compareTo(b.rate));
+    final existingLine = _lines[index].cartItemId.trim().isNotEmpty
+        ? _lines[index]
+        : _lines[index].copyWith(cartItemId: _newScopedId('ci'));
+    if (existingLine.cartItemId != _lines[index].cartItemId) {
+      _lines[index] = existingLine;
+    }
+    final isDraftEstimate =
+        widget.existingBill == null || widget.draftEstimateId != null;
     final updated = await Navigator.of(context).push<DraftBillLine>(
       MaterialPageRoute(
         builder: (_) => BillLineEditorScreen(
-          line: _lines[index],
+          line: existingLine,
           employees: employees,
           availableItems: allItems,
           availableVariants: activeVariants,
+          onSave: isDraftEstimate
+              ? (nextLine) async {
+                  final nextLines = List<DraftBillLine>.from(_lines);
+                  nextLines[index] = nextLine.cartItemId.trim().isNotEmpty
+                      ? nextLine
+                      : nextLine.copyWith(cartItemId: existingLine.cartItemId);
+                  await _saveDraftToApi(overrideLines: nextLines);
+                }
+              : null,
         ),
       ),
     );
     if (updated != null && mounted) {
       setState(() => _lines[index] = updated);
-      _saveDraft();
+      if (!isDraftEstimate) {
+        _saveDraft();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Updated ${updated.variant.itemName} in estimate',
+            ),
+            duration: const Duration(seconds: 1),
+          ),
+        );
+      }
     }
   }
 
@@ -2159,6 +2656,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     }
 
     final newLine = DraftBillLine(
+      cartItemId: _newScopedId('ci'),
       variant: v,
       quantity: initialQty,
       weightGrams: v.weightGrams,
@@ -2174,6 +2672,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       va2FlatAmount: meta?.va2FlatAmount ?? 0,
       roundOffPercent: meta?.roundPct ?? 0,
       roundOffRupees: meta?.roundRs ?? 0,
+      incentiveByPercent: meta?.incentiveByPercent ?? false,
+      incentivePercent: meta?.incentivePercent ?? 0,
       unit: u,
       salesmanId: _salesId,
       helperId: _helpId,
@@ -2192,7 +2692,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       }
       _lines.add(newLine);
     });
-    _saveDraft();
+    _saveDraftToApi().catchError((_) {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future.delayed(const Duration(milliseconds: 50), () {
         if (mounted && _cartScrollCtrl.hasClients) {
@@ -2471,25 +2971,94 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     );
   }
 
+  String _cleanBillNotes(String raw) {
+    return raw
+        .split('|')
+        .map((s) => s.trim())
+        .where((s) {
+          final l = s.toLowerCase();
+          return s.isNotEmpty &&
+              !l.startsWith('address:') &&
+              !l.startsWith('state:') &&
+              !l.startsWith('gstin:') &&
+              !l.startsWith('promise date:');
+        })
+        .join(' | ');
+  }
+
   Future<void> _openViewSummary() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final employees = ref.read(employeesListProvider).value ?? [];
     final bill = widget.existingBill;
+    final billId = (bill?['id'] as String? ?? '').trim();
+    final staffMeta = BillStaffMetaStore.get(billId);
     final currentAdmin = ref.read(adminAuthProvider).admin;
     final empNames = {for (final e in employees) e.id: e.fullName};
+    final resolvedBillerId = (staffMeta?.billerId?.isNotEmpty == true)
+        ? staffMeta!.billerId
+        : ((bill?['biller_id'] as String?)?.trim().isNotEmpty == true
+              ? (bill!['biller_id'] as String).trim()
+              : (_billerId ?? currentAdmin?.id));
+    final resolvedBillerName = (staffMeta?.billerName.isNotEmpty == true)
+        ? staffMeta!.billerName
+        : ((bill?['biller_name'] as String?)?.trim().isNotEmpty == true
+              ? (bill!['biller_name'] as String).trim()
+              : (empNames[resolvedBillerId ?? ''] ??
+                    currentAdmin?.fullName ??
+                    ''));
+    final resolvedCashierName = (bill?['cashier_name'] as String?)
+                ?.trim()
+                .isNotEmpty ==
+            true
+        ? (bill!['cashier_name'] as String).trim()
+        : (empNames[_cashierId ?? ''] ?? staffMeta?.cashierName ?? '');
+    final rawBillItems = List<Map<String, dynamic>>.from(
+      (bill?['bill_items'] as List? ?? const []).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
+    );
+    final enrichedBillItems = rawBillItems.asMap().entries.map((entry) {
+      final i = entry.key;
+      final it = entry.value;
+      final line = i < _lines.length ? _lines[i] : null;
+      final smId = (line?.salesmanId?.isNotEmpty == true
+              ? line!.salesmanId
+              : it['salesman_id'] as String?) ??
+          '';
+      final hpId = (line?.helperId?.isNotEmpty == true
+              ? line!.helperId
+              : it['helper_id'] as String?) ??
+          '';
+      final asmId = (line?.assemblerId?.isNotEmpty == true
+              ? line!.assemblerId
+              : it['assembler_id'] as String?) ??
+          '';
+      return <String, dynamic>{
+        ...it,
+        if (smId.isNotEmpty) 'salesman_id': smId,
+        if (hpId.isNotEmpty) 'helper_id': hpId,
+        if (asmId.isNotEmpty) 'assembler_id': asmId,
+        if ((it['salesman_name'] as String? ?? '').trim().isEmpty &&
+            smId.isNotEmpty)
+          'salesman_name': empNames[smId] ?? '',
+        if ((it['helper_name'] as String? ?? '').trim().isEmpty &&
+            hpId.isNotEmpty)
+          'helper_name': empNames[hpId] ?? '',
+        if ((it['assembler_name'] as String? ?? '').trim().isEmpty &&
+            asmId.isNotEmpty)
+          'assembler_name': empNames[asmId] ?? '',
+      };
+    }).toList();
     final previewBill = <String, dynamic>{
       ...?bill,
+      if (enrichedBillItems.isNotEmpty) 'bill_items': enrichedBillItems,
       'bill_number': (bill?['bill_number'] as String?) ?? '-',
       'customer_name': _nameCtrl.text.trim(),
       'customer_phone': _phoneCtrl.text.trim(),
-      'biller_name':
-          (bill?['biller_name'] as String?)?.trim().isNotEmpty == true
-          ? bill!['biller_name']
-          : (empNames[currentAdmin?.id ?? ''] ?? currentAdmin?.fullName ?? ''),
-      'cashier_name':
-          (bill?['cashier_name'] as String?)?.trim().isNotEmpty == true
-          ? bill!['cashier_name']
-          : (empNames[_cashierId ?? ''] ?? ''),
+      if (resolvedBillerId != null && resolvedBillerId.isNotEmpty)
+        'biller_id': resolvedBillerId,
+      'biller_name': resolvedBillerName,
+      'cashier_name': resolvedCashierName,
     };
     final nav = Navigator.of(context);
     final lead = widget.initialLead;
@@ -2501,6 +3070,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             initialLead: lead,
             existingBill: existing,
             viewOnly: false,
+            draftEstimateId: widget.draftEstimateId,
           ),
         ),
       );
@@ -2513,7 +3083,10 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           employees: employees,
           initialPhone: _phoneCtrl.text.trim(),
           initialBuyer: _nameCtrl.text.trim(),
-          initialBillerId: (bill?['biller_id'] as String?) ?? currentAdmin?.id,
+          initialNotes: _cleanBillNotes(
+            (bill?['notes'] as String?) ?? _notesCtrl.text,
+          ),
+          initialBillerId: resolvedBillerId,
           initialCashierId: _cashierId,
           draftKey: (bill?['id'] as String?) ?? _leadId ?? 'view_bill',
           viewOnly: true,
@@ -2544,6 +3117,23 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
     }
     final employees = ref.read(employeesListProvider).value ?? [];
     final currentAdmin = ref.read(adminAuthProvider).admin;
+    final existingId = (widget.existingBill?['id'] as String? ?? '').trim();
+    final staffMeta = BillStaffMetaStore.get(existingId);
+    final savedBillerId = (staffMeta?.billerId?.isNotEmpty == true)
+        ? staffMeta!.billerId
+        : ((_billerId?.isNotEmpty == true)
+              ? _billerId
+              : ((widget.existingBill?['biller_id'] as String?)
+                            ?.trim()
+                            .isNotEmpty ==
+                        true
+                    ? (widget.existingBill!['biller_id'] as String).trim()
+                    : currentAdmin?.id));
+    ({
+      Map<String, dynamic> bill,
+      List<Map<String, dynamic>> shares,
+      int itemCount,
+    })? savedOutcome;
     final res = await Navigator.of(context).push<BillSaveSummaryResult>(
       MaterialPageRoute(
         builder: (_) => BillSaveSummaryScreen(
@@ -2551,21 +3141,316 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           employees: employees,
           initialPhone: _phoneCtrl.text.trim(),
           initialBuyer: _nameCtrl.text.trim(),
-          initialBillerId: currentAdmin?.id,
+          initialNotes: _cleanBillNotes(
+            _notesCtrl.text.trim().isNotEmpty
+                ? _notesCtrl.text
+                : (widget.existingBill?['notes'] as String? ?? ''),
+          ),
+          initialBillerId: savedBillerId,
           initialCashierId: _cashierId,
           draftKey:
-              (widget.existingBill?['id'] as String?) ??
-              _leadId ??
-              'quick_bill',
+              existingId.isNotEmpty
+                  ? existingId
+                  : (_leadId ?? 'quick_bill'),
           onBillLessAmountChanged: _applyBillLessAmount,
+          onCompleteSave: (summary) async {
+            savedOutcome = await _persistBillFromSummary(summary);
+          },
         ),
       ),
     );
-    if (res == null || !mounted) return;
+    if (!mounted) return;
+    final outcome = savedOutcome;
+    if (outcome != null) {
+      final anotherBill = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => BillCompleteIncentiveScreen(
+            bill: outcome.bill,
+            incentiveShares: outcome.shares,
+            itemCount: outcome.itemCount,
+          ),
+        ),
+      );
+      if (anotherBill != true && mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
+    if (res == null) return;
     if (res.buyer.trim().isNotEmpty) _nameCtrl.text = res.buyer.trim();
     if (res.phone.trim().isNotEmpty) _phoneCtrl.text = res.phone.trim();
+    _billerId = res.billerId ?? _billerId;
+    _cashierId = res.cashierId ?? _cashierId;
+    _notesCtrl.text = res.notes.trim();
     _saveDraft();
     await _saveBill(summary: res);
+  }
+
+  Future<
+    ({
+      Map<String, dynamic> bill,
+      List<Map<String, dynamic>> shares,
+      int itemCount,
+    })
+  >
+  _persistBillFromSummary(BillSaveSummaryResult summary) async {
+    final leads = ref.read(leadsListProvider).value ?? [];
+    final selectedLead =
+        leads.where((x) => x.id == _leadId).firstOrNull ?? widget.initialLead;
+    final hasEmptyLeadName =
+        selectedLead != null && selectedLead.customerName.trim().isEmpty;
+    final effectiveName = summary.buyer.trim().isNotEmpty
+        ? summary.buyer.trim()
+        : _nameCtrl.text.trim();
+    final effectivePhone = summary.phone.trim().isNotEmpty
+        ? summary.phone.trim()
+        : (_phoneCtrl.text.trim().isNotEmpty
+              ? _phoneCtrl.text.trim()
+              : (selectedLead?.customerPhone.trim() ?? ''));
+    final linesToSave = List<DraftBillLine>.from(_lines);
+    final paymentsToSave = <({String method, double amount, String ref})>[
+      if (summary.cashAmount > 0)
+        (method: 'cash', amount: summary.cashAmount, ref: ''),
+      if (summary.upiAmount > 0)
+        (method: 'upi', amount: summary.upiAmount, ref: ''),
+      if (summary.bankAmount > 0)
+        (method: 'bank_transfer', amount: summary.bankAmount, ref: ''),
+    ];
+    final extraNotes = [
+      if (summary.notes.trim().isNotEmpty) summary.notes.trim(),
+      if (summary.notes.trim().isEmpty && _notesCtrl.text.trim().isNotEmpty)
+        _notesCtrl.text.trim(),
+      if (summary.address.isNotEmpty) 'Address: ${summary.address}',
+      if (summary.state.isNotEmpty && summary.state != '0')
+        'State: ${summary.state}',
+      if (summary.gstin.isNotEmpty) 'GSTIN: ${summary.gstin}',
+      if (summary.promiseDate.isNotEmpty &&
+          summary.promiseDate.toLowerCase() != 'nil')
+        'Promise Date: ${summary.promiseDate}',
+    ].join(' | ');
+    final leadReq = (selectedLead?.requirement ?? '').trim();
+    final isReqAsName =
+        hasEmptyLeadName &&
+        leadReq.isNotEmpty &&
+        effectiveName.toLowerCase() == leadReq.toLowerCase();
+    final resolvedName = (effectiveName.isEmpty || isReqAsName)
+        ? 'Walk-in'
+        : effectiveName;
+    final resolvedCashierId = summary.cashierId ?? _cashierId;
+    final resolvedBillerId = summary.billerId ?? _billerId;
+    final savedLeadId = (_leadId != null && _leadId!.trim().isNotEmpty)
+        ? _leadId!.trim()
+        : null;
+    final rawExistingId = (widget.existingBill?['id'] as String?)?.trim();
+    final cleanExistingId =
+        (rawExistingId != null && rawExistingId.isNotEmpty)
+        ? rawExistingId
+        : null;
+
+    final employees = ref.read(employeesListProvider).value ?? const [];
+    final empNames = {for (final e in employees) e.id: e.fullName};
+    final teams = ref.read(teamsListProvider).value ?? const [];
+    final selectedTeamObj = teams.where((t) => t.id == _teamId).firstOrNull;
+    final rawTotal = linesToSave.fold<double>(
+      0,
+      (s, l) => s + l.lineFinalAmount,
+    );
+    final previewFinalAmt = _roundOff ? rawTotal.roundToDouble() : rawTotal;
+    final previewTaxable = linesToSave.fold<double>(
+      0,
+      (s, l) => s + l.taxableValue,
+    );
+    final previewGst = linesToSave.fold<double>(0, (s, l) => s + l.gstAmount);
+    final previewPaid = paymentsToSave.fold<double>(0, (s, p) => s + p.amount);
+    final previewDiscount = linesToSave.fold<double>(
+      0,
+      (s, l) => s + l.lessTotal,
+    );
+    final rmName = empNames[_rmId ?? ''] ?? (selectedLead?.rmName ?? '');
+    final recName =
+        empNames[_recId ?? ''] ?? (selectedLead?.receptionistName ?? '');
+    final consName =
+        empNames[_consId ?? ''] ?? (selectedLead?.consultantName ?? '');
+    final billerName =
+        empNames[resolvedBillerId ?? ''] ??
+        ref.read(adminAuthProvider).admin?.fullName ??
+        empNames[_salesId ?? _rmId ?? ''] ??
+        '';
+    final cashierName = empNames[resolvedCashierId ?? ''] ?? '';
+    final teamName = selectedTeamObj?.name ?? (selectedLead?.teamName ?? '');
+    final inchargeName =
+        empNames[selectedTeamObj?.leaderId ??
+            selectedLead?.teamLeaderId ??
+            ''] ??
+        (selectedLead?.teamLeaderName ?? '');
+    final versionItems = linesToSave
+        .map(
+          (line) => <String, dynamic>{
+            'item_name': line.variant.itemName,
+            'variant_name': line.variant.variantName,
+            'hsn_code': line.variant.hsnCode,
+            'unit': line.unit.toUpperCase(),
+            'quantity': line.effectiveQty,
+            'piece_count': line.effectivePieces,
+            'weight_grams': line.weightGrams,
+            'unit_price': line.effectiveRate,
+            'discount_amount': line.lessTotal,
+            'value_addition_amount':
+                (line.va1Amt * line.effectiveQty) + line.va2Amt,
+            'taxable_amount': line.taxableValue,
+            'gst_percent': line.variant.gstPercent,
+            'gst_amount': line.gstAmount,
+            'final_amount': line.lineFinalAmount,
+            'salesman_id': line.salesmanId,
+            'helper_id': line.helperId,
+            'assembler_id': line.assemblerId,
+            'salesman_name': empNames[line.salesmanId ?? ''] ?? '',
+            'helper_name': empNames[line.helperId ?? ''] ?? '',
+            'assembler_name': empNames[line.assemblerId ?? ''] ?? '',
+            'gross_amount': line.totalBeforeLess,
+            'discount_percent': line.less1Percent + line.less2Percent,
+            'value_addition_percent': line.va1Percent + line.va2Percent,
+            'less1_percent': line.less1Percent,
+            'less1_amount': line.less1Amt * line.effectiveQty,
+            'after_less1_total': line.afterLess1 * line.effectiveQty,
+            'less2_percent': line.less2Percent,
+            'less2_amount': line.less2Amt * line.effectiveQty,
+            'va1_percent': line.va1Percent,
+            'va1_amount': line.va1Amt * line.effectiveQty,
+            'after_va1': line.afterVa1,
+            'va2_percent': line.va2Percent,
+            'va2_per_piece': line.va2PerPiece,
+            'va2_flat_amount': line.va2FlatAmount,
+            'va2_amount': line.va2Amt,
+            'round_off_percent': line.roundOffPercent,
+            'round_off_rupees': line.roundOffRupees,
+            'round_off_total':
+                line.roundOffRupees +
+                (line.applyBillLevelOff ? line.billLevelOffAmt : 0.0),
+            'bill_level_off_percent': line.billLevelOffPercent,
+            'apply_bill_level_off': line.applyBillLevelOff,
+            'manual_total_override': line.manualTotalOverride,
+            'is_discount_mode':
+                line.less1Percent > 0 || line.less2Percent > 0,
+            'row_gross_total':
+                (line.less1Percent > 0 || line.less2Percent > 0)
+                ? line.totalBeforeLess
+                : (line.totalBeforeLess +
+                      (line.va1Amt * line.effectiveQty) +
+                      line.va2Amt),
+            'net_delta':
+                line.taxableValue -
+                ((line.less1Percent > 0 || line.less2Percent > 0)
+                    ? line.totalBeforeLess
+                    : (line.totalBeforeLess +
+                          (line.va1Amt * line.effectiveQty) +
+                          line.va2Amt)),
+            if (line.note.trim().isNotEmpty) 'note': line.note.trim(),
+          },
+        )
+        .toList();
+
+    // Await save BEFORE clearing cart, customer details, or drafts.
+    final Map<String, dynamic> saved;
+    try {
+      saved = await ref
+          .read(billingRepositoryProvider)
+          .createBill(
+            existingBillId: cleanExistingId,
+            customerName: resolvedName,
+            customerPhone: effectivePhone,
+            leadId: savedLeadId,
+            rmId: _rmId,
+            receptionistId: _recId,
+            consultantId: _consId,
+            billerId: resolvedBillerId,
+            billerName: billerName,
+            cashierId: resolvedCashierId,
+            lines: linesToSave,
+            roundToNearestRupee: _roundOff,
+            payments: paymentsToSave,
+            notes: extraNotes,
+          );
+    } catch (e, st) {
+      debugPrint('FAILED TO SAVE BILL: $e\n$st');
+      rethrow;
+    }
+
+    final savedBillId = saved['id'] as String? ?? '';
+    if (savedBillId.isNotEmpty) {
+      await BillVersionStore.recordVersion(
+        billId: savedBillId,
+        amount:
+            (saved['final_amount'] as num?)?.toDouble() ?? previewFinalAmt,
+        qty: linesToSave.fold<double>(0, (s, l) => s + l.effectivePieces),
+        userName: ref.read(adminAuthProvider).admin?.fullName ?? billerName,
+        billerName: billerName,
+        cashierName: cashierName,
+        items: versionItems,
+      );
+    }
+    ref.invalidate(billsListProvider);
+    ref.invalidate(inventoryListProvider);
+    ref.invalidate(inventoryTxProvider);
+    ref.invalidate(variantsListProvider);
+    ref.invalidate(incentiveTxListProvider);
+    ref.invalidate(paymentsListProvider);
+    ref.invalidate(leadsListProvider);
+
+    // Clear draft & cart only after save has succeeded.
+    await _QuickBillDraftStore.clearByEstimateId(_estimateId);
+    _QuickBillDraftStore.clear(savedLeadId);
+    if (mounted) {
+      setState(() {
+        _estimateId = _newScopedId('est');
+        _cartId = _newScopedId('cart');
+        _nameCtrl.clear();
+        _phoneCtrl.clear();
+        _payAmtCtrl.clear();
+        _payRefCtrl.clear();
+        _notesCtrl.clear();
+        _leadId = null;
+        _billerId = null;
+        _lines.clear();
+      });
+    }
+
+    final mergedBill = <String, dynamic>{
+      'lead_number': selectedLead?.leadNumber ?? '',
+      'customer_name': resolvedName,
+      'customer_phone': effectivePhone,
+      'address': summary.address,
+      'state': summary.state,
+      'gstin': summary.gstin,
+      'promise_date': summary.promiseDate,
+      'cash_amount': summary.cashAmount,
+      'upi_amount': summary.upiAmount,
+      'bank_amount': summary.bankAmount,
+      'card_amount': 0.0,
+      'rm_name': rmName,
+      'receptionist_name': recName,
+      'consultant_name': consName,
+      'biller_name': billerName,
+      'cashier_name': cashierName,
+      'team_name': teamName,
+      'incharge_name': inchargeName,
+      'total_discount': previewDiscount,
+      'notes': extraNotes,
+      'taxable_amount': previewTaxable,
+      'gst_amount': previewGst,
+      'round_off': previewFinalAmt - rawTotal,
+      'final_amount': previewFinalAmt,
+      'paid_amount': previewPaid,
+      ...saved,
+    };
+    final savedShares = List<Map<String, dynamic>>.from(
+      saved['incentive_shares'] as List? ?? const [],
+    );
+    return (
+      bill: mergedBill,
+      shares: savedShares,
+      itemCount: linesToSave.length,
+    );
   }
 
   Future<void> _saveBill({BillSaveSummaryResult? summary}) async {
@@ -2628,7 +3513,10 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
     final extraNotes = [
       if (_notesCtrl.text.trim().isNotEmpty) _notesCtrl.text.trim(),
-      if (summary != null && summary.notes.isNotEmpty) summary.notes,
+      if (summary != null &&
+          summary.notes.isNotEmpty &&
+          summary.notes.trim() != _notesCtrl.text.trim())
+        summary.notes,
       if (summary != null && summary.address.isNotEmpty)
         'Address: ${summary.address}',
       if (summary != null && summary.state.isNotEmpty && summary.state != '0')
@@ -2641,12 +3529,27 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         'Promise Date: ${summary.promiseDate}',
     ].join(' | ');
 
-    final resolvedName = effectiveName.isEmpty ? 'Walk-in' : effectiveName;
+    final leadReq = (selectedLead?.requirement ?? '').trim();
+    final isReqAsName =
+        hasEmptyLeadName &&
+        leadReq.isNotEmpty &&
+        effectiveName.toLowerCase() == leadReq.toLowerCase();
+    final resolvedName = (effectiveName.isEmpty || isReqAsName)
+        ? 'Walk-in'
+        : effectiveName;
     final resolvedCashierId = summary?.cashierId ?? _cashierId;
+    final resolvedBillerId = summary?.billerId ?? _billerId;
 
     if (summary?.isComplete == true) {
       final savedItemCount = linesToSave.length;
-      final savedLeadId = _leadId;
+    final savedLeadId = (_leadId != null && _leadId!.trim().isNotEmpty)
+        ? _leadId!.trim()
+        : null;
+    final rawExistingId = (widget.existingBill?['id'] as String?)?.trim();
+    final cleanExistingId =
+        (rawExistingId != null && rawExistingId.isNotEmpty)
+        ? rawExistingId
+        : null;
       final rawTotal = linesToSave.fold<double>(
         0,
         (s, l) => s + l.lineFinalAmount,
@@ -2688,7 +3591,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
         addRole('receptionist', _recId);
         addRole('consultant', _consId);
         addRole('cashier', resolvedCashierId);
-        addRole('biller', summary?.billerId);
+        addRole('biller', resolvedBillerId);
         addRole('salesman', line.salesmanId);
         addRole('helper', line.helperId);
         addRole('assembler', line.assemblerId);
@@ -2763,6 +3666,44 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
               'salesman_name': empNames[line.salesmanId ?? ''] ?? '',
               'helper_name': empNames[line.helperId ?? ''] ?? '',
               'assembler_name': empNames[line.assemblerId ?? ''] ?? '',
+              'gross_amount': line.totalBeforeLess,
+              'discount_percent': line.less1Percent + line.less2Percent,
+              'value_addition_percent': line.va1Percent + line.va2Percent,
+              'less1_percent': line.less1Percent,
+              'less1_amount': line.less1Amt * line.effectiveQty,
+              'after_less1_total': line.afterLess1 * line.effectiveQty,
+              'less2_percent': line.less2Percent,
+              'less2_amount': line.less2Amt * line.effectiveQty,
+              'va1_percent': line.va1Percent,
+              'va1_amount': line.va1Amt * line.effectiveQty,
+              'after_va1': line.afterVa1,
+              'va2_percent': line.va2Percent,
+              'va2_per_piece': line.va2PerPiece,
+              'va2_flat_amount': line.va2FlatAmount,
+              'va2_amount': line.va2Amt,
+              'round_off_percent': line.roundOffPercent,
+              'round_off_rupees': line.roundOffRupees,
+              'round_off_total':
+                  line.roundOffRupees +
+                  (line.applyBillLevelOff ? line.billLevelOffAmt : 0.0),
+              'bill_level_off_percent': line.billLevelOffPercent,
+              'apply_bill_level_off': line.applyBillLevelOff,
+              'manual_total_override': line.manualTotalOverride,
+              'is_discount_mode':
+                  line.less1Percent > 0 || line.less2Percent > 0,
+              'row_gross_total': (line.less1Percent > 0 || line.less2Percent > 0)
+                  ? line.totalBeforeLess
+                  : (line.totalBeforeLess +
+                        (line.va1Amt * line.effectiveQty) +
+                        line.va2Amt),
+              'net_delta':
+                  line.taxableValue -
+                  ((line.less1Percent > 0 || line.less2Percent > 0)
+                      ? line.totalBeforeLess
+                      : (line.totalBeforeLess +
+                            (line.va1Amt * line.effectiveQty) +
+                            line.va2Amt)),
+              if (line.note.trim().isNotEmpty) 'note': line.note.trim(),
             },
           )
           .toList();
@@ -2777,7 +3718,7 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       final consName =
           empNames[_consId ?? ''] ?? (selectedLead?.consultantName ?? '');
       final billerName =
-          empNames[summary?.billerId ?? ''] ??
+          empNames[resolvedBillerId ?? ''] ??
           ref.read(adminAuthProvider).admin?.fullName ??
           empNames[_salesId ?? _rmId ?? ''] ??
           '';
@@ -2823,13 +3764,15 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
       final saveFuture = ref
           .read(billingRepositoryProvider)
           .createBill(
-            existingBillId: widget.existingBill?['id'] as String?,
+            existingBillId: cleanExistingId,
             customerName: resolvedName,
             customerPhone: effectivePhone,
             leadId: savedLeadId,
             rmId: _rmId,
             receptionistId: _recId,
             consultantId: _consId,
+            billerId: resolvedBillerId,
+            billerName: billerName,
             cashierId: resolvedCashierId,
             lines: linesToSave,
             roundToNearestRupee: _roundOff,
@@ -2865,8 +3808,11 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             return saved;
           });
 
+      _QuickBillDraftStore.clearByEstimateId(_estimateId);
       _QuickBillDraftStore.clear(savedLeadId);
       setState(() {
+        _estimateId = _newScopedId('est');
+        _cartId = _newScopedId('cart');
         _nameCtrl.clear();
         _phoneCtrl.clear();
         _payAmtCtrl.clear();
@@ -2894,16 +3840,30 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
 
     setState(() => _saving = true);
     try {
+      final employees = ref.read(employeesListProvider).value ?? const [];
+      final empNames = {for (final e in employees) e.id: e.fullName};
+      final adminName = ref.read(adminAuthProvider).admin?.fullName ?? '';
+      final savedBillerName =
+          empNames[resolvedBillerId ?? ''] ??
+          (adminName.isNotEmpty
+              ? adminName
+              : (empNames[_salesId ?? _rmId ?? ''] ?? ''));
       final saved = await ref
           .read(billingRepositoryProvider)
           .createBill(
-            existingBillId: widget.existingBill?['id'] as String?,
+            existingBillId:
+                ((widget.existingBill?['id'] as String?)?.trim().isNotEmpty ==
+                    true)
+                ? (widget.existingBill!['id'] as String).trim()
+                : null,
             customerName: resolvedName,
             customerPhone: effectivePhone,
             leadId: _leadId,
             rmId: _rmId,
             receptionistId: _recId,
             consultantId: _consId,
+            billerId: resolvedBillerId,
+            billerName: savedBillerName,
             cashierId: resolvedCashierId,
             lines: linesToSave,
             roundToNearestRupee: _roundOff,
@@ -2912,14 +3872,13 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           );
       final savedId = saved['id'] as String? ?? '';
       if (savedId.isNotEmpty) {
-        final adminName = ref.read(adminAuthProvider).admin?.fullName ?? '';
         await BillVersionStore.recordVersion(
           billId: savedId,
           amount: (saved['final_amount'] as num?)?.toDouble() ?? 0,
           qty: linesToSave.fold<double>(0, (s, l) => s + l.effectivePieces),
           userName: adminName,
-          billerName: adminName,
-          cashierName: '',
+          billerName: savedBillerName,
+          cashierName: empNames[resolvedCashierId ?? ''] ?? '',
           items: linesToSave
               .map(
                 (l) => {
@@ -2933,9 +3892,14 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
               .toList(),
         );
       }
-      final savedLeadId = _leadId;
+      final savedLeadId = (_leadId != null && _leadId!.trim().isNotEmpty)
+          ? _leadId!.trim()
+          : null;
+      _QuickBillDraftStore.clearByEstimateId(_estimateId);
       _QuickBillDraftStore.clear(savedLeadId);
       setState(() {
+        _estimateId = _newScopedId('est');
+        _cartId = _newScopedId('cart');
         _nameCtrl.clear();
         _phoneCtrl.clear();
         _payAmtCtrl.clear();
@@ -3724,7 +4688,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                                   setState(
                                                     () => _lines.removeAt(idx),
                                                   );
-                                                  _saveDraft();
+                                                  _saveDraftToApi().catchError(
+                                                    (_) {},
+                                                  );
                                                   ScaffoldMessenger.of(
                                                     context,
                                                   ).showSnackBar(
@@ -4198,6 +5164,9 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                                 return;
 
                               setState(() => _lines.clear());
+                              _QuickBillDraftStore.clearByEstimateId(
+                                _estimateId,
+                              );
                               _QuickBillDraftStore.clear(_leadId);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
@@ -5335,6 +6304,178 @@ class BillVersionEntry {
   );
 }
 
+class BillItemNoteStore {
+  BillItemNoteStore._();
+  static const String _prefsKey = 'bill_item_notes_v1';
+  static final Map<String, List<String>> _map = {};
+  static bool _loaded = false;
+
+  static Future<void> ensureLoaded({bool force = false}) async {
+    if (_loaded && !force) return;
+    _loaded = true;
+    try {
+      final raw = await AppSyncStore.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _map.clear();
+        for (final e in decoded.entries) {
+          if (e.value is List) {
+            _map[e.key] = (e.value as List).map((x) => x.toString()).toList();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  static List<String> notesForBill(String billId) {
+    if (billId.isEmpty) return const [];
+    return _map[billId] ?? const [];
+  }
+
+  static Future<void> saveForBill(
+    String billId,
+    List<DraftBillLine> lines,
+  ) async {
+    if (billId.isEmpty) return;
+    await ensureLoaded();
+    final notes = lines.map((l) => l.note.trim()).toList();
+    if (notes.every((n) => n.isEmpty)) {
+      if (_map.remove(billId) == null) return;
+    } else {
+      _map[billId] = notes;
+    }
+    try {
+      await AppSyncStore.setString(_prefsKey, jsonEncode(_map));
+    } catch (_) {}
+  }
+}
+
+class BillStaffMetaStore {
+  BillStaffMetaStore._();
+  static const String _prefsKey = 'bill_staff_meta_v1';
+  static final Map<String, Map<String, dynamic>> _map = {};
+  static bool _loaded = false;
+
+  static Future<void> ensureLoaded({bool force = false}) async {
+    if (_loaded && !force) return;
+    _loaded = true;
+    try {
+      final raw = await AppSyncStore.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _map.clear();
+        for (final e in decoded.entries) {
+          if (e.value is Map) {
+            _map[e.key] = Map<String, dynamic>.from(e.value as Map);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  static ({
+    String? billerId,
+    String billerName,
+    String? cashierId,
+    String cashierName,
+  })? get(String billId) {
+    if (billId.isEmpty) return null;
+    final m = _map[billId];
+    if (m == null) return null;
+    final bId = (m['biller_id'] as String? ?? '').trim();
+    final cId = (m['cashier_id'] as String? ?? '').trim();
+    return (
+      billerId: bId.isEmpty ? null : bId,
+      billerName: (m['biller_name'] as String? ?? '').trim(),
+      cashierId: cId.isEmpty ? null : cId,
+      cashierName: (m['cashier_name'] as String? ?? '').trim(),
+    );
+  }
+
+  static Future<void> saveForBill(
+    String billId, {
+    String? billerId,
+    String billerName = '',
+    String? cashierId,
+    String cashierName = '',
+  }) async {
+    if (billId.isEmpty) return;
+    await ensureLoaded();
+    _map[billId] = {
+      if ((billerId ?? '').trim().isNotEmpty) 'biller_id': billerId!.trim(),
+      if (billerName.trim().isNotEmpty) 'biller_name': billerName.trim(),
+      if ((cashierId ?? '').trim().isNotEmpty) 'cashier_id': cashierId!.trim(),
+      if (cashierName.trim().isNotEmpty) 'cashier_name': cashierName.trim(),
+    };
+    if (_map.length > 300) {
+      final keysToRemove = _map.keys.take(_map.length - 300).toList();
+      for (final k in keysToRemove) {
+        _map.remove(k);
+      }
+    }
+    try {
+      await AppSyncStore.setString(_prefsKey, jsonEncode(_map));
+    } catch (_) {}
+  }
+}
+
+class BillLinesSnapshotStore {
+  BillLinesSnapshotStore._();
+  static const String _prefsKey = 'bill_lines_snapshot_v1';
+  static final Map<String, List<Map<String, dynamic>>> _map = {};
+  static bool _loaded = false;
+
+  static Future<void> ensureLoaded({bool force = false}) async {
+    if (_loaded && !force) return;
+    _loaded = true;
+    try {
+      final raw = await AppSyncStore.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _map.clear();
+        for (final e in decoded.entries) {
+          if (e.value is List) {
+            _map[e.key] = (e.value as List)
+                .whereType<Map>()
+                .map((m) => Map<String, dynamic>.from(m))
+                .toList();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  static List<DraftBillLine> linesForBill(String billId) {
+    if (billId.isEmpty) return const [];
+    final rawList = _map[billId];
+    if (rawList == null || rawList.isEmpty) return const [];
+    try {
+      return rawList.map(DraftBillLine.fromJson).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<void> saveForBill(
+    String billId,
+    List<DraftBillLine> lines,
+  ) async {
+    if (billId.isEmpty) return;
+    await ensureLoaded();
+    _map[billId] = lines.map((l) => l.toJson()).toList();
+    // Keep snapshot store bounded to the 120 most recent entries.
+    if (_map.length > 120) {
+      final keysToRemove = _map.keys.take(_map.length - 120).toList();
+      for (final k in keysToRemove) {
+        _map.remove(k);
+      }
+    }
+    try {
+      await AppSyncStore.setString(_prefsKey, jsonEncode(_map));
+    } catch (_) {}
+  }
+}
+
 class BillVersionStore {
   BillVersionStore._();
   static const String _prefsKey = 'bill_versions_v1';
@@ -5508,6 +6649,9 @@ class _UniversalBillsListViewState
   void initState() {
     super.initState();
     _approvalFilter = widget.initialApprovalFilter;
+    BillStaffMetaStore.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   Future<void> _showCashierApproveSheet(
@@ -5819,16 +6963,24 @@ class _UniversalBillsListViewState
                 }
                 if (q.isEmpty) return true;
                 final lead = leadId.isNotEmpty ? leadById[leadId] : null;
-                final billerId = (raw['biller_id'] as String? ?? '').trim();
-                final cashierId = (raw['cashier_id'] as String? ?? '').trim();
+                final rawId = (raw['id'] as String? ?? '').trim();
+                final staffMeta = BillStaffMetaStore.get(rawId);
+                final billerId = (staffMeta?.billerId?.isNotEmpty == true)
+                    ? staffMeta!.billerId!
+                    : (raw['biller_id'] as String? ?? '').trim();
+                final cashierId = (raw['cashier_id'] as String? ?? '').trim().isNotEmpty
+                    ? (raw['cashier_id'] as String).trim()
+                    : (staffMeta?.cashierId ?? '');
                 final biller =
-                    (raw['biller_name'] as String? ?? '').trim().isNotEmpty
-                    ? (raw['biller_name'] as String).trim()
-                    : (empById[billerId] ?? adminName);
+                    (staffMeta?.billerName.isNotEmpty == true)
+                    ? staffMeta!.billerName
+                    : ((raw['biller_name'] as String? ?? '').trim().isNotEmpty
+                          ? (raw['biller_name'] as String).trim()
+                          : (empById[billerId] ?? adminName));
                 final cashier =
                     (raw['cashier_name'] as String? ?? '').trim().isNotEmpty
                     ? (raw['cashier_name'] as String).trim()
-                    : (empById[cashierId] ?? '');
+                    : (empById[cashierId] ?? staffMeta?.cashierName ?? '');
                 final itemsText = (raw['bill_items'] as List? ?? const [])
                     .map((it) {
                       final m = it as Map;
@@ -5894,10 +7046,18 @@ class _UniversalBillsListViewState
                           final raw = pageBills[idx];
                           final leadId = raw['lead_id'] as String?;
                           final lead = leadId != null ? leadById[leadId] : null;
-                          final billerId = (raw['biller_id'] as String? ?? '')
-                              .trim();
-                          final cashierId = (raw['cashier_id'] as String? ?? '')
-                              .trim();
+                          final rawId = (raw['id'] as String? ?? '').trim();
+                          final staffMeta = BillStaffMetaStore.get(rawId);
+                          final billerId =
+                              (staffMeta?.billerId?.isNotEmpty == true)
+                              ? staffMeta!.billerId!
+                              : (raw['biller_id'] as String? ?? '').trim();
+                          final cashierId =
+                              (raw['cashier_id'] as String? ?? '')
+                                  .trim()
+                                  .isNotEmpty
+                              ? (raw['cashier_id'] as String).trim()
+                              : (staffMeta?.cashierId ?? '');
                           final rawCustName =
                               (raw['customer_name'] as String? ?? '').trim();
                           final leadReq = (lead?.requirement ?? '').trim();
@@ -5911,17 +7071,28 @@ class _UniversalBillsListViewState
                                           leadReq.toLowerCase()))
                               ? 'Walk-in'
                               : rawCustName;
+                          final resolvedBillerName =
+                              (staffMeta?.billerName.isNotEmpty == true)
+                              ? staffMeta!.billerName
+                              : ((raw['biller_name'] as String? ?? '')
+                                        .trim()
+                                        .isNotEmpty
+                                    ? (raw['biller_name'] as String).trim()
+                                    : (empById[billerId] ?? adminName));
+                          final resolvedCashierName =
+                              (raw['cashier_name'] as String? ?? '')
+                                  .trim()
+                                  .isNotEmpty
+                              ? (raw['cashier_name'] as String).trim()
+                              : (empById[cashierId] ??
+                                    staffMeta?.cashierName ??
+                                    '');
                           final enriched = <String, dynamic>{
                             ...raw,
                             'customer_name': cleanCustName,
-                            if ((raw['biller_name'] as String? ?? '')
-                                .trim()
-                                .isEmpty)
-                              'biller_name': empById[billerId] ?? adminName,
-                            if ((raw['cashier_name'] as String? ?? '')
-                                .trim()
-                                .isEmpty)
-                              'cashier_name': empById[cashierId] ?? '',
+                            if (billerId.isNotEmpty) 'biller_id': billerId,
+                            'biller_name': resolvedBillerName,
+                            'cashier_name': resolvedCashierName,
                           };
                           final dt =
                               DateTime.tryParse(
@@ -6259,7 +7430,7 @@ class _BillsOnHoldScreenState extends ConsumerState<BillsOnHoldScreen> {
   @override
   void initState() {
     super.initState();
-    _QuickBillDraftStore.ensureLoaded().then((_) {
+    _QuickBillDraftStore.ensureLoaded(force: true).then((_) {
       if (mounted) setState(() {});
     });
   }
@@ -6283,7 +7454,7 @@ class _BillsOnHoldScreenState extends ConsumerState<BillsOnHoldScreen> {
         : _BillsRegisterTable(
             heading: 'RECENT BILLS IN DRAFT',
             onRefresh: () async {
-              await _QuickBillDraftStore.ensureLoaded();
+              await _QuickBillDraftStore.ensureLoaded(force: true);
               ref.invalidate(leadsListProvider);
               ref.invalidate(employeesListProvider);
               if (mounted) setState(() {});
@@ -6313,7 +7484,11 @@ class _BillsOnHoldScreenState extends ConsumerState<BillsOnHoldScreen> {
               Future<void> openDraft() async {
                 await Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => BillingAdminScreen(initialLead: lead),
+                    builder: (_) => BillingAdminScreen(
+                      initialLead: lead,
+                      draftEstimateId: d.estimateId,
+                      openCartDirectly: lead == null,
+                    ),
                   ),
                 );
                 if (mounted) setState(() {});
@@ -6323,30 +7498,22 @@ class _BillsOnHoldScreenState extends ConsumerState<BillsOnHoldScreen> {
                 final label = d.customerName.trim().isNotEmpty
                     ? d.customerName.trim()
                     : (lNo.isNotEmpty ? lNo : 'Draft #${idx + 1}');
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (dCtx) => AlertDialog(
-                    title: const Text('Delete Draft?'),
-                    content: Text('Are you sure you want to delete "$label"?'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(dCtx).pop(false),
-                        child: const Text('Cancel'),
-                      ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AdminColors.danger,
-                        ),
-                        onPressed: () => Navigator.of(dCtx).pop(true),
-                        child: const Text('Delete'),
-                      ),
-                    ],
-                  ),
+                confirmDeleteWithSnackBar(
+                  context,
+                  label: label,
+                  onConfirm: () {
+                    EditHistoryStore.log(
+                      category: 'estimate',
+                      action: 'Deleted',
+                      title: 'Estimate Draft: $label',
+                      changes:
+                          'Deleted draft • Amt: ₹${totalAmt.round()} • Items: ${d.lines.length}',
+                      changedBy: adminName,
+                    );
+                    _QuickBillDraftStore.clearByEstimateId(d.estimateId);
+                    if (mounted) setState(() {});
+                  },
                 );
-                if (ok == true) {
-                  _QuickBillDraftStore.clear(d.leadId);
-                  if (mounted) setState(() {});
-                }
               }
 
               return _BillRegisterRow(
