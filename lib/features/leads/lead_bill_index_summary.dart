@@ -10,6 +10,7 @@ class LeadBillIndexSummary extends StatelessWidget {
   final Map<String, String> employeeNames;
   final VoidCallback? onVersionsTap;
   final Widget? versionsTrailing;
+  final bool timeOnly;
 
   const LeadBillIndexSummary({
     super.key,
@@ -17,6 +18,7 @@ class LeadBillIndexSummary extends StatelessWidget {
     required this.employeeNames,
     this.onVersionsTap,
     this.versionsTrailing,
+    this.timeOnly = false,
   });
 
   @override
@@ -85,7 +87,9 @@ class LeadBillIndexSummary extends StatelessWidget {
                 final displayName = custName.isNotEmpty ? custName : 'Walk-in';
                 final dtStr = date == null
                     ? ''
-                    : ' Dt.${DateFormat('dd/MM/yy HH.mm').format(date.toLocal())}';
+                    : timeOnly
+                    ? ' · ${DateFormat('hh:mm a').format(date.toLocal())}'
+                    : ' Dt.${DateFormat('dd/MM/yy hh:mm a').format(date.toLocal())}';
                 return Text.rich(
                   TextSpan(
                     children: [

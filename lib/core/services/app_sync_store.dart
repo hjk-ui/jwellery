@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/formatters.dart';
 import 'supabase_service.dart';
 
 /// Lightweight Supabase-backed key/value store with local SharedPreferences
@@ -36,7 +37,7 @@ class AppSyncStore {
       await SupabaseService.client.from(_table).upsert({
         'key': key,
         'value': decoded,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': AppFormat.istIso(DateTime.now()),
       }, onConflict: 'key');
     } catch (_) {}
   }
@@ -65,7 +66,7 @@ class AppSyncStore {
       await SupabaseService.client.from(_table).upsert({
         'key': key,
         'value': list,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': AppFormat.istIso(DateTime.now()),
       }, onConflict: 'key');
     } catch (_) {}
   }

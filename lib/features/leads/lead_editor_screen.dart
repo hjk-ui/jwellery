@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/admin_theme.dart';
@@ -73,6 +76,10 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
 
   bool get _isEdit => widget.existing != null;
 
+  static const int _maxRecentPerRole = 5;
+  static const String _recentPrefsKey = 'lead_recent_assignments_v1';
+  Map<String, List<String>> _recentByRole = {};
+
   final Set<String> _expandedBillIds = {};
 
   @override
@@ -100,6 +107,42 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
     _billerId = e?.billerId;
     _cashierId = e?.cashierId;
     _reqFocus.addListener(_onReqFocusChanged);
+    _loadRecentAssignments();
+  }
+
+  Future<void> _loadRecentAssignments() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_recentPrefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final parsed = <String, List<String>>{};
+      decoded.forEach((k, v) {
+        if (k is String && v is List) {
+          parsed[k] = v.map((item) => item.toString()).toList();
+        }
+      });
+      if (mounted) {
+        setState(() => _recentByRole = parsed);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _recordRecent(String roleKey, String? id) async {
+    if (id == null || id.trim().isEmpty) return;
+    final cleanId = id.trim();
+    final current = List<String>.from(_recentByRole[roleKey] ?? const []);
+    current.remove(cleanId);
+    current.insert(0, cleanId);
+    if (current.length > _maxRecentPerRole) {
+      current.removeRange(_maxRecentPerRole, current.length);
+    }
+    _recentByRole[roleKey] = current;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_recentPrefsKey, jsonEncode(_recentByRole));
+    } catch (_) {}
   }
 
   void _onReqFocusChanged() {
@@ -359,43 +402,114 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
       required String label,
       required IconData icon,
       required Widget child,
+      List<({String id, String label})> recentItems = const [],
+      String? selectedId,
+      ValueChanged<String>? onRecentTap,
     }) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 5),
-        child: Row(
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+        decoration: BoxDecoration(
+          color: AdminColors.surfaceAlt.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AdminColors.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(
-              width: 112,
-              child: Row(
-                children: [
-                  Text(
-                    '$step.',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: AdminColors.goldDark,
-                    ),
+            Row(
+              children: [
+                SizedBox(
+                  width: 118,
+                  child: Row(
+                    children: [
+                      Text(
+                        '$step.',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: AdminColors.goldDark,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(icon, size: 16, color: AdminColors.goldDark),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: AdminColors.charcoal,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 4),
-                  Icon(icon, size: 14, color: AdminColors.goldDark),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AdminColors.charcoal,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: child),
+              ],
+            ),
+            if (recentItems.isNotEmpty && onRecentTap != null) ...[
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    const Text(
+                      'Recent: ',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AdminColors.muted,
                       ),
                     ),
-                  ),
-                ],
+                    ...recentItems.map((item) {
+                      final isSelected = item.id == selectedId;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => onRecentTap(item.id),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? AdminColors.goldSoft
+                                  : AdminColors.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: isSelected
+                                    ? AdminColors.goldDark
+                                    : AdminColors.border,
+                              ),
+                            ),
+                            child: Text(
+                              item.label,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: isSelected
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: isSelected
+                                    ? AdminColors.goldDark
+                                    : AdminColors.charcoal,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(child: child),
+            ],
           ],
         ),
       );
@@ -441,11 +555,14 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
             isEmpty: selectedLabel == null,
             decoration: const InputDecoration(
               hintText: 'Select',
-              hintStyle: TextStyle(fontSize: 12),
+              hintStyle: TextStyle(fontSize: 13),
               isDense: true,
               filled: true,
               fillColor: AdminColors.surface,
-              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 12,
+              ),
             ),
             child: Row(
               children: [
@@ -455,7 +572,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 13.5,
                       fontWeight: selectedLabel == null
                           ? FontWeight.w400
                           : FontWeight.w700,
@@ -467,7 +584,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                 ),
                 const Icon(
                   Icons.arrow_drop_down,
-                  size: 20,
+                  size: 22,
                   color: AdminColors.muted,
                 ),
               ],
@@ -477,8 +594,41 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
       );
     }
 
+    List<({String id, String label})> recentEmployeesFor(String roleKey) {
+      final ids = _recentByRole[roleKey] ?? const [];
+      final out = <({String id, String label})>[];
+      for (final id in ids) {
+        final emp = employees.where((e) => e.id == id).firstOrNull;
+        if (emp != null) {
+          out.add((id: emp.id, label: emp.fullName));
+        }
+      }
+      return out;
+    }
+
+    final recentTeams = <({String id, String label})>[];
+    for (final id in _recentByRole['team'] ?? const []) {
+      final t = teams.where((x) => x.id == id).firstOrNull;
+      if (t != null) {
+        recentTeams.add((id: t.id, label: t.name));
+      }
+    }
+
+    void selectTeam(String? v) {
+      final t = teams.where((x) => x.id == v).firstOrNull;
+      setState(() {
+        _teamId = v;
+        _leaderId = t?.leaderId;
+      });
+      _recordRecent('team', v);
+      if (t?.leaderId != null) {
+        _recordRecent('incharge', t!.leaderId);
+      }
+    }
+
     Widget empSelect(
       int step,
+      String roleKey,
       String label,
       IconData icon,
       String? val,
@@ -489,13 +639,22 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
         step: step,
         label: label,
         icon: icon,
+        recentItems: recentEmployeesFor(roleKey),
+        selectedId: val,
+        onRecentTap: (id) {
+          onCh(id);
+          _recordRecent(roleKey, id);
+        },
         child: compactSelect(
           selectedLabel: matched?.fullName,
           options: [
             (value: null, label: 'None'),
             ...employees.map((e) => (value: e.id, label: e.fullName)),
           ],
-          onSelected: onCh,
+          onSelected: (v) {
+            onCh(v);
+            _recordRecent(roleKey, v);
+          },
         ),
       );
     }
@@ -943,6 +1102,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             const SizedBox(height: 6),
                             empSelect(
                               1,
+                              'rm',
                               'RM',
                               Icons.badge_outlined,
                               _rmId,
@@ -950,6 +1110,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             ),
                             empSelect(
                               2,
+                              'receptionist',
                               'Receptionist',
                               Icons.support_agent_outlined,
                               _recId,
@@ -959,6 +1120,9 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                               step: 3,
                               label: 'Team',
                               icon: Icons.groups_outlined,
+                              recentItems: recentTeams,
+                              selectedId: _teamId,
+                              onRecentTap: selectTeam,
                               child: compactSelect(
                                 selectedLabel: teams
                                     .where((t) => t.id == _teamId)
@@ -970,19 +1134,12 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                                     (t) => (value: t.id, label: t.name),
                                   ),
                                 ],
-                                onSelected: (v) {
-                                  final t = teams
-                                      .where((x) => x.id == v)
-                                      .firstOrNull;
-                                  setState(() {
-                                    _teamId = v;
-                                    _leaderId = t?.leaderId;
-                                  });
-                                },
+                                onSelected: selectTeam,
                               ),
                             ),
                             empSelect(
                               4,
+                              'incharge',
                               'Incharge',
                               Icons.star_outline_rounded,
                               _leaderId,
@@ -990,6 +1147,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             ),
                             empSelect(
                               5,
+                              'consultant',
                               'Consultant',
                               Icons.record_voice_over_outlined,
                               _consId,
@@ -997,6 +1155,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             ),
                             empSelect(
                               6,
+                              'salesman',
                               'Salesman',
                               Icons.person_outline_rounded,
                               _salesId,
@@ -1004,6 +1163,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             ),
                             empSelect(
                               7,
+                              'helper',
                               'Helper',
                               Icons.handshake_outlined,
                               _helpId,
@@ -1011,6 +1171,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             ),
                             empSelect(
                               8,
+                              'assembler',
                               'Assembler',
                               Icons.build_outlined,
                               _asmId,
@@ -1018,6 +1179,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             ),
                             empSelect(
                               9,
+                              'biller',
                               'Biller',
                               Icons.receipt_long_outlined,
                               _billerId,
@@ -1025,6 +1187,7 @@ class _LeadEditorScreenState extends ConsumerState<LeadEditorScreen> {
                             ),
                             empSelect(
                               10,
+                              'cashier',
                               'Cashier',
                               Icons.point_of_sale_outlined,
                               _cashierId,
@@ -2405,7 +2568,7 @@ class BillVersionsScreenState extends State<BillVersionsScreen> {
 
           final versionBill = <String, dynamic>{
             ...widget.bill,
-            'bill_date': v.timestamp.toIso8601String(),
+            'bill_date': AppFormat.istIso(v.timestamp),
             'final_amount': v.amount,
             if (v.billerName.isNotEmpty) 'biller_name': v.billerName,
             if (v.cashierName.isNotEmpty) 'cashier_name': v.cashierName,

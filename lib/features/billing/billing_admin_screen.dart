@@ -378,6 +378,7 @@ class BillingRepository {
         ? 'partial'
         : 'unpaid';
 
+    final nowIst = AppFormat.istIso(DateTime.now());
     final billPayload = {
       'lead_id': leadId,
       'customer_id': ?custId,
@@ -398,6 +399,8 @@ class BillingRepository {
       'payment_status': payStatus,
       'status': 'confirmed',
       'notes': notes.trim(),
+      'updated_at': nowIst,
+      if (existingBillId == null) 'bill_date': nowIst,
     };
 
     final Map<String, dynamic> billRow;
@@ -1038,7 +1041,9 @@ class _BillingAdminScreenState extends ConsumerState<BillingAdminScreen> {
         },
         child: Scaffold(
           drawer: const AdminDrawer(),
-          appBar: AppBar(
+          appBar: !viewOnly
+              ? null
+              : AppBar(
             leading: const AdminDrawerMenuButton(),
             title: Text(
               viewOnly
@@ -1147,11 +1152,65 @@ class _BillingAdminScreenState extends ConsumerState<BillingAdminScreen> {
           ),
             ],
           ),
-          body: _QuickBillTab(
-            key: viewOnly ? _quickBillViewKey : null,
-            initialLead: initialLead,
-            existingBill: existingBill,
-            viewOnly: viewOnly,
+          body: SafeArea(
+            top: !viewOnly,
+            bottom: false,
+            child: _QuickBillTab(
+              key: viewOnly ? _quickBillViewKey : null,
+              initialLead: initialLead,
+              existingBill: existingBill,
+              viewOnly: viewOnly,
+              showInlineHeaderIcons: !viewOnly,
+              onDeleteBill:
+                  (!viewOnly &&
+                      existingBill != null &&
+                      existingBill['id'] != null)
+                  ? () {
+                      final billId = existingBill['id'] as String;
+                      final billNo =
+                          (existingBill['bill_number'] as String? ?? 'Bill')
+                              .trim();
+                      confirmDeleteWithSnackBar(
+                        context,
+                        label: billNo,
+                        onConfirm: () async {
+                          try {
+                            await ref
+                                .read(billingRepositoryProvider)
+                                .deleteBill(billId);
+                            await TrashStore.addItem(
+                              entityType: 'bill',
+                              label: billNo,
+                              subtitle:
+                                  (existingBill['customer_name'] as String? ??
+                                          '')
+                                      .trim(),
+                              payload: Map<String, dynamic>.from(existingBill),
+                              deletedBy:
+                                  ref.read(adminAuthProvider).admin?.fullName ??
+                                  '',
+                            );
+                            ref.invalidate(billsListProvider);
+                            if (context.mounted) {
+                              AppNotifier.showSuccess('$billNo deleted');
+                              if (Navigator.of(context).canPop()) {
+                                Navigator.of(context).pop();
+                              } else {
+                                ref
+                                    .read(adminShellTabProvider.notifier)
+                                    .setTab(0);
+                              }
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              AppNotifier.showError(e, context: context);
+                            }
+                          }
+                        },
+                      );
+                    }
+                  : null,
+            ),
           ),
         ),
       );
@@ -1185,26 +1244,12 @@ class _BillingAdminScreenState extends ConsumerState<BillingAdminScreen> {
     // Estimate screen: show list of created estimate bills (drafts);
     // tapping an estimate or "+ New Estimate" navigates to the cart screen.
     if (openCartDirectly) {
-      return Scaffold(
-        drawer: const AdminDrawer(),
-        appBar: AppBar(
-          leading: const AdminDrawerMenuButton(),
-          title: const Text('Estimate'),
-          actions: [
-            IconButton(
-              tooltip: 'Back',
-              icon: const Icon(Icons.arrow_back_rounded),
-              onPressed: () {
-                if (Navigator.of(context).canPop()) {
-                  Navigator.of(context).pop();
-                } else {
-                  ref.read(adminShellTabProvider.notifier).setTab(0);
-                }
-              },
-            ),
-          ],
+      return const Scaffold(
+        drawer: AdminDrawer(),
+        body: SafeArea(
+          bottom: false,
+          child: _QuickBillTab(showInlineHeaderIcons: true),
         ),
-        body: const _QuickBillTab(),
       );
     }
 
@@ -1375,7 +1420,7 @@ class _EstimateBillsListScreenState
                           'customer_name': custName,
                           'customer_phone': d.customerPhone.trim(),
                           'notes': d.notes.trim(),
-                          'bill_date': dt.toIso8601String(),
+                          'bill_date': AppFormat.istIso(dt),
                           'final_amount': totalAmt,
                           'biller_id': d.salesId ?? d.rmId,
                           'biller_name':
@@ -1487,11 +1532,15 @@ class _QuickBillTab extends ConsumerStatefulWidget {
   final LeadModel? initialLead;
   final Map<String, dynamic>? existingBill;
   final bool viewOnly;
+  final bool showInlineHeaderIcons;
+  final VoidCallback? onDeleteBill;
   const _QuickBillTab({
     super.key,
     this.initialLead,
     this.existingBill,
     this.viewOnly = false,
+    this.showInlineHeaderIcons = false,
+    this.onDeleteBill,
   });
 
   @override
@@ -1556,7 +1605,7 @@ class _QuickBillDraft {
     'asm_id': asmId,
     'team_id': teamId,
     'cashier_id': cashierId,
-    'saved_at': (savedAt ?? DateTime.now()).toIso8601String(),
+    'saved_at': AppFormat.istIso(savedAt ?? DateTime.now()),
     'lines': lines.map((l) => l.toJson()).toList(),
   };
 
@@ -1858,6 +1907,8 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
           weightGrams: wt,
           discountPercent: discPct,
           valueAdditionPercent: vaPct,
+          customRate: unitPrice > 0 ? unitPrice : null,
+          rateSource: 'static',
           less1Percent: discPct,
           va1Percent: vaPct,
           salesmanId: it['salesman_id'] as String?,
@@ -3030,9 +3081,13 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
             children: [
               const SizedBox(height: 4),
 
-              // Back Button + Lead Selector Pill
+              // Inline Menu + Lead Selector Pill + Delete/Back icons
               Row(
                 children: [
+                  if (widget.showInlineHeaderIcons) ...[
+                    const AdminDrawerMenuButton(),
+                    const SizedBox(width: 2),
+                  ],
                   Expanded(
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -3330,6 +3385,30 @@ class _QuickBillTabState extends ConsumerState<_QuickBillTab> {
                       ),
                     ),
                   ),
+                  if (widget.showInlineHeaderIcons) ...[
+                    if (widget.onDeleteBill != null)
+                      IconButton(
+                        tooltip: 'Delete Bill',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          color: AdminColors.danger,
+                        ),
+                        onPressed: widget.onDeleteBill,
+                      ),
+                    IconButton(
+                      tooltip: 'Back',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.arrow_back_rounded),
+                      onPressed: () {
+                        if (Navigator.of(context).canPop()) {
+                          Navigator.of(context).pop();
+                        } else {
+                          ref.read(adminShellTabProvider.notifier).setTab(0);
+                        }
+                      },
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -5169,7 +5248,7 @@ class BillApprovalStore {
         e.key: {
           'status': e.value.status,
           'by': e.value.byName,
-          'at': e.value.at.toIso8601String(),
+          'at': AppFormat.istIso(e.value.at),
         },
     };
     await AppSyncStore.setString(_prefsKey, jsonEncode(encoded));
@@ -5200,7 +5279,7 @@ class BillApprovalStore {
         e.key: {
           'correct': e.value.isCorrect,
           'by': e.value.byName,
-          'at': e.value.at.toIso8601String(),
+          'at': AppFormat.istIso(e.value.at),
         },
     };
     await AppSyncStore.setString(_closingPrefsKey, jsonEncode(encoded));
@@ -5230,7 +5309,7 @@ class BillVersionEntry {
 
   Map<String, dynamic> toJson() => {
     'version': version,
-    'timestamp': timestamp.toIso8601String(),
+    'timestamp': AppFormat.istIso(timestamp),
     'amount': amount,
     'qty': qty,
     'user_name': userName,
@@ -5913,6 +5992,7 @@ class _UniversalBillsListViewState
                             child: LeadBillIndexSummary(
                               bill: enriched,
                               employeeNames: empById,
+                              timeOnly: true,
                               versionsTrailing:
                                   widget.enableApprovalActions &&
                                       _decision(enriched) == 'pending'

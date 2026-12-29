@@ -37,6 +37,20 @@ class AppFormat {
   static String dateTime(DateTime dt) => _dateTime.format(dt);
   static String time(DateTime dt) => _time.format(dt);
 
+  /// Formats any [DateTime] as ISO-8601 in India Standard Time (IST, UTC+05:30),
+  /// e.g. `2026-12-29T16:14:41.123+05:30` (Chandigarh).
+  static String istIso(DateTime dt) {
+    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+    final y = ist.year.toString().padLeft(4, '0');
+    final mo = ist.month.toString().padLeft(2, '0');
+    final d = ist.day.toString().padLeft(2, '0');
+    final h = ist.hour.toString().padLeft(2, '0');
+    final mi = ist.minute.toString().padLeft(2, '0');
+    final s = ist.second.toString().padLeft(2, '0');
+    final ms = ist.millisecond.toString().padLeft(3, '0');
+    return '$y-$mo-${d}T$h:$mi:$s.$ms+05:30';
+  }
+
   static String weight(double grams) {
     if (grams <= 0) return '-';
     return '${grams.toStringAsFixed(grams % 1 == 0 ? 0 : 2)} g';

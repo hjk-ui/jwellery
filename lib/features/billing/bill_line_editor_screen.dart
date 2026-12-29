@@ -207,6 +207,12 @@ class _BillLineEditorScreenState extends State<BillLineEditorScreen> {
       });
       _syncRoleAmountsFromPool();
     }
+    // When editing a saved/existing cart line, never sync or overwrite its rate
+    // with the catalogue's dynamic rate.
+    final keepSavedCartRate = !widget.isCatalogueMode && _d(_rateCtrl) > 0;
+    if (keepSavedCartRate) {
+      return;
+    }
     final storedSource = DynamicRateVariantStore.get(_selectedVariant.id);
     if (storedSource != null && !_isDynamicRate) {
       _rateSource = storedSource;
